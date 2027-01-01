@@ -17,6 +17,8 @@ The [project guide](../AGENTS.md#select-the-work) links workflows under `.agents
 3. Reproduce the gap with positive and negative controls before changing expectations. Follow the [review guide](CONTRIBUTING.md) and [evidence policy](ENGINEERING.md#keep-the-expected-result-independent).
 4. Update the affected row in the same change with command, observation, remaining gap, next unblocked step and linked issue/commit. Keep personal assignments in the coordination thread.
 
+[Goals without an end](GOALS.md) has the long aims, as the speed of native code and the way off S0, each with its next steps.
+
 ## Current handoff
 
 - **Checked machine & poll** — After `./x boot`, `node --test tests/compiler/wasm/poll/{compat,poll,scratch,write}.test.mjs` checks [contended parent waits](../.x/bench/wasm_async.md#contended-parent-waits), [pending calls](../tests/compiler/wasm/poll/retention.mjs), [byte buffer release](../tests/compiler/wasm/poll/scratch.mjs) and transfer of [byte arguments](../lyren/build/web/promises.md#exchange-bytes). A parked parent uses one abort listener with `Atomics.waitAsync` or the [timer fallback](../lyren/build/web/workers.md#supply-a-host). An early release needs none. The memory tests enable GC in child processes. Both hosts [hand off full buffers](../.x/bench/wasm_async.md#handing-off-full-byte-buffers). Short [text](../tests/compiler/wasm/poll/text_inputs.lyr) and [byte](../tests/compiler/wasm/poll/byte_inputs.lyr) inputs release excess space even with a cached name. One [spare reply buffer](../.x/bench/wasm_async.md#input-and-reply-storage-during-a-pause) can survive a pause. Callback lifetime and Worker startup remain pending in [#6388](https://github.com/lyren-lang/lyren/issues/6388).
@@ -244,14 +246,14 @@ Made without asking the owner first; reopen in the linked place if needed.
 
 | Decision | Reference |
 | --- | --- |
-| [Retire S0 in stages](../lyren/.x/spec/32-toolchain.md#retiring-s0). [Sources default to Full](../lyren/build/next.md#dialects). The repository root still selects S0 for bootstrap. Track remaining S0 packages, forms, the guide, readers, units, directories and the seed | [#4409](https://github.com/lyren-lang/lyren/issues/4409) |
+| [Retire S0 in stages](../lyren/.x/spec/32-toolchain.md#retiring-s0). [Sources default to Full](../lyren/build/next.md#dialects). The repository root still selects S0 for bootstrap. Track remaining S0 packages, forms, the guide, readers, units, directories and the seed | [No S0 is left](GOALS.md#no-s0-is-left) |
 | No further speed work on the generator: its B0 image cannot exceed 557,056 instructions without a faster process linker | [Limits](../lyren/generate/limits.md#room-for-the-generator-itself) |
 | `println`, `print` and `debug` come from `env.std.io`; effect stays `log` | [Output](../lyren/.x/spec/30-execution.md#output) |
 | Every `env.core` word needs an import (`N42`; `lyr fix --write` adds it). Lower filters still know them; editor reports missing imports only in files with other imports | [Missing imports](../lyren/build/next.md#missing-imports) |
 | One function form, `let f : a -> b -> c := \| x y -> …`, omitting inferable types | [Contributing](CONTRIBUTING.md) |
 | Grouped imports (`let env.core.(num.(u32), option.(none, some))`), gathered by `lyr fmt`. Only `env.core`, `env.std` and `env.deps` allow a plain name to mean a whole module | [Lists of imports](../lyren/.x/spec/17-library.md#lists-of-imports) |
 | `with HANDLER` at line end handles the block below without parentheses | [Handlers](../lyren/.x/spec/03-syntax.md#layout-of-sequences) |
-| S0 gets no new features; C0 gets repairs only | [#4409](https://github.com/lyren-lang/lyren/issues/4409) |
+| S0 gets no new features; C0 gets repairs only | [No S0 is left](GOALS.md#no-s0-is-left) |
 | A lent unnamed owner lives to the end of the enclosing expression where the result may retain the loan; longer loans need a named owner | [Owners without a name](../lyren/.x/spec/26-destruction.md), [#5196](https://github.com/lyren-lang/lyren/issues/5196) |
 | One text type `str` (loan `ref str`); growable array is `vec`; `vector` stays mathematical | [#4502](https://github.com/lyren-lang/lyren/issues/4502), [text operations](../lyren/.x/tests/operations/README.md#text-operations) |
 | `env.std.html` pages are programs (elements handle block messages, attributes are lines; no value trees). `show` accepts `"""` [templates](../lyren/elaborate/templates.md) with context-checked holes (same for `env.std.sqlite`); unsafe holes show `misplaced` | [html.md](../lyren/std/next/html.md) |
@@ -264,10 +266,10 @@ Written on the evening of 28 December 2026. Comment on a PR to take a row.
 | --- | --- |
 | Full-dialect unit raised to 65,520 nodes, 81,920 tokens, 524,287 bytes ([#4949](https://github.com/lyren-lang/lyren/issues/4949)); larger programs hit another limit first | [Checker](../lyren/elaborate/limits.md) (32,768 types, 400,000 steps), [generator](../lyren/generate/limits.md), or Coda `limit steps` |
 | Regex all-matches can take 450× S0 instructions | [#5009](https://github.com/lyren-lang/lyren/pull/5009) (`both`, `draws_both`, `laws`, `spec` pass); needs rebase and re-measurement |
-| Library migration off S0 | [#4982](https://github.com/lyren-lang/lyren/pull/4982) moved `csv`; next `num`, rest of `encoding`, order in [#4409](https://github.com/lyren-lang/lyren/issues/4409) |
+| Library migration off S0 | [#4982](https://github.com/lyren-lang/lyren/pull/4982) moved `csv`; next `num`, rest of `encoding`, order in [No S0 is left](GOALS.md#no-s0-is-left) |
 | Clause bars in column; single clause needs none | Check [nested lists](../tests/compiler/syntax/lists.txt) and [N17](../lyren/syntax/ungrouped.md#clauses-behind-a-match) after [#4928](https://github.com/lyren-lang/lyren/pull/4928), then [#5023](https://github.com/lyren-lang/lyren/pull/5023) |
 | `=` compares wherever `bool` is expected, including behind a loan | Drafts [#5024](https://github.com/lyren-lang/lyren/pull/5024), [#5025](https://github.com/lyren-lang/lyren/pull/5025) (accepts 3 currently refused guards), [#5026](https://github.com/lyren-lang/lyren/pull/5026) never ran |
-| Cross-OS paths (suites still hardcode Debian/macOS paths) | [#5033](https://github.com/lyren-lang/lyren/issues/5033) (Linux), [#4868](https://github.com/lyren-lang/lyren/issues/4868) (Windows) |
+| Cross-OS paths (suites still hardcode Debian/macOS paths) | [#5033](https://github.com/lyren-lang/lyren/issues/5033) (Linux), [Windows without WSL](GOALS.md#windows-without-wsl) |
 | Template vs browser parsing on edge fixed texts | [#4986](https://github.com/lyren-lang/lyren/pull/4986) needs real-browser comparison |
 | Coda room for larger modules | [#5028](https://github.com/lyren-lang/lyren/pull/5028) crashes on macOS with 32 MiB |
 | Missing imports: display-only guide blocks, non-Markdown site code, import-free editor docs unchecked | [Missing imports](../lyren/build/next.md#missing-imports) |

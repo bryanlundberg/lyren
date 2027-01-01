@@ -83,7 +83,7 @@ independent observation of checked behavior. Native and Wasm code share
 verified Coda where supported. An implementation of a pass in S0, an S0
 source input and a pass that emits S0 are three separate dependencies.
 
-For [the migration](https://github.com/lyren-lang/lyren/issues/4409),
+For [the migration](../../../.github/GOALS.md#no-s0-is-left),
 retire a route at its last consumer. Require the following evidence.
 
 - Exercise cold builds, reuse after an edit and separate compilation.

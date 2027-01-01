@@ -1,0 +1,102 @@
+# Goals without an end
+
+Some aims never close, so an issue for one only grows. Each has a row here in their
+place: what it wants, how to see where it stands, and what comes next. The plan of each
+lives beside its code. Open an issue for one step when it needs a discussion, and change
+this page with the commit that moves a goal.
+
+| Goal | See where it stands | Plan |
+| --- | --- | --- |
+| [Native code is the fastest](#native-code-is-the-fastest) | [Twelve programs](../.x/bench/awfy/README.md#results-on-31-december-2026) | [Optimizations of Coda](../coda/optimizations.md) |
+| [No S0 is left](#no-s0-is-left) | `git grep -l 'env\.s0\.'` | [Retiring S0](../lyren/.x/spec/32-toolchain.md#retiring-s0) |
+| [Builds share verified results](#builds-share-verified-results) | [Benchmarks](../lyren/build/shared_cache.md) | [Distributed builds](../lyren/build/distributed.md) |
+| [Mathematics in the dependent dialect](#mathematics-in-the-dependent-dialect) | [Library](../lyren/std/proof/README.md) | [Chapter 48](../lyren/.x/spec/48-mathematical-foundations.md) |
+| [Windows without WSL](#windows-without-wsl) | [Systems](../coda/system/README.md) | The steps below |
+
+Ownership, dependent types and effects come before all of these, see the
+[roadmap](../lyren/.x/roadmap.md).
+
+## Native code is the fastest
+
+Each program of [awfy](../.x/bench/awfy/README.md) and [std](../.x/bench/std/README.md)
+shall beat C++, Rust and Blood. No pass may assume what is not proved, and in doubt the
+slower code stays.
+
+On 31 December 2026 Lyren was ahead of both g++ and rustc in `json`, `cd`, `havlak`,
+`permute`, `queens`, `storage` and `towers`, and level with them in `mandelbrot`. It was
+behind the faster of the two in `nbody` (1.9 times its time), `bounce` (1.7), `sieve`
+(1.6) and `list` (1.5). Those four come next.
+
+Known gaps are in the [order of the steps](../coda/optimizations/order.md). Two that
+programs run into: a float that is stored has its NaN put right, even if only floats read
+it back, which needs to know [which loads can see a store](../coda/optimizations/memory.md)
+(M19). And a function that returns early saves registers for the path that it does not
+take, unless it [calls itself](../coda/machine/framing.lyr).
+
+## No S0 is left
+
+S0 is the dialect that builds the compiler. It gets no new features. On 1 January 2027,
+4,084 files with 939,000 lines named a module of it, and 14,101 Lyren files with 914,000
+lines did not. Most of the rest is `lyren/elaborate`, `lyren/coda`, `coda/graph`,
+`lyren/generate` and the tests of the compiler.
+
+1. A workspace asks for S0 with `dialect := s0`. Done: a source is full by default.
+2. A program that reads its input goes through `next_coda` and the optimizer. Done for
+   Linux on x86-64 and for macOS.
+3. A unit is checked against the interfaces of its modules instead of their sources.
+4. Each directory moves with equal output for all of its tests: first the tools of `.x`
+   and the site, then `lyren/std`, `lyren/lsp`, `lyren/build` and `lyren/cli`, then the
+   compiler. Where S0 tells cases apart by a number or a flag, the port has a sum first.
+5. The compiler of the full dialect builds itself, and its image takes the place of C0.
+
+`lyren/std/collections/words.lyr` stays until `lyren/build` moves.
+
+## Builds share verified results
+
+A build with a cache gives the bytes or the failure of a clean build of the same inputs,
+asks others only for what it lacks, and never needs them. Sharing stays off until a
+project asks for it. The lookups, the batches, the workers that hash keys and the
+admission rule exist, with [proofs](../tests/dependent/shared_cache.lyr) of the model.
+
+1. One snapshot of all inputs gives both the key and the build, also for the tools and
+   for files that were looked for and not there.
+2. A trust policy for restored results, and generations checked at each reuse.
+3. A reader and a stale writer during an eviction, and a publication cut off halfway.
+4. Measurements between two hosts over HTTPS. All numbers so far are from one machine.
+5. Workers on other hosts, with the same admission rule. A late, lost or doubled reply
+   may not change a result.
+
+Steps 1 to 3 come before any claim about a cache of more than one user.
+
+## Mathematics in the dependent dialect
+
+[Chapter 48](../lyren/.x/spec/48-mathematical-foundations.md) has the direction:
+predicative cubical type theory, resizing and classical axioms only where somebody names
+them. Axioms with a [ledger](../lyren/compiler/dependent/modules.md), evidence that the
+elaborator [finds](../lyren/compiler/dependent/implicits.md#registered-evidence), nested
+sums, quotients, resizing with fixed points, and choice exist.
+
+1. A statement of the [kernel rules](../lyren/compiler/dependent/judgments.md) beyond
+   functions, pairs and booleans: paths, then glued types, higher sums and usages. A
+   second checker needs them, and nothing claims soundness before.
+2. [Nested sums](../lyren/compiler/dependent/sums.md#nested-types) through older sums
+   with paths or with nested types of their own.
+
+## Windows without WSL
+
+`lyr.exe` shall need neither WSL nor a compiler, linker or SDK of others.
+
+1. Done: `lyr build --target x64_windows` writes a PE program that reads, prints and ends
+   with a status, and [CI runs it](../tests/compiler/coda/windows/README.md) on Windows.
+2. Files, folders, arguments, the clock, random bytes and processes, as further rows of
+   [the lifter](../coda/lift/README.md). Paths and arguments are UTF-16 there, and a text
+   that is none is reported. [units.txt](../tests/compiler/coda/windows/units.txt) lists
+   what each unit lacks first.
+3. One operation that starts a program with its arguments, variables, folder and three
+   streams takes the place of `fork`, `dup` and `exec` in the driver on every system.
+   Then `lyr.exe` checks, formats, runs and builds a workspace.
+4. `x.ps1` runs it without WSL.
+5. `aarch64_windows` with the same system layer.
+
+Lyren writes the whole file with its import table, names functions of the system as those
+of C, and links no C runtime.

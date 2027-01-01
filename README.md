@@ -365,7 +365,8 @@ The [template queue](lyren/compiler/macros/queue/slots.lyr),
 and [animation curves](site/core/motion.lyr) use the full dialect.
 
 [Coverage](.x/coverage.md) counts the rules that have tests, and
-[Start here](.github/START_HERE.md) lists what is missing.
+[Start here](.github/START_HERE.md) lists what is missing, and
+[goals without an end](.github/GOALS.md) the long aims.
 
 ### Where Lyren runs
 
