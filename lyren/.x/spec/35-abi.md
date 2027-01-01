@@ -182,6 +182,60 @@ let load : ptr u8 -> u8 / unsafe := foreign (
 
 A wrapper may declare an upper-bound row like `io` around `with unsafe (ly_put n)`, propagating `io` to callers, though an enclosing `io` handler will not intercept `ly_put` (to make it testable/interceptable, request a program operation handled by a handler calling `ly_put`).
 
+### macOS frameworks
+
+A hosted macOS import may add one static `framework` after `failure`
+and before any result metadata. This field names the system framework
+that provides the C symbol. A package can thus carry its own link
+requirement through an ordinary Lyren import.
+
+```lyren
+let env.core.(num.(u32), ptr.(unsafe))
+
+let display : () -> u32 / unsafe := foreign (
+  symbol     := "CGMainDisplayID",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible",
+  framework  := "CoreGraphics",
+)
+```
+
+1. Check the final fields of **every** descriptor, including spreads and
+   unselected arms. Require a case-sensitive name matching
+   `[A-Za-z_][A-Za-z0-9_]*` in a macOS C environment. Reject paths,
+   options, lists, exports and other environments at the descriptor.
+   Omission keeps ordinary symbol resolution. A name supplies no evidence
+   about the signature, effects, lifetime or availability of the symbol.
+2. Select [target arms](#foreign-target-arms-and-callback-loans) and follow
+   runtime references from the product's entry, exports and required
+   initializers, across all roots and package boundaries. Include reachable
+   function values and both sides of a runtime choice. Exclude erased code,
+   unselected static arms and unreferenced declarations. Freeze this set
+   before optional optimization. Inlining and LTO cannot change the result.
+3. Carry each selected requirement with its import through separate
+   compilation. Repeated paths to one declaration count once. For a given
+   target and symbol, reject inconsistent providers (including an omitted
+   versus a named one) or a conflicting definition in the image. Retain
+   the [signature checks](#native-signature-agreement). A freestanding
+   image cannot satisfy a framework requirement.
+4. At final link resolve each distinct name in the selected target SDK
+   in ascending ASCII byte order. Require the declared symbol from that
+   framework or its declared re-exports. A missing provider or symbol is
+   a link error naming the import. Never search the build host as a fallback.
+   Pass `-framework` and the name as separate arguments to a Darwin linker
+   that uses this option. Record the provider in the binding fingerprint
+   and the ordered requirements and resolved SDK inputs in the link key.
+   The call layout and runtime representation stay unchanged.
+
+For [#9948](https://github.com/lyren-lang/lyren/issues/9948), link an exported
+wrapper and a program that both call `display` in one build. Expect one
+`-framework CoreGraphics` pair. Remove both references and expect none,
+even with the declaration still imported. Repeat with LTO off and on.
+With only the wrapper, an SDK missing CoreGraphics must fail at link.
+A Linux build selecting a different arm needs no macOS SDK. See the
+[descriptor cases](../tests/abi/link/metadata.lyr).
+
 ### Sharing a binding profile
 
 Share descriptor fields via ordinary named products, [spread](02-language.md#labels-spread-and-assignment) and [staging](09-types.md):

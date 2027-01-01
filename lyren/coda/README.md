@@ -70,7 +70,9 @@ Mac Coda tools suite with [a C callee](../../tests/compiler/coda/linked/callee.c
 The [declaration](../.x/spec/35-abi.md#names-of-targets) promises no callbacks,
 no retained addresses and at most 1 MiB of C stack including callees.
 The [Accelerate example](../std/autograd/README.md#apple-accelerate) links
-a system framework for one native build.
+a system framework for one native build with a linker wrapper. The
+[framework field](../.x/spec/35-abi.md#macos-frameworks) still needs support
+in the checker, the import metadata and the driver.
 
 ## GPU library mode
 
