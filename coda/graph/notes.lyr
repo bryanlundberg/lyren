@@ -24,6 +24,8 @@ let env.package.graph.bounds
 
 let env.package.graph.wide_bounds
 
+let env.package.graph.float_keys
+
 // Eight bytes for each value: its least and its greatest number.
 let limits := places.notes
 
@@ -267,7 +269,7 @@ let trace : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | words.acting   -> 0
         | words.charging -> 0
         | words.on_vectors  -> 0
-        | words.on_floats   -> 0
+        | words.on_floats   -> floats b at low steps
         | words.referring   -> 0
         | words.testing     -> 0
         | words.calling_ref -> 0
@@ -541,6 +543,75 @@ let trace_wide : bytes -> u32 -> u32 -> u32 -> u32 :=
           | _ -> 0
       )
       | _                          -> 0
+
+// The keys between which a float lies, see float_keys.lyr.
+let {pub} float_span : bytes -> u32 -> u32 -> ((u32, u32), (u32, u32)) :=
+  | b type v -> (
+    let x  := stand.resolve b v;
+    let at := match stand.meaning_of x with
+      | stand.known       -> 0
+      | stand.other_value -> stand.definition b x;
+    match stand.meaning_of x with
+      | stand.known -> float_keys.of_bits type (stand.low b x) (stand.high b x) |> twice
+      | stand.other_value -> match at with
+        | _ when is_literal b at ->
+          float_keys.of_bits type (cells.load4 b (at + 2)) (upper_word b type at)
+            |> twice
+        | _ -> (
+          let (span, _) := wide b x;
+          span
+        )
+  )
+
+let twice : (u32, u32) -> ((u32, u32), (u32, u32)) :=
+  | k -> (k, k)
+
+let is_literal : bytes -> u32 -> bool :=
+  | b at -> match at with
+    | 0 -> false
+    | _ -> code.operation b at = 0
+
+let upper_word : bytes -> u32 -> u32 -> u32 :=
+  | b type at -> match type with
+    | 0 -> 0
+    | _ -> cells.load4 b (at + 6)
+
+// What a comparison of floats says that holds. Neither is a NaN, and the keys have that
+// order.
+let floats : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at answer steps -> match code.operation b at - 51 with
+    | _ when answer = 0 -> 0
+    | 0                 -> related b at true  steps
+    | 1                 -> related b at false steps
+    | 2                 -> related b at true  steps
+    | _                 -> 0
+
+let related : bytes -> u32 -> bool -> u32 -> u32 :=
+  | b at touches steps -> (
+    let type := code.input_type b at % 2;
+    let x    := cells.load b (at + 2);
+    let y    := cells.load b (at + 4);
+    let (least, most) := float_keys.ends type;
+    let (_, high)     := float_span b type y;
+    let (low, _)      := float_span b type x;
+    let last  := wide_bounds.lesser  high most;
+    let first := wide_bounds.greater low  least;
+    let (below, above) := match touches with
+      | true  -> (last, first)
+      | false -> (float_keys.previous last, float_keys.next first);
+    let _ := learn_float b type x (least, below) steps;
+    learn_float b type y (above, most) steps
+  )
+
+let learn_float : bytes -> u32 -> u32 -> ((u32, u32), (u32, u32)) -> u32 -> u32 :=
+  | b type v span steps -> (
+    let x := stand.resolve b v;
+    match stand.meaning_of x with
+      | stand.known -> 0
+      | stand.other_value -> match is_literal b (stand.definition b x) with
+        | true  -> 0
+        | false -> learn_wide b x span steps
+  )
 
 // What a fixed answer of a comparison says about two i64.
 let compared : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=

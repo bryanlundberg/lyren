@@ -1,0 +1,93 @@
+// What `ranges` finds out about operations on floats: the answer of a comparison that the
+// ones above it decide. The range of a conversion is such a comparison, and a program often
+// has made it before. See float_keys.lyr for the order.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.stand
+
+let env.package.graph.bounds
+
+let env.package.graph.notes
+
+let env.package.graph.wide_bounds
+
+let env.package.graph.float_keys
+
+// Return 1 if a literal stands for the result from now on.
+let {pub} operation : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> match code.operation b at with
+    | 51 -> compared b at v (equal b at)
+    | 52 -> compared b at v (below b at false)
+    | 53 -> compared b at v (below b at true)
+    | 58 -> wider b at v
+    | _  -> notes.define b v 0 bounds.most * 0
+
+// 2 if nobody knows the answer.
+let compared : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b _ v answer -> match answer with
+    | 2 -> notes.define b v 0 1 * 0
+    | _ -> (
+      let _ := notes.define b v answer answer;
+      match stand.is_original b v with
+        | true  -> stand.set_literal b v answer 0
+        | false -> 0
+    )
+
+let spans : bytes -> u32 -> (((u32, u32), (u32, u32)), ((u32, u32), (u32, u32)), bool) :=
+  | b at -> (
+    let type  := code.input_type b at % 2;
+    let left  := cells.load b (at + 2) |> notes.float_span b type;
+    let right := cells.load b (at + 4) |> notes.float_span b type;
+    let both  := match float_keys.has_no_nan type left with
+      | true  -> float_keys.has_no_nan type right
+      | false -> false;
+    (left, right, both)
+  )
+
+let below : bytes -> u32 -> bool -> u32 :=
+  | b at touches -> (
+    let (left, right, both) := spans b at;
+    let (xl, xh) := left;
+    let (yl, yh) := right;
+    let holds := match touches with
+      | true  -> opposite (wide_bounds.is_less yl xh)
+      | false -> wide_bounds.is_less xh yl;
+    let fails := match touches with
+      | true  -> wide_bounds.is_less yh xl
+      | false -> opposite (wide_bounds.is_less xl yh);
+    match true with
+      | _ when opposite both -> 2
+      | _ when holds         -> 1
+      | _ when fails         -> 0
+      | _                    -> 2
+  )
+
+let equal : bytes -> u32 -> u32 :=
+  | b at -> (
+    let (left, right, both) := spans b at;
+    let (xl, xh) := left;
+    let (yl, yh) := right;
+    match true with
+      | _ when opposite both             -> 2
+      | _ when wide_bounds.is_less xh yl -> 0
+      | _ when wide_bounds.is_less yh xl -> 0
+      | _                                -> 2
+  )
+
+let opposite : bool -> bool :=
+  | true  -> false
+  | false -> true
+
+// An f64 that was an f32 lies between the same numbers.
+let wider : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> (
+    let span := cells.load b (at + 2) |> notes.float_span b 0;
+    match float_keys.has_no_nan 0 span with
+      | false -> notes.define b v 0 bounds.most * 0
+      | true -> notes.define_wide b v (float_keys.widened span) (wide_bounds.every 0) * 0
+  )

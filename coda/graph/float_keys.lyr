@@ -1,0 +1,83 @@
+// The order of floats as one of words. Each float that is no NaN has a key of 64 bits: both
+// zeros have 2^63, and the bits without the sign say how far any other one is above or
+// below that. An f32 has its bits in the upper half. So notes.lyr can keep between which
+// keys a float lies as it does for a word.
+//
+// A NaN has a key behind those of the infinities, and no comparison with one holds. So what
+// a comparison says that held also leaves every NaN out.
+//
+// Each pair here has the low half of a key first. A type is 0 for f32 and 1 for f64.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.package.graph.wide_bounds
+
+let middle := 2147483648
+
+// The key of the bits of a float.
+let {pub} of_bits : u32 -> u32 -> u32 -> (u32, u32) :=
+  | type low high -> match type with
+    | 0 -> key 0   (low  % middle) (low  / middle)
+    | _ -> key low (high % middle) (high / middle)
+
+let key : u32 -> u32 -> u32 -> (u32, u32) :=
+  | low high sign -> match sign with
+    | 0 -> (low, middle + high)
+    | _ -> match low with
+      | 0 -> (0, middle - high)
+      | _ -> (0 - low, middle - high - 1)
+
+// The keys of both infinities, the least and the greatest key of a number.
+let {pub} ends : u32 -> ((u32, u32), (u32, u32)) :=
+  | type -> match type with
+    | 0 -> ((0, 8388608), (0, 4286578688))
+    | _ -> ((0, 1048576), (0, 4293918720))
+
+let {pub} has_no_nan : u32 -> ((u32, u32), (u32, u32)) -> bool :=
+  | type span -> (
+    let (least, most) := ends type;
+    let (first, last) := span;
+    match wide_bounds.is_less first least with
+      | true  -> false
+      | false -> match wide_bounds.is_less most last with
+        | true  -> false
+        | false -> true
+  )
+
+let {pub} next : (u32, u32) -> (u32, u32) :=
+  | k -> (
+    let (low, high) := k;
+    match low with
+      | 4294967295 -> (0, high + 1)
+      | _          -> (low + 1, high)
+  )
+
+let {pub} previous : (u32, u32) -> (u32, u32) :=
+  | k -> (
+    let (low, high) := k;
+    match low with
+      | 0 -> (4294967295, high - 1)
+      | _ -> (low - 1, high)
+  )
+
+// The keys of f64 between which the numbers of an f32 lie. One of its numbers below the
+// normal ones gives way to the nearest end outside that needs no shift.
+let {pub} widened : ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) :=
+  | span -> (
+    let ((_, first), (_, last)) := span;
+    let low := match first < middle with
+      | true  -> wider (middle - first)  1 true
+      | false -> wider (first  - middle) 0 false;
+    let high := match last < middle with
+      | true  -> wider (middle - last)   1 false
+      | false -> wider (last   - middle) 0 true;
+    (low, high)
+  )
+
+let wider : u32 -> u32 -> bool -> (u32, u32) :=
+  | size sign away -> match true with
+    | _ when size = 0          -> key 0 0 sign
+    | _ when size = 2139095040 -> key 0 2146435072 sign
+    | _ when size < 8388608 -> match away with
+      | true  -> key 0 939524096 sign
+      | false -> key 0 0 sign
+    | _                     -> key (size % 8 * 536870912) (size / 8 + 939524096) sign

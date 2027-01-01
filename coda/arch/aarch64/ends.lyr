@@ -1,0 +1,177 @@
+// Whether a comparison has shown that a float has a place in a word, so that its conversion
+// cannot trap.
+//
+//   flt minus_one x, flt x limit / switch / f2u x      no test in front of fcvtzu
+//
+// What holds in the block of the conversion is what each switch above it needs to lead
+// there, and what a `check` above it lets pass. A comparison with a NaN does not hold, so
+// both ends of the range have to come from ones that do.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.homes
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.machine.constants
+
+let env.package.arch.debts
+
+// How many blocks and how many checks in front of the conversion get a look.
+let levels := 8
+
+let checks := 16
+
+// A lower end counts 1 and an upper one 2.
+let both_ends := 3
+
+// Whether the conversion at a place, which defines v, never traps.
+let {pub} holds : bytes -> u32 -> u32 -> bool :=
+  | b at v -> (
+    let n     := homes.block b v;
+    let found := flow.start b n |> code.after_list b |> checked b at at 0 checks;
+    above b at n found levels = both_ends
+  )
+
+let above : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at n found left -> match true with
+    | _ when found = both_ends -> found
+    | _ when n = 0             -> found
+    | _ when left = 0          -> found
+    | _ -> (
+      let p    := flow.parent b n;
+      let last := flow.ending b p;
+      let more := match debts.only_way b n with
+        | false -> 0
+        | true  -> led b at last n;
+      let here := joined found more;
+      above b at p here (left - 1)
+    )
+
+// What a switch with one case needs to lead to block n.
+let led : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at last n -> match code.operation b last with
+    | 24 when cells.load b (last + 4) = 1 -> (
+      let arm := last + 10;
+      let yes := match cells.load4 b (last + 6) with
+        | 0 -> cells.load b (code.after_edge b arm) = n
+        | 1 -> cells.load b arm = n
+        | _ -> false;
+      match yes with
+        | true  -> cells.load b (last + 2) |> told b at 4
+        | false -> 0
+    )
+    | _                                   -> 0
+
+// What the checks from one place up to the conversion say.
+let checked : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop found left from -> match true with
+    | _ when from = stop -> found
+    | _ when left = 0    -> found
+    | _ -> match code.operation b from with
+      | 31 -> cells.load b (from + 2) |> told b at 4 |> joined found
+        |> next_checks b at stop left from
+      | _  -> next_checks b at stop left from found
+
+let next_checks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop left from found ->
+    code.after b from |> checked b at stop found (left - 1)
+
+let joined : u32 -> u32 -> u32 :=
+  | a c -> match a with
+    | _ when a = c -> a
+    | 0            -> c
+    | _ when c = 0 -> a
+    | _            -> both_ends
+
+// What a word that is not 0 says: a comparison, or several that hold at once.
+let told : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left v -> match constants.definition b v with
+    | 0    -> 0
+    | from -> match code.operation b from with
+      | _ when left = 0 -> 0
+      | 8  -> (
+        let one := cells.load b (from + 2) |> told b at (left - 1);
+        cells.load b (from + 4) |> told b at (left - 1) |> joined one
+      )
+      | 52 -> compared b at from true
+      | 53 -> compared b at from false
+      | _  -> 0
+
+let compared : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b at from strict -> (
+    let x := cells.load b (at   + 2);
+    let l := cells.load b (from + 2);
+    let r := cells.load b (from + 4);
+    match true with
+      | _ when r = x -> match constants.is_known b l with
+        | false -> 0
+        | true  -> match lower_end b at l strict with
+          | true  -> 1
+          | false -> 0
+      | _ when l = x -> match constants.is_known b r with
+        | false -> 0
+        | true  -> match upper_end b at r strict with
+          | true  -> 2
+          | false -> 0
+      | _            -> 0
+  )
+
+// The bits of the literal behind the sign, and the sign.
+let size_of : bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at v -> match code.input_type b at % 2 with
+    | 0 -> (
+      let word := constants.low b v;
+      (word % 2147483648, 0, word / 2147483648)
+    )
+    | _ -> (
+      let word := constants.high b v;
+      (word % 2147483648, constants.low b v, word / 2147483648)
+    )
+
+// The bits of 2^k.
+let power : bytes -> u32 -> u32 -> u32 :=
+  | b at k -> match code.input_type b at % 2 with
+    | 0 -> (127  + k) * 8388608
+    | _ -> (1023 + k) * 1048576
+
+// Above -1 a float drops to 0 or more. With a sign, the word has -2^k itself.
+let lower_end : bytes -> u32 -> u32 -> bool -> bool :=
+  | b at v strict -> (
+    let (upper, lower, minus) := size_of b at v;
+    let signed := code.operation b at = 61;
+    let end    := match signed with
+      | true  -> word_bits b at - 1 |> power b at
+      | false -> power b at 0;
+    match true with
+      | _ when minus = 0   -> true
+      | _ when upper < end -> true
+      | _ when end < upper -> false
+      | _ when 0 < lower   -> false
+      | _ when signed      -> true
+      | _                  -> strict
+  )
+
+let upper_end : bytes -> u32 -> u32 -> bool -> bool :=
+  | b at v strict -> (
+    let (upper, lower, minus) := size_of b at v;
+    let bits := match code.operation b at with
+      | 61 -> word_bits b at - 1
+      | _  -> word_bits b at;
+    let end := power b at bits;
+    match true with
+      | _ when minus = 1   -> true
+      | _ when upper < end -> true
+      | _ when end < upper -> false
+      | _ when 0 < lower   -> false
+      | _                  -> strict
+  )
+
+let word_bits : bytes -> u32 -> u32 :=
+  | b at -> match code.result_type b at % 2 with
+    | 0 -> 32
+    | _ -> 64

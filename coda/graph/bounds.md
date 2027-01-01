@@ -89,6 +89,22 @@ below `2^64 - 3` ends at `2^64 - 1` at most and one below `2^64 - 2` can wrap, s
 `wrong_way` walks away from its limit. They keep their tests. Loops with several edges
 back have no facts about an `i64`, and neither have trip counts.
 
+## Floats
+
+`ranges` keeps bounds of floats as well, for comparisons with literals and with each other.
+[float_keys.lyr](float_keys.lyr) gives each number the key that stands for its place in the
+order, so the row of an `i64` holds them. Both zeros have one key, and a NaN lies behind the
+infinities.
+
+A comparison with a NaN does not hold. So only one that held says something, and its bounds
+leave out every NaN. `¬(x <. 0.0)` says nothing. [real_facts.lyr](real_facts.lyr) decides a
+comparison only if neither operand can be a NaN. `widen` takes the bounds of an `f32` along,
+and every other operation on floats gives a number of which nothing is known.
+
+This removes the range test of a conversion behind a guard that says as much.
+[float_guards.coda](../../tests/compiler/coda/graph/modules/float_guards.coda) has both
+kinds of guards.
+
 ## Bits of a word
 
 [bit_facts.lyr](bit_facts.lyr) models an `i32` as `(must, may)` where `x & must == must` and `x & may == x` (`(x, x)` = exact, `(0, 4294967295)` = top, `may - must` = free bits):

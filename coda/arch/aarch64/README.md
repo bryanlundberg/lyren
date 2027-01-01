@@ -120,7 +120,7 @@ can split one product across two shifted additions or subtractions.
 - [Adjacent branches on the same floating pair](../../../tests/compiler/coda/machine/README.md#adjacent-floating-comparisons)
   can share an FCMP, including when the second test reverses the operands.
 - **`fpcr` & C ABI:** Standalone Linux programs set `fpcr` at startup; macOS and linked Linux programs save/restore caller `fpcr` in the [frame](frame.lyr) (skipped by [modes.lyr](modes.lyr) if the module has no float/vector ops and no imports). Bit `DN` is set so hardware produces canonical NaNs without extra checks. [C functions](../../system/README.md#functions-of-c) pass the first 8 floats in `s0`/`d0`–`s7`/`d7` (excess packed on stack on macOS, 8-byte slots on Linux) and return in `s0`/`d0`.
-- **Conversions & immediates:** `fcvtzu`/`fcvtzs` saturate out-of-range inputs, so truncated values are bounds-checked first (NaN fails the upper check). `fmov` materializes [short floats](wides.lyr) (e.g., `1.0`, `0.5`) directly.
+- **Conversions & immediates:** `fcvtzu`/`fcvtzs` saturate out-of-range inputs, so truncated values are bounds-checked first (NaN fails the upper check). [ends.lyr](ends.lyr) leaves that out where comparisons above the conversion already hold both ends. `fmov` materializes [short floats](wides.lyr) (e.g., `1.0`, `0.5`) directly.
 - **Byte constants** use `movi vD.16b, #n` for the low byte of a constant
   `splat.i8` and for a repeated 32-bit word with four equal bytes. The
   [byte test](../../../tests/compiler/coda/graph/modules/packed_lanes.coda)
@@ -654,7 +654,7 @@ Entry programs live in [targets](../../targets/README.md#programs).
 | [bit_counts.lyr](../../machine/bit_counts.lyr) | [Leading zeros](../../../tests/compiler/coda/graph/modules/leading.coda) of a 64-bit word with `clz`, including 64 for zero, and [trailing zeros](../../../tests/compiler/coda/graph/modules/trailing.coda) of either width with `rbit` and `clz` |
 | [zeros.lyr](zeros.lyr), [scales.lyr](scales.lyr), [population.lyr](population.lyr) | [Bit counts](../../../tests/compiler/coda/graph/modules/populations.coda) with `cnt.8b` and `addv.8b`, `extend_u` elision, shifted ops, signed comparisons, [carries](../../../tests/compiler/coda/graph/modules/carry_words.coda), [rotations](../../machine/rotations.lyr) |
 | [alike.lyr](alike.lyr), [behind.lyr](behind.lyr), [early.lyr](early.lyr) | Literal reuse, post-function 64-bit pools, loop literal hoisting |
-| [modes.lyr](modes.lyr), [wides.lyr](wides.lyr), [packed.lyr](packed.lyr), [floats.lyr](floats.lyr), [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr) | `fpcr` detection, float/vector moves, SIMD and shuffle lowering; a float is not reloaded from the slot just stored |
+| [modes.lyr](modes.lyr), [wides.lyr](wides.lyr), [packed.lyr](packed.lyr), [floats.lyr](floats.lyr), [ends.lyr](ends.lyr), [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr) | `fpcr` detection, float/vector moves, SIMD and shuffle lowering; a float is not reloaded from the slot just stored |
 | [atomics.lyr](atomics.lyr), [references.lyr](references.lyr) | [Atomic forms](#atomic-forms), function addresses, indirect calls/tail calls |
 | [access.lyr](access.lyr), [outside.lyr](outside.lyr), [faults.lyr](faults.lyr), [covers.lyr](covers.lyr), [ranges.lyr](ranges.lyr), [few.lyr](few.lyr) | Loads/stores, [out-of-bounds](outside.md) faults, checks that a later access covers, `copy`/`fill` routines, inline copies of a few bytes |
 | [charges.lyr](charges.lyr), [debts.lyr](debts.lyr) | Units/room, deferred debt payments, and trap exit |
