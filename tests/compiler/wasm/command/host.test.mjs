@@ -128,7 +128,7 @@ function slowly(name, most, { event = 0, fails = 0, last = 6 } = {}) {
   return { ...answer, taken, calls }
 }
 
-// `heaped` goes through the lifter, and the other two write from Coda.
+// A few lines, a file, and a text that grows on the heap.
 const writers = ['repeated', 'filed', 'heaped']
 
 test('a full output is waited for, and every byte comes once', () => {
@@ -233,9 +233,8 @@ test('no command has more than 1,023 pages, and none grows', () => {
   assert.equal(withArguments([]).pages, 1023)
   for (const key of names) {
     const exports = WebAssembly.Module.exports(built[key].module)
-    // The lifted command also exports the entry point called by _start.
-    const expected = key === 'twice' || key === 'heaped' ? ['_start', 'main', 'memory'] : ['_start', 'memory']
-    assert.deepEqual(exports.map(({ name }) => name).sort(), expected)
+    // A command that the lifter makes would export main as well.
+    assert.deepEqual(exports.map(({ name }) => name).sort(), ['_start', 'memory'], key)
   }
 })
 
