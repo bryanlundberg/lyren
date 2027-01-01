@@ -150,6 +150,13 @@ there too, 1 MiB at a time in a large heap.
   have 128 MiB at most. Programs whose container addresses [hold a number](#drops-without-recursion)
   keep 4,096 pages.
 
+- **Small heaps.** A module with 16 pages or fewer has no units. It keeps the lists of all
+  classes, and every byte behind the frames is for blocks. Who states so few pages counts
+  on them: `lyr fuzz native` fills two pages up to the last 320 bytes. With more pages, up
+  to 16 KiB in front of the first unit and 16 bytes for each unit are lost. Small blocks
+  take their memory from the units too, so a single vec can double once less in a heap of
+  little more than a power of two.
+
 A program whose blocks all have fixed small sizes has none of these functions.
 
 ### Other providers
