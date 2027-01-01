@@ -1,0 +1,238 @@
+// TYP.INDIRECT - 25, Finite representation: let t := new r may name t in r behind a container. Its
+// constructor and its pattern take the whole of r. #10043.
+
+// A tree without names for its parts.
+let new_tree := (
+  id := "TYP.INDIRECT.048",
+  source := raw """
+    let env.core.(mem.(ref), num.(u32))
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let tree := new (u32, list tree)
+
+    let leaf : u32 -> tree :=
+      | n -> tree (n, nil)
+
+    let total : ref tree -> u32 :=
+      | (tree (n, kids)) -> n + all kids
+
+    let all : ref (list tree) -> u32 :=
+      | nil            -> 0
+      | cons (t, rest) -> total t + all rest
+
+    let main :=
+      | () -> (
+        let t := tree (1, cons (leaf 3, cons (leaf 4, nil)));
+        total (ref t)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "8", native := pass),
+)
+
+// A box breaks the cycle as well.
+let new_chain := (
+  id := "TYP.INDIRECT.049",
+  source := raw """
+    let env.core.(
+      effect.(fail),
+      failure.(oom),
+      mem.(alloc, box, ref),
+      num.(u32),
+      option.(none, option, some),
+    )
+
+    let chain := new (u32, option (box chain))
+
+    let length : ref chain -> u32 :=
+      | (chain (_, rest)) -> match rest with
+        | none         -> 1
+        | some (box c) -> 1 + length c
+
+    let build : u32 -> chain / alloc, fail oom :=
+      | 0 -> chain (0, none)
+      | n -> chain (n, some (box (build (n - 1))))
+
+    let main :=
+      | () -> (
+        let c := build 4;
+        length (ref c)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "5", native := pass),
+)
+
+// So does a vec, whose elements a loan reaches.
+let new_in_vec := (
+  id := "TYP.INDIRECT.050",
+  source := raw """
+    let env.core.(
+      array.(vec),
+      mem.(alloc, mut, ref),
+      num.(u32),
+    )
+
+    let node := new (u32, vec node)
+
+    let weight : ref node -> u32 :=
+      | (node (n, _)) -> n
+
+    let main :=
+      | () -> (
+        let kids : vec node := mut (vec.empty ());
+        let _ := vec.push (node (4, vec.empty ())) kids;
+        let _ := vec.push (node (5, vec.empty ())) kids;
+        weight (ref kids[0]) + weight (ref kids[1])
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "9", native := pass),
+)
+
+// The pattern of a list moves a tree out, and the rest drops.
+let new_moved := (
+  id := "TYP.INDIRECT.051",
+  source := raw """
+    let env.core.(mem.(ref), num.(u32))
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let tree := new (u32, list tree)
+
+    let first : list tree -> tree :=
+      | nil         -> tree (0, nil)
+      | cons (t, _) -> t
+
+    let value : ref tree -> u32 :=
+      | (tree (n, _)) -> n
+
+    let main :=
+      | () -> (
+        let t := first (cons (tree (3, cons (tree (4, nil), nil)), nil));
+        value (ref t)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+// A pattern looks into the first part.
+let new_literal := (
+  id := "TYP.INDIRECT.052",
+  source := raw """
+    let env.core.(mem.(ref), num.(u32))
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let tree := new (u32, list tree)
+
+    let kind : ref tree -> u32 :=
+      | (tree (0, _)) -> 1
+      | (tree (_, _)) -> 2
+
+    let main :=
+      | () -> (
+        let a := tree (0, nil);
+        let b := tree (7, nil);
+        (kind (ref a), kind (ref b))
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(1, 2)", native := pass),
+)
+
+// Other numbers match nothing.
+let new_uncovered := (
+  id := "TYP.INDIRECT.053",
+  source := raw """
+    let env.core.(mem.(ref), num.(u32))
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let tree := new (u32, list tree)
+
+    let kind : ref tree -> u32 :=
+      | (tree (0, _)) -> 1
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := missing_case,
+    at := (line := 10, text := "|"),
+    message := "Every first number but 0 is left out.",
+  ),
+)
+
+// The constructor takes what stands behind new.
+let new_wrong_part := (
+  id := "TYP.INDIRECT.054",
+  source := raw """
+    let env.core.(num.(u32), bool.(true))
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let tree := new (u32, list tree)
+
+    let t : tree := tree (true, nil)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 1, text := "true"),
+    message := "The first part is a u32.",
+  ),
+)
+
+// Two such types stay apart.
+let new_of_another := (
+  id := "TYP.INDIRECT.055",
+  source := raw """
+    let env.core.(mem.(ref), num.(u32))
+
+    let list :=
+      | a -> (
+        | nil
+        | cons (a, list a)
+      )
+
+    let tree := new (u32, list tree)
+
+    let wood := new (u32, list wood)
+
+    let f : ref tree -> u32 :=
+      | (wood (n, _)) -> n
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 12, text := "wood (n, _)"),
+    message := "The input is a tree.",
+  ),
+)

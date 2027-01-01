@@ -18,7 +18,7 @@ let family_record : bytes -> u32 -> bool :=
 
 // The first field as declared, or zero while the fields are being read.
 let declared_first : bytes -> u32 -> u32 :=
-  | e index -> sum_record e index / 4
+  | e index -> sum_record e index / 64 * 16
 
 // The first field of the record that a type holds, or zero. The type is resolved.
 // Only the declaration of a record makes a record type.
@@ -90,10 +90,52 @@ let family_first : bytes -> bytes -> u32 -> u32 :=
         let first := record_elements b value;
         match fields_name b first (declaration_name e index) with
           | true  -> first
-          | false -> 0
+          | false -> match new_in_itself b e index with
+            | true  -> second_child b value
+            | false -> 0
       )
       | first -> first
   )
+
+// A type such as let tree := new (u32, list tree) names itself in what it holds, so it is a
+// family too, with one field that has no name. Its constructor and its pattern take the
+// whole of that field, see wrapped_type.
+let new_in_itself : bytes -> bytes -> u32 -> bool :=
+  | b e index -> (
+    let value := declaration_value e index;
+    let held  := second_child b value;
+    match true with
+      | _ when opposite (node_kind b value = tree_apply)               -> false
+      | _ when opposite (word_code b (first_child b value) = word_new) -> false
+      | _ when 0 < next_sibling b held -> false
+      | _                              -> spells_name b held (declaration_name e index)
+  )
+
+// Whether a declared family is such a type. A bit below the address of its field says so,
+// which is a multiple of 16, since the settling filter may have the word without the field.
+let whole_field := 4
+
+let field_mark : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> match new_in_itself b e index with
+    | true  -> whole_field
+    | false -> 0
+
+let wraps_whole : bytes -> u32 -> bool :=
+  | e index -> sum_record e index % 64 = whole_field + sum_fields
+
+// What a value of such a type holds, or zero for any other type. The type is resolved.
+let wrapped_type : bytes -> u32 -> u32 :=
+  | e ty -> match type_kind e ty = type_sum with
+    | false -> 0
+    | true  -> match wraps_whole e (type_second e ty) with
+      | false -> 0
+      | true  -> fields_of e ty |> field_type e
+
+// Where a field of the family that is being read stands.
+let family_field_at : bytes -> bytes -> u32 -> u32 :=
+  | b e field -> match field_element e field with
+    | 0       -> node_start b (declaration_name e (load_word e 96 - 1))
+    | element -> node_start b element
 
 // Whether the written type of a field has this name in it. A label may be spelled so.
 let fields_name : bytes -> u32 -> u32 -> bool :=
