@@ -1,0 +1,211 @@
+// MEM.PLACE - 26, Initially empty places: an array in such a place takes a whole value
+// first. #10143.
+
+// One write fills all elements, and each of them may change after that.
+let whole_write := (
+  id := "MEM.PLACE.402",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs : array u32 3 := mut mem.uninit;
+        xs := [2, 3, 4];
+        xs[1] := 6;
+        xs[0] + xs[1] + xs[2]
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "12", native := pass),
+)
+
+// Each arm fills the array, so it is there behind them.
+let either_arm := (
+  id := "MEM.PLACE.403",
+  source := raw """
+    let pick : bool -> u32 / state :=
+      | flag -> (
+        let xs : array u32 2 := mut mem.uninit;
+        match flag with
+          | true  -> (
+            xs := [2, 3];
+          )
+          | false -> (
+            xs := [20, 30];
+          );
+        xs[0] + xs[1]
+      )
+
+    let main :=
+      | () -> (pick true, pick false)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(5, 50)", native := pass),
+)
+
+// The fields of a record come in any order, and one of them is an array.
+let array_field := (
+  id := "MEM.PLACE.404",
+  source := raw """
+    let frame := (
+      head : u32,
+      body : array u32 2
+    )
+
+    let main :=
+      | () -> (
+        let f : frame := mut mem.uninit;
+        f.body := [4, 5];
+        f.head := 7;
+        f.head + f.body[0] + f.body[1]
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "16", native := pass),
+)
+
+// A tuple has one first write.
+let array_part := (
+  id := "MEM.PLACE.405",
+  source := raw """
+    let main :=
+      | () -> (
+        let p : (u32, array u32 2) := mut mem.uninit;
+        p := (1, [2, 3]);
+        let (a, xs) := p;
+        a + xs[0] + xs[1]
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "6", native := pass),
+)
+
+// Only one arm writes, so the boxes end at the exit of that path alone.
+let owners_in_arm := (
+  id := "MEM.PLACE.406",
+  source := raw """
+    let run : bool -> u32 / alloc, state, fail oom :=
+      | flag -> (
+        let hs : array (box u32) 2 := mut mem.uninit;
+        match flag with
+          | true  -> (
+            hs := [box 1, box 2];
+          )
+          | false -> ();
+        3
+      )
+
+    let main :=
+      | () -> (
+        let a := run true;
+        a + run false
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "6", native := pass),
+)
+
+// The place is empty again once the array moved. The last write ends the boxes before it.
+let owners_again := (
+  id := "MEM.PLACE.407",
+  source := raw """
+    let take : array (box u32) 2 -> u32 :=
+      | _ -> 1
+
+    let main :=
+      | () -> (
+        let hs : array (box u32) 2 := mut mem.uninit;
+        hs := [box 1, box 2];
+        let n := take hs;
+        hs := [box 3, box 4];
+        hs := [box 5, box 6];
+        n + 2
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+// Nothing is there to read.
+let element_read := (
+  id := "MEM.PLACE.408",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs : array u32 3 := mut mem.uninit;
+        xs[0]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 4, text := "xs[0]"),
+    message := "xs has no value yet.",
+  ),
+)
+
+// Nor to lend.
+let element_lent := (
+  id := "MEM.PLACE.409",
+  source := raw """
+    let size : slice u32 -> u32 :=
+      | xs -> slice.len xs
+
+    let main :=
+      | () -> (
+        let xs : array u32 3 := mut mem.uninit;
+        size xs[0..3]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 7, text := "xs[0..3]"),
+    message := "xs has no value yet.",
+  ),
+)
+
+// One way to the read leaves the array empty.
+let one_arm := (
+  id := "MEM.PLACE.410",
+  source := raw """
+    let pick : bool -> u32 / state :=
+      | flag -> (
+        let xs : array u32 2 := mut mem.uninit;
+        match flag with
+          | true  -> (
+            xs := [2, 3];
+          )
+          | false -> ();
+        xs[0]
+      )
+
+    let main :=
+      | () -> pick true
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := uninitialized,
+    at := (line := 9, text := "xs[0]"),
+    message := "The second arm fills nothing.",
+  ),
+)
+
+// An element by itself does not fill an array, which slots does, chapter 26. The checker
+// does not say so yet.
+let element_first := (
+  id := "MEM.PLACE.411",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs : array u32 3 := mut mem.uninit;
+        xs[0] := 1;
+        xs[0]
+      )
+    """,
+  check := (status := pending, verdict := reject, rule := uninitialized, at := (line := 4, text := "xs[0] := 1"), message := "The whole array is written first."),
+)

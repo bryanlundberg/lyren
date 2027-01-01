@@ -151,8 +151,10 @@ beside the state of the name says that it began empty, see
   [evaluator](../interpret/empty_places.lyr) and
   [generated code](../generate/runtime_vecs.lyr) keep three bits per field number
   to drop an unfinished record's fields in reverse acquisition order.
-- Unsupported types include an array, also in a tuple or an option, a function,
-  a loan, a refinement and a type parameter.
+- An array takes a whole value first, also as a field of such a record. Its elements can
+  change after that. An element written before it is unsupported, since `slots` is for an
+  array that fills one by one ([cases](../.x/tests/ownership/places/empty_arrays.lyr)).
+- Unsupported types include a function, a loan, a refinement and a type parameter.
 
 The cases are [the ones that run](../.x/tests/ownership/places/empty_runs.lyr), [their
 types](../.x/tests/ownership/places/empty_types.lyr), [uses that come too
