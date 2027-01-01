@@ -26,12 +26,19 @@ let side_effect := (
 // success attributes the scenario's rejection to the property under test.
 let rejected : replay -> bytes -> bytes -> bool -> side_effect -> verdict :=
   | state case valid plan effect -> (
+    let replay (_, root, _, _) := state;
+    rejected_with (tool_store root) state case valid plan effect
+  )
+
+// The pinned tool is there for both requests, so a rejection is not for want of it.
+let rejected_with : u32 -> replay -> bytes -> bytes -> bool -> side_effect -> verdict :=
+  | home state case valid plan effect -> (
     let replay (tools, root, _, _) := state;
     let args     := request_args plan;
     let gate     := baseline_gate state plan;
-    let adjacent := request tools (prepared root valid) args;
+    let adjacent := request_with_store tools (prepared root valid) home args;
     let dir      := prepared root case;
-    let result   := request tools dir args;
+    let result   := request_with_store tools dir home args;
     match true with
       | _ when 0 < gate -> undecided gate result
       | _ when not_accepted adjacent ->
@@ -194,14 +201,17 @@ let pinned_tool : replay -> verdict :=
       | _                -> generator_plan dir planned
   )
 
-// A private LYREN_HOME that pins touch 1.0, the generator of the tool case.
+// A private LYREN_HOME that pins touch 1.0, the generator of the tool case. A script calls
+// the program, since macOS ends a copy of one of its own at once.
 // Its directories and program belong to this user, as the store requires.
 let tool_store : u32 -> u32 :=
   | root -> (
     let home := under root "tool-home";
     let bin  := under home "tools/touch/1.0/bin";
     let _    := system_call "mkdir\t-p\t" bin;
-    let _    := system_call "cp\t/usr/bin/touch\t" bin;
+    let exe  := under bin "touch";
+    let _    := save exe (literal "#!/bin/sh\nexec /usr/bin/touch \"$@\"\n");
+    let _    := system_call "chmod\t755\t" exe;
     home
   )
 

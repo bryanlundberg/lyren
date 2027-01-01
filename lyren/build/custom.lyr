@@ -1,0 +1,74 @@
+// A profile with the backend custom leaves the last step to a program of its own, see
+// drivers.md. Such a program reads what lyr compiled on stdin and writes the product to
+// stdout. Its plan starts with Q for a B0 image or R for a module of WASI Preview 1.
+// The line goes on with the suffix of the product, the bytes that it has to start with, in
+// base 16, and the command.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+let is_custom : u32 -> bool :=
+  | mode -> mode - 81 < 2
+
+// A program of the full dialect reaches its driver as a module.
+let full_custom : planning -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | planned plan root target profile -> (
+    let planning (dir := dir, graph := graph, ..) := planned;
+    let _ := match record_byte plan 0 with
+      | 82 -> 0
+      | _  -> needs_native target 81;
+    let (wasm, _) := full_wasm command_module dir graph root target;
+    let product := custom_product dir plan wasm;
+    let path    := artifact (dir, target, profile, product_suffix plan);
+    let _       := publish_custom path plan product;
+    let _       := report_build path (length product) made;
+    product
+  )
+
+// Like the linker of a profile the driver runs in each build, in the root of the
+// workspace, since lyr does not know what it reads besides its input.
+let custom_product : u32 -> u32 -> u32 -> u32 :=
+  | dir plan core -> (
+    let b       := buffer plan;
+    let starts  := stop b 0 + 1;
+    let command := stop b starts + 1;
+    let room    := alloc ((command - 1 - starts) / 2);
+    let wanted  := literal (bytes_of_hex b starts room 0);
+    let product := filter_task dir (slice plan command (line_end b 0)) core;
+    let n       := length wanted;
+    let fits    := match length product < n with
+      | true  -> false
+      | false -> same (slice product 0 n) wanted;
+    match fits with
+      | true  -> product
+      | false -> (
+        let what := literal "The driver of this profile has to write a file that ";
+        let hex  := slice plan starts (command - 1);
+        let tail := append hex (literal " in base 16.");
+        fatal 0 0 (cat what (literal "starts with ") tail)
+      )
+  )
+
+let bytes_of_hex : bytes -> u32 -> bytes -> u32 -> bytes :=
+  | b at wanted i -> match size wanted - i with
+    | 0 -> wanted
+    | _ -> (
+      let high := digit_of_hex (get (b, at));
+      let _    := put (wanted, i, high * 16 + digit_of_hex (get (b, at + 1)));
+      bytes_of_hex b (at + 2) wanted (i + 1)
+    )
+
+let digit_of_hex : u32 -> u32 :=
+  | digit -> match digit < 58 with
+    | true  -> digit - 48
+    | false -> digit - 87
+
+// A product without a suffix is a program.
+let publish_custom : u32 -> u32 -> u32 -> u32 :=
+  | path plan product -> (
+    let access := match length (product_suffix plan) with
+      | 0 -> 448
+      | _ -> 384;
+    let _ := publish_file path product access;
+    product
+  )

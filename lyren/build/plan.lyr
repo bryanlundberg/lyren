@@ -10,8 +10,9 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, get4, put)
+let env.package.plan.generators
 let env.package.plan.reports.(check, has_space, label_of, malformed, odd_byte, too_long)
-let env.package.plan.reports.(circle, generated, library_mode, missing)
+let env.package.plan.reports.(circle, library_mode, missing)
 let env.package.plan.reports.(no_backend, no_label, no_library, no_path, no_profile)
 let env.package.plan.reports.(backslash, hidden, leaves, many_dots, suite_mode, twice)
 let env.package.plan.reports.(nested_variants, two_profiles)
@@ -32,11 +33,15 @@ let main : u32 -> u32 :=
     let _     := indexed b (links.index_graph b start);
     let _     := read_profiles b start (links.profiles b start);
     let bad   := linked b (links.dependencies b start);
+    let first := generators.first_generator b start;
+    let _     := generators.join_steps b first;
     match start with
       | _ when visits.word_is b 1 "@plan"     ->
-        plan_rows b 0 (every_target b start true bad)
+        plan_rows b 0 (every_target b start bad)
+      | _ when visits.word_is b 1 "@steps"    ->
+        generators.runs b first 0 (every_target b start bad)
       | _ when visits.word_is b 1 "@packages" ->
-        every_target b start false bad |> units.render b false 0
+        generators.locked b first 0 (every_target b start bad)
       | _ -> (
         let _ := linked b (links.requests b start);
         answers b start 1 bad 0
@@ -108,7 +113,6 @@ let linked : bytes -> links.outcome -> u32 :=
     | links.invalid_rows            -> check false malformed
     | links.bad_label p             -> no_label b p
     | links.absent (p, member, row) -> missing b p member row
-    | links.generated_target row    -> generated b row
 
 let {super} field : bytes -> u32 -> u32 :=
   | b p -> (
@@ -120,15 +124,15 @@ let {super} field : bytes -> u32 -> u32 :=
 
 // The end of a kind, a name or a path, which holds no space. Only the
 // arguments of a program do, and those are copied whole.
-let stop : bytes -> u32 -> u32 :=
+let {super} stop : bytes -> u32 -> u32 :=
   | b i -> match visits.field_end b i with
     | end when end = graph_room  -> check false malformed
     | end when get (b, end) = 32 -> check false has_space
     | end -> end
 
 // One row per target, dependencies first: kind, label and the path in its
-// package, then a generator's tool, version and arguments. Nothing in a
-// row depends on where the workspace is.
+// package, then a generator's tool, version and arguments, and below it what the
+// output has to be and the inputs. Nothing in a row depends on where the workspace is.
 let plan_rows : bytes -> u32 -> u32 -> u32 :=
   | b i n -> match i with
     | _ when i = n -> 0
@@ -141,6 +145,7 @@ let plan_rows : bytes -> u32 -> u32 -> u32 :=
       let _    := output b (value b node);
       let _    := rest (b, stop b (value b node));
       let _    := write 10;
+      let _    := generators.described b node;
       plan_rows b (i + 1) n
     )
 
@@ -161,14 +166,14 @@ let {super} output : bytes -> u32 -> u32 :=
     | _                      -> (let _ := write (get (b, i)); output b (i + 1))
 
 // Copy the rest of a row up to its LF, tabs included.
-let rest : (bytes, u32) -> u32 :=
+let {super} rest : (bytes, u32) -> u32 :=
   | (b, i) -> match get (b, i) with
     | 10 -> 0
     | _  -> (let _ := write (get (b, i)); rest (b, i + 1))
 
-let every_target : bytes -> u32 -> bool -> u32 -> u32 :=
-  | b start generators bad -> (
-    let count := visited b (links.whole b start generators);
+let every_target : bytes -> u32 -> u32 -> u32 :=
+  | b start bad -> (
+    let count := visited b (links.whole b start);
     let _     := library_edge b bad;
     count
   )

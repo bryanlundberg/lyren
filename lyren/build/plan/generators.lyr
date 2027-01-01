@@ -1,0 +1,200 @@
+// Generated targets in a plan: the order of their runs, who writes which file, and what
+// the driver needs for each run (../generated.lyr).
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes, get)
+let env.package.plan.(field, fields, output, owner, planned, rest, stop, value)
+let env.package.plan.reports.(check, label_of, malformed, two_writers)
+let env.package.visits
+let env.package.visits.links
+
+// Tags of visits.read_row.
+let generator := 9
+
+// The first generator from row i on, or 0. The functions below start there, so a graph
+// without one costs a single walk.
+let {super} first_generator : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | 0 -> 0
+    | _ when tag b i = generator -> i
+    | _                          -> first_generator b (next_row b i)
+
+// Join each input to the generator that writes it, if one does. No two generators
+// write one file.
+let {super} join_steps : bytes -> u32 -> u32 :=
+  | b first -> match first with
+    | 0 -> 0
+    | _ -> join_from b first first first
+
+let join_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first i step -> match get (b, i) with
+    | 0 -> 0
+    | _ -> match tag b i with
+      | 9  -> (
+        let _ := match writer b i (next_row b i) with
+          | 0     -> 0
+          | other -> two_writers b i other;
+        join_from b first (next_row b i) i
+      )
+      | 11 -> (
+        let _ := match writer b i first with
+          | 0      -> 0
+          | before -> check (links.follows b step i before) malformed;
+        join_from b first (next_row b i) step
+      )
+      | _  -> join_from b first (next_row b i) step
+
+// The generator from row i on that writes the file of a node, or 0. Row 0 is none.
+let writer : bytes -> u32 -> u32 -> u32 :=
+  | b node i -> match i with
+    | 0 -> 0
+    | _ when get (b, i) = 0 -> 0
+    | _ when tag b i = generator -> match one_place b node i with
+      | true  -> i
+      | false -> writer b node (next_row b i)
+    | _                          -> writer b node (next_row b i)
+
+let tag : bytes -> u32 -> u32 :=
+  | b i -> get (b, visits.tag_table + i)
+
+let next_row : bytes -> u32 -> u32 :=
+  | b i -> owner (b, i + 1)
+
+// Whether two nodes name one file. A package in the root has the directory "." and a
+// nested one is below another, so compare the whole paths.
+let one_place : bytes -> u32 -> u32 -> bool :=
+  | b x y -> same_path b (folder b x) (value b x) (folder b y) (value b y)
+
+let folder : bytes -> u32 -> u32 :=
+  | b node -> (
+    let at := value b (owner (b, node));
+    match get (b, at) with
+      | 46 -> 0
+      | _  -> at
+  )
+
+// Read the directory, a slash and then the path. Without a directory the path is all.
+let same_path : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b x rest_x y rest_y -> (
+    let (p, next_x, left_x) := path_byte b x rest_x;
+    let (q, next_y, left_y) := path_byte b y rest_y;
+    match p with
+      | _ when p = q -> match p with
+        | 0 -> true
+        | _ -> same_path b next_x left_x next_y left_y
+      | _            -> false
+  )
+
+let path_byte : bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | b i left -> match i with
+    | 0 -> path_byte b left 0
+    | _ -> match get (b, i) with
+      | x when 31 < x -> (x, i + 1, left)
+      | _ -> match left with
+        | 0 -> (0,  i,    0)
+        | _ -> (47, left, 0)
+
+// The rows of every generator in the order of their runs: its label, directory, output,
+// tool, version and arguments, then what the output has to be and the inputs. An input
+// that another generator writes has the label of that one behind it.
+let {super} runs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first i n -> match i with
+    | _ when i = n -> 0
+    | _ -> (
+      let node := planned b i;
+      let _    := match tag b node with
+        | 9 -> run_rows b first node
+        | _ -> 0;
+      runs b first (i + 1) n
+    )
+
+let run_rows : bytes -> u32 -> u32 -> u32 :=
+  | b first node -> (
+    let _ := output b node;
+    let _ := write 9;
+    let _ := label_of b node;
+    let _ := write 9;
+    let _ := output b (value b (owner (b, node)));
+    let _ := write 9;
+    let _ := output b (value b node);
+    let _ := rest (b, stop b (value b node));
+    let _ := write 10;
+    needs b first (next_row b node)
+  )
+
+// The rows behind a generator for a person, each with the label of its target.
+let {super} described : bytes -> u32 -> u32 :=
+  | b node -> match tag b node with
+    | 9 -> described_from b (next_row b node)
+    | _ -> 0
+
+let described_from : bytes -> u32 -> u32 :=
+  | b i -> match is_inner b i with
+    | false -> 0
+    | true  -> (
+      let _ := output b i;
+      let _ := write 9;
+      let _ := label_of b i;
+      let _ := write 9;
+      let _ := output b (value b i);
+      let _ := write 10;
+      described_from b (next_row b i)
+    )
+
+let needs : bytes -> u32 -> u32 -> u32 :=
+  | b first i -> match is_inner b i with
+    | false -> 0
+    | true  -> (
+      let _    := output b i;
+      let _    := write 9;
+      let _    := output b (value b i);
+      let from := match tag b i with
+        | 11 -> writer b i first
+        | _  -> 0;
+      let _ := match from with
+        | 0 -> 0
+        | _ -> (let _ := write 9; label_of b from);
+      let _ := write 10;
+      needs b first (next_row b i)
+    )
+
+// Only the rows of a generator are an input or start with the word expects.
+let is_inner : bytes -> u32 -> bool :=
+  | b i -> match get (b, i) with
+    | 105 -> true
+    | 101 -> true
+    | _   -> false
+
+// A lock has the files that people write. So it takes the inputs of a generator and not
+// the output, which follows from them and from the row of the generator.
+let {super} locked : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first i n -> match i with
+    | _ when i = n -> 0
+    | _ -> (
+      let node := planned b i;
+      let _    := match tag b node with
+        | 9 -> locked_inputs b first (next_row b node)
+        | _ -> locked_file b first node;
+      locked b first (i + 1) n
+    )
+
+let locked_inputs : bytes -> u32 -> u32 -> u32 :=
+  | b first i -> match is_inner b i with
+    | false -> 0
+    | true  -> (
+      let _ := match tag b i with
+        | 11 -> locked_file b first i
+        | _  -> 0;
+      locked_inputs b first (next_row b i)
+    )
+
+let locked_file : bytes -> u32 -> u32 -> u32 :=
+  | b first node -> match writer b node first with
+    | 0 -> (
+      let _ := output b (value b (owner (b, node)));
+      let _ := write 47;
+      let _ := output b (value b node);
+      write 10
+    )
+    | _ -> 0

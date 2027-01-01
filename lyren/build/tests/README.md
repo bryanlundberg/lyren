@@ -41,6 +41,8 @@ The [check job](../../../.github/workflows/check.yml) builds the fixture executa
 * [frame_rooms.lyr](frame_rooms.lyr): runs 131,073 waiting calls with the usual allowance, with `--stack` alone and with `--frame-room`.
 * [step_limits.lyr](step_limits.lyr): runs loops past the steps that the memory of a program once gave it, through the process linker and in S0; stops [four programs](../../../tests/next/steps/) with `--steps 1`, three of which have a task on another thread that waits for the first one or the other way round; ends a spinning program with a signal.
 * [signal_checks.lyr](signal_checks.lyr): ends a program with a signal once its listener is gone, and starts one with `SIGTERM` or `SIGINT` ignored, which refuses to listen. The [transcript](../../../tests/next/signals/transcript.txt) has the other rules of [signals](../../std/next/signal.md).
+* [generated_checks.lyr](generated_checks.lyr): builds a library from the output of two [generators](../generated.md) in a chain, with a pinned tool of its own. Then the tool breaks each rule in turn.
+* [driver_checks.lyr](driver_checks.lyr): builds a program of each dialect with a [driver](../drivers.md) of the project, which copies, changes or loses it.
 * [other_targets.lyr](other_targets.lyr): builds a program for Windows on any host and stops for a target without a writer and for a program that the lifter refuses.
 * [origins.lyr](origins.lyr): `lyr build --origins` gives offsets of both files of a unit that loses their comments, names the program by its SHA-256, leaves its bytes alone and refuses a unit of the generator.
 * [library_words.lyr](library_words.lyr): verifies stdlib lookup across declaration spellings without tripping on unreferenced broken declarations.

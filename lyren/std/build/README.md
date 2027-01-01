@@ -35,7 +35,8 @@ name is immaterial.
 | `binary` | `name`, `source`, `deps` | A program |
 | `suite` | `name`, `source`, `deps` | A test suite |
 | `external` | `package`, `name` | A library of another package |
-| `generated` | `name`, `output`, `tool`, `arguments` | A file that one run of a pinned tool writes |
+| `generated` | `name`, `output`, `tool`, `arguments`, `inputs`, `expect` | A [file](../../build/generated.md) that one run of a pinned tool writes |
+| `expectation` | `utf8_text`, `raw_bytes` | What the output of a generated target has to be. `expect` defaults to `utf8_text` |
 | `tool` | `name`, `version` | A program and its exact version |
 
 Write the fields in this order. `name`, `package`, `output`, `tool` and `version` are
@@ -45,7 +46,8 @@ required. A target without a `source` is the file of its name, so
 
 A source is a path below the package. A dependency is the value of a library
 that the package lists too, or an `external` one. An external target can only
-be a dependency. A generated target describes one run and starts nothing.
+be a dependency. A generated target describes one run and starts nothing. A
+[build](../../build/generated.md) does that before it reads the output.
 
 A library offers the `{pub}` names of its source, declared there or
 [passed on](../../build/packages.md#public-names-of-a-library) from another
@@ -173,7 +175,8 @@ build runs.
 ### Backends
 
 The backends are `native`, `aarch64_macos`, `x64_linux`, `b0`, `wasm1`,
-`wasip1`, `wasip2` and `wasip3`. The second and the third are the
+`wasip1`, `wasip2`, `wasip3` and `custom`, which hands the program to a
+[driver of one's own](../../build/drivers.md). The second and the third are the
 [targets of machine code](../../../coda/targets/README.md), and `native` is the one of
 the machine that builds. A `wasip2` or `wasip3` profile
 adapts its module with the listed tasks `adapt_wasip2` or `adapt_wasip3` and

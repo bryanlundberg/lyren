@@ -200,7 +200,11 @@ version and each argument, separated by tabs. The
 
 ```text
 generate	parser	parser.lyr	gen	1.2	--grammar	lang.g
+expects	parser	text
+input	parser	lang.g
 ```
+
+The `expects` row says `text` or `bytes`, and each input has a row.
 
 Evaluation only builds this description. The front end has already shown
 that the root reaches no stream I/O, and plain C0 binds no host import,
@@ -374,5 +378,3 @@ in front only finds a damaged file. Any edit evaluates and plans again.
 - Until requests carry a product target, the driver names the
   evaluating host as the target.
 - The prelude and the module share C0's limit of 122,879 bytes.
-- A generated target declares no inputs, no target can depend on it and
-  the planner refuses to build one.

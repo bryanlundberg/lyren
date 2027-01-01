@@ -197,8 +197,9 @@ let reopen_pieces : bytes -> bytes -> pieces :=
 
 // The graph, the path of an input behind the directory of the workspace, which has
 // so many bytes, the text of the input, the keys of the task and the rows that the
-// walk has found. What stays in these windows costs no calls to the store.
-let input_walk := new (bytes, (bytes, u32), bytes, lint_keys, pieces)
+// walk has found. What stays in these windows costs no calls to the store. The last part
+// is whether the graph has a generator at all.
+let input_walk := new (bytes, (bytes, u32), bytes, lint_keys, pieces, bool)
 
 // Read every input once and compare it with the last stamp, whose entries start at
 // byte first. Return those that it lacks, in rows of a path and a text.
@@ -208,7 +209,9 @@ let lint_walk : u32 -> u32 -> lint_keys -> u32 -> bytes :=
     let root  := length dir;
     let _     := read_store (dir + 4) path 0 root;
     let found := open_pieces "rows\x00";
-    let walk  := input_walk (buffer graph, (path, root), alloc 65536, keys, found);
+    let b     := buffer graph;
+    let any   := has_generator b 0;
+    let walk  := input_walk (b, (path, root), alloc 65536, keys, found, any);
     let _     := walk_graph walk 0 0 root first;
     buffer (close_pieces found)
   )
@@ -218,7 +221,7 @@ let lint_walk : u32 -> u32 -> lint_keys -> u32 -> bytes :=
 // the search for the next key starts.
 let walk_graph : input_walk -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | walk i member base at -> (
-    let input_walk (b, (path, root), _, _, _) := walk;
+    let input_walk (b, (path, root), _, _, _, any) := walk;
     let next := line_end b i + 1;
     match i with
       | _ when get (b, i) = 0 -> 0
@@ -229,16 +232,58 @@ let walk_graph : input_walk -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let here := input_path path root b (third_column b row);
         walk_graph walk next (line_end b row + 1) here (visit_config walk here at)
       )
-      | _ when has_source b i -> (
-        let n := input_path path base b (third_column b i);
-        walk_graph walk next member base (visit_input walk n at)
-      )
+      | _ when has_source b i -> match writes_source any b next i with
+        | true  -> walk_graph walk next member base at
+        | false -> (
+          let n := input_path path base b (third_column b i);
+          walk_graph walk next member base (visit_input walk n at)
+        )
       | _                     -> walk_graph walk next member base at
   )
 
+// Whether a generator of the package writes the source in this row. Nobody edits that
+// file, and it may not be there yet. Search the rows around it up to those of a package.
+let writes_source : bool -> bytes -> u32 -> u32 -> bool :=
+  | any b next row -> match any with
+    | false -> false
+    | true  -> match generates_below b next row with
+      | true  -> true
+      | false -> generates_above b (row_above b row) row
+
+let generates_below : bytes -> u32 -> u32 -> bool :=
+  | b i row -> match i with
+    | _ when get (b, i) = 0          -> false
+    | _ when column_is b i "package" -> false
+    | _ when generates b i row       -> true
+    | _                              -> generates_below b (line_end b i + 1) row
+
+let generates_above : bytes -> u32 -> u32 -> bool :=
+  | b i row -> match i with
+    | _ when column_is b i "package" -> false
+    | _ when generates b i row       -> true
+    | 0 -> false
+    | _ -> generates_above b (row_above b i) row
+
+let generates : bytes -> u32 -> u32 -> bool :=
+  | b i row -> match column_is b i "generate" with
+    | false -> false
+    | true  -> equal_names b (third_column b i) (third_column b row)
+
+// Where the line in front of the one at i starts.
+let row_above : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 0 -> 0
+    | _ -> row_before b (i - 1)
+
+let row_before : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 0 -> 0
+    | _ when get (b, i - 1) = 10 -> i
+    | _                          -> row_before b (i - 1)
+
 let visit_config : input_walk -> u32 -> u32 -> u32 :=
   | walk n at -> (
-    let input_walk (_, (path, _), _, _, _) := walk;
+    let input_walk (_, (path, _), _, _, _, _) := walk;
     visit_input walk (input_path path n ".config.lyr\x00" 0) at
   )
 
@@ -247,7 +292,7 @@ let visit_config : input_walk -> u32 -> u32 -> u32 :=
 // without room in the window goes to the store before that is known.
 let visit_input : input_walk -> u32 -> u32 -> u32 :=
   | walk n at -> (
-    let input_walk (b, (path, root), text, keys, found) := walk;
+    let input_walk (b, (path, root), text, keys, found, _) := walk;
     let fd    := host_open (0, 0, path);
     let count := match fd with
       | _ when fd < 2147483648 -> read_window fd text 0

@@ -8,8 +8,8 @@ let env.core.num.(u32)
 let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.std.build.(
-  arch, arm64, around, binary, dialect, external, full, generated, lib, package, s0,
-  suite, target, tool, x86_64,
+  arch, arm64, around, binary, dialect, expectation, external, full, generated, lib,
+  package, raw_bytes, s0, suite, target, tool, utf8_text, x86_64,
 )
 
 // Two texts are the same, and so are two values that publish the same rows.
@@ -366,11 +366,22 @@ let checked_target : target -> u32 :=
       | binary (..)   -> 0
       | suite (..)    -> 0
       | external (..) -> refuse_field 5 name
-      | generated (tool := pin, arguments := arguments, ..) -> (
+      | generated (tool := pin, arguments := arguments, inputs := inputs, ..) -> (
         let _ := checked_tool pin;
-        checked_arguments arguments
+        let _ := checked_arguments arguments;
+        checked_inputs inputs
       )
   )
+
+// Each input is a file below the package, named once.
+let checked_inputs : [bytes] -> u32 :=
+  | paths -> match paths with
+    | [] -> 0
+    | [path, ..rest] -> (
+      let _ := checked_path path;
+      let _ := path |> once_among rest 6;
+      checked_inputs rest
+    )
 
 let target_parts : target -> parts :=
   | item -> match item with
@@ -592,23 +603,39 @@ let target_rows : bytes -> [target] -> u32 :=
     | [item, ..rest] -> (
       let parts (row_kind, name, path, deps) := target_parts item;
       let _ := fields (kind_text row_kind) [name, path];
-      let _ := invocation_fields item;
-      let _ := write 10;
+      let _ := finish_row item;
       let _ := dependency_rows name label deps;
       target_rows label rest
     )
 
-// A generate row continues with the tool, its version and each argument.
-let invocation_fields : target -> u32 :=
+// A generate row continues with the tool, its version and each argument. Then a row
+// says what the output has to be and one names each input.
+let finish_row : target -> u32 :=
   | item -> match item with
-    | generated (tool := pin, arguments := arguments, ..) -> (
+    | generated (
+      name := name, tool := pin, arguments := words, inputs := paths, expect := kind, ..
+    ) -> (
       let tool (name := command, version := version) := pin;
-      tab_fields [command, version, ..arguments]
+      let _    := tab_fields [command, version, ..words];
+      let _    := write 10;
+      let form := match kind with
+        | utf8_text -> "text"
+        | raw_bytes -> "bytes";
+      let _ := row "expects" [name, form];
+      input_rows name paths
     )
-    | lib (..)      -> 0
-    | binary (..)   -> 0
-    | suite (..)    -> 0
-    | external (..) -> 0
+    | lib (..)      -> write 10
+    | binary (..)   -> write 10
+    | suite (..)    -> write 10
+    | external (..) -> write 10
+
+let input_rows : bytes -> [bytes] -> u32 :=
+  | name paths -> match paths with
+    | [] -> 0
+    | [path, ..rest] -> (
+      let _ := row "input" [name, path];
+      input_rows name rest
+    )
 
 // A local dependency carries this package's label and an external one the
 // label of the package that owns it.

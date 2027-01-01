@@ -147,6 +147,7 @@ let label : u32 -> bool :=
 let test : planning -> u32 -> u32 -> u32 -> u32 :=
   | planned source plan target -> (
     let planning (dir := dir, graph := graph, ..) := planned;
+    let _     := run_source_generators planned plan;
     let dev   := literal "dev";
     let place := artifact (dir, target, dev, 0);
     let root  := source_root planned plan;
@@ -166,6 +167,14 @@ let build : planning -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // Return the product, or perhaps 0 if only its place counts.
 let build_for : product_use -> planning -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | use planned source plan target profile -> match record_byte plan 0 with
+    | 75 -> build_generated planned target
+    | _  -> (
+      let _ := run_source_generators planned plan;
+      build_sources use planned source plan target profile
+    )
+
+let build_sources : product_use -> planning -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | use planned source plan target profile -> (
     let planning (dir := dir, graph := graph, ..) := planned;
     let b    := buffer plan;
@@ -178,21 +187,29 @@ let build_for : product_use -> planning -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match get (b, 0) with
       | 76 -> build_in_s0 use planned source plan target profile
       | _  -> match dialect_there root with
-        | in_full -> (
-          let mode := get (b, 0);
-          let form := wasm_form_of mode;
-          match form with
-            | other_system -> (
-              let _ := needs_native target mode;
-              full_target dir graph root target profile
-            )
-            | _ -> (
-              let (wasm, state) := full_wasm form dir graph root target;
-              let _ := wasm_flags plan b |> checked_wasm dir source mode wasm;
-              place_wasm dir target profile (wasm, state)
-            )
-        )
+        | in_full -> match is_custom (get (b, 0)) with
+          | true  -> full_custom planned plan root target profile
+          | false -> build_in_full planned source plan root target profile
         | in_s0   -> build_in_s0 use planned source plan target profile
+  )
+
+// A program of the full dialect for this machine or for WASI.
+let build_in_full : planning -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | planned source plan root target profile -> (
+    let planning (dir := dir, graph := graph, ..) := planned;
+    let b    := buffer plan;
+    let mode := get (b, 0);
+    let form := wasm_form_of mode;
+    match form with
+      | other_system -> (
+        let _ := needs_native target mode;
+        full_target dir graph root target profile
+      )
+      | _ -> (
+        let (wasm, state) := full_wasm form dir graph root target;
+        let _ := wasm_flags plan b |> checked_wasm dir source mode wasm;
+        place_wasm dir target profile (wasm, state)
+      )
   )
 
 let source_root : planning -> u32 -> u32 :=
@@ -225,7 +242,7 @@ let build_in_s0 : product_use -> planning -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let planning (dir := dir, ..) := planned;
     let b     := buffer plan;
     let mode  := get (b, 0);
-    let path  := artifact (dir, target, profile, output_mode mode);
+    let path  := artifact (dir, target, profile, product_suffix plan);
     let flags := wasm_flags plan b;
     let reach := match flags with
       | 0 -> use
@@ -247,7 +264,8 @@ let build_in_s0 : product_use -> planning -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let wasm_flags : u32 -> bytes -> u32 :=
   | plan b -> match line_end b 0 with
     | 1 -> 0
-    | _ when get (b, 0) = 68 -> 0
+    | _ when get (b, 0) = 68        -> 0
+    | _ when is_custom (get (b, 0)) -> 0
     | _ -> match unit_kind_of b with
       | native_suite -> 0
       | plain_unit   -> slice plan 1 (line_end b 0)
@@ -295,8 +313,10 @@ let build_changed :
       | 0 -> (
         let result  := compile_product dir source plan target unit;
         let _       := wasm_flags plan b |> checked_wasm dir source mode result;
-        let product := publish_product path mode result input;
-        let _       := share_built shared product;
+        let product := match is_custom mode with
+          | true  -> publish_custom path plan result
+          | false -> publish_product path mode result input;
+        let _ := share_built shared product;
         product
       )
       | _ -> (
@@ -347,6 +367,7 @@ let compile_product : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match mode with
       // Only an x86-64 ELF executable with file-backed code comes back.
       | 68 -> link_task dir (slice plan 1 (line_end b 0)) core
+      | _ when is_custom mode -> custom_product dir plan core
       | 67 -> optimized_component dir source mode target core
       | 71 -> optimized_component dir source mode target core
       | _ when is_component mode -> component dir source mode core
@@ -369,6 +390,7 @@ let product_tools : u32 -> unit_kind -> bool -> [u32] :=
       | 67 -> optimizer_tools "compile_component" "wasi"
       | 71 -> optimizer_tools "compile_component" "wasi"
       | _ when mode - 49 < 3 -> [tool "wasi"]
+      | 82 -> [tool "wasi"]
       | 87 -> [tool "wasm"]
       | 76 -> [tool "library"]
       | 69 -> [tool "lower"]
@@ -446,44 +468,6 @@ let own_key : u32 -> u32 :=
     let _ := host_lock (lock, 2);
     lock
   )
-
-// //PKG:ID builds into .work/PROFILE/PKG/ID with the backend's suffix. A
-// nested package has + for each slash, so its directory never meets a
-// target of the package around it.
-let artifact : (u32, u32, u32, u32) -> u32 :=
-  | (dir, target, profile, suffix) -> (
-    let i    := label_end (buffer target) 2;
-    let pkg  := checked_name (flat (slice target 2 i));
-    let id   := checked_name (slice target (i + 1) (length target));
-    let work := join dir (literal ".work");
-    let base := join work (checked_name profile);
-    join (join base pkg) (append id suffix)
-  )
-
-let label_end : bytes -> u32 -> u32 :=
-  | b i -> match get (b, i) with
-    | 0  -> fail "Expected //package:target.\n"
-    | 58 -> i
-    | _  -> label_end b (i + 1)
-
-let output_mode : u32 -> u32 :=
-  | mode -> match mode with
-    | 78 -> 0
-    | 80 -> 0
-    | 84 -> literal ".b0"
-    | 66 -> literal ".b0"
-    | 76 -> literal ".b0lib"
-    | 68 -> 0
-    | 69 -> 0
-    | 88 -> 0
-    | 77 -> 0
-    | 65 -> 0
-    | 86 -> literal ".wasm"
-    | 67 -> literal ".wasm"
-    | 71 -> literal ".wasm"
-    | _ when mode - 49 < 3 -> literal ".wasm"
-    | 87 -> literal ".wasm"
-    | _  -> fail "Unknown output format.\n"
 
 // The unit of a target: the suite of a native test, which has no main of its
 // own and still needs its linking and expansion, or any other one.
@@ -607,6 +591,8 @@ let compile : u32 -> step_choice -> u32 -> u32 -> u32 :=
     | 84 -> worker_unit (literal expanded_suite) (suite_unit target input)
     | 66 -> worker_unit target input
     | 68 -> c0_unit target input
+    | 81 -> c0_unit target input
+    | 82 -> translated "wasi" target input
     | 67 -> c0_unit target input
     | 71 -> c0_unit target input
     | 76 -> compile_library input target

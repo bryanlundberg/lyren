@@ -180,6 +180,8 @@ For suites, rich plans emit `T` for `b0`, `NT` for `native`, `PT` for
 `native_optimized`, `XT` for `x64_linux_optimized` and `AT` for
 `aarch64_macos_optimized`. Bare requests keep `T` for `b0`, `native` and
 `native_optimized`, and reject explicit optimized targets.
+A [driver of one's own](drivers.md) has `Q` for `custom_b0` and `R` for `custom_wasi`. The
+suffix, the first bytes in base 16 and the command follow, with tabs between them.
 Each row adds tab-separated fields to the path of a unit:
 
 | Field | Meaning |
@@ -230,14 +232,24 @@ binary	//package:app	main.lyr
 A row holds the kind, the label and the path in its package, separated by
 tabs, so nothing in it depends on where the workspace is. A `generate`
 row, from `generated` in [env.std.build](../std/build/), adds the pinned
-tool, its version and the arguments of its one invocation. Planning runs
+tool, its version and the arguments of its one invocation. Below it an
+`expects` row says `text` or `bytes` and an `input` row names each input. Planning runs
 no generator. `lyr plan` takes no arguments and publishes no cache entry.
-`lyr pkg` sends `@packages`, which lists source paths without generators
-because a lock covers sources only.
+
+[generators.lyr](plan/generators.lyr) compares whole paths, so an input leads to the
+generator that writes it in any package. The linker keeps that edge in the `input` row.
+So the same walk puts a generator behind those that it needs and reports a cycle. Two
+generators of one file are refused in any request.
+
+`lyr` sends `@steps` for the [runs](generated.md) in this order. A `generate` row then has
+the label, the directory of the package, the output, the tool, the version and the
+arguments. An `input` row ends with the label of its generator, if it has one. The plan
+of a generated target is the line `K` and the path of the output. `lyr pkg` sends
+`@packages` for the paths of all sources and inputs without the outputs of generators.
 
 A generator's output may neither leave its package nor enter `.x`, like a
-source. A dependency on a generator is refused like one on a binary. Building one is
-refused too, because no product can consume a generated file yet.
+source. A dependency on a generator is refused like one on a binary. A library with the
+output as its source is a dependency instead.
 
 ## When there is no plan
 
@@ -257,5 +269,5 @@ line behind `lyr: `, and in the field `message` under `--ai`. All of them are in
 | A profile is unknown or does not fit | `No profile is named fast. The workspace has dev, release.` or `A library such as //shared:base builds only with the backend b0.` |
 | A path leaves its package or enters a development scope | `No path can enter a .x directory, as in .x/main.lyr` |
 | A directory of variants lies in another one | `No directory of variants can lie in another one, as in x/y` |
-| The requested target is a generator | `No command builds a generated file yet, such as //app:gen` |
+| Two generators with one output | `//app:one and //app:two both write gen/a.lyr` |
 | The request and the graph have more bytes than the planner reads | `A graph of a workspace can have 524286 bytes at most.` |

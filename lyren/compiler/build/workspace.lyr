@@ -13,9 +13,9 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.std.build.(
-  aarch64_macos, action, b0, backend, build, forbid, gib, group, kib, lint, lint_rule,
-  member, mib, native, permit, profile, proposal, run, storage, task, test,
-  tool, wasip1, wasip2, wasip3, wasm1, workspace, x64_linux
+  aarch64_macos, action, b0, b0_image, backend, build, custom, forbid, gib, group, kib,
+  lint, lint_rule, member, mib, native, permit, profile, proposal, run, storage, task,
+  test, tool, wasi_module, wasip1, wasip2, wasip3, wasm1, workspace, x64_linux
 )
 
 let env.package.build.host.(
@@ -24,13 +24,16 @@ let env.package.build.host.(
   host_refuse, host_text, refuse_field, request, row, same, tab_fields,
 )
 
-let env.package.build.layout.(checked_paths, checked_texts, text_rows, verbatim_rows)
+let env.package.build.layout.(
+  checked_paths, checked_suffix, checked_texts, hex_of, text_rows, verbatim_rows,
+)
 
 // What a backend adds to the row of its profile.
 let options := (
   | plain
   | featured [proposal]
   | linked   [bytes]
+  | driven   ([bytes], bytes, bytes)
 )
 
 // The names of the proposals in the order of a profile row. The validator
@@ -214,6 +217,7 @@ let profile_parts : profile -> [bytes] :=
       | plain           -> [name, kind]
       | featured listed -> [name, kind, feature_state listed name]
       | linked argv     -> [name, kind, ..argv]
+      | driven (argv, suffix, starts) -> [name, kind, suffix, starts, ..argv]
   )
 
 // The backend of a profile as its row names it. Coda makes programs for this
@@ -237,7 +241,8 @@ let optimized_backend : backend -> bytes -> (bytes, options) :=
     | wasip1 (features := listed,) -> ("wasip1_optimized", featured listed)
     | wasip2 (features := listed,) -> ("wasip2_optimized", featured listed)
     | wasip3 (features := listed,) -> ("wasip3_optimized", featured listed)
-    | b0 -> not_optimized name
+    | custom (..) -> not_optimized name
+    | b0          -> not_optimized name
     | wasm1 (features := _,) -> not_optimized name
 
 let not_optimized : bytes -> (bytes, options) :=
@@ -256,6 +261,12 @@ let backend_parts : backend -> (bytes, options) :=
     | wasip1 (features := listed,) -> ("wasip1", featured listed)
     | wasip2 (features := listed,) -> ("wasip2", featured listed)
     | wasip3 (features := listed,) -> ("wasip3", featured listed)
+    | custom (driver := argv, reads := form, suffix := suffix, starts := starts) -> (
+      let kind := match form with
+        | b0_image    -> "custom_b0"
+        | wasi_module -> "custom_wasi";
+      (kind, driven (argv, suffix, starts))
+    )
 
 // A conflict concerns the whole profile. Keep its name with the decisions
 // so a rejection can point back to that profile.
@@ -494,6 +505,13 @@ let checked_options : options -> bytes -> u32 :=
     | linked argv -> match argv with
       | []       -> 0
       | [_, .._] -> checked_program argv name
+    | driven (argv, suffix, starts) -> (
+      let _ := checked_suffix suffix;
+      let _ := match size starts - 1 < 64 with
+        | true  -> 0
+        | false -> refuse_field 5 name;
+      checked_program argv name
+    )
 
 // A budget in KiB. One that is too large for a word is C5.
 let kibibytes : storage -> u32 :=
@@ -525,7 +543,9 @@ let profile_rows : [profile] -> u32 :=
       let _ := match extra with
         | plain           -> 0
         | featured listed -> feature_fields (feature_state listed name) proposals 9
-        | linked argv     -> tab_fields argv;
+        | linked argv     -> tab_fields argv
+        | driven (argv, suffix, starts) ->
+          tab_fields [suffix, hex_of starts (alloc (2 * size starts)) 0, ..argv];
       let _ := write 10;
       profile_rows rest
     )

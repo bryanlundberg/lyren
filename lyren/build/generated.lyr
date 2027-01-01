@@ -1,0 +1,475 @@
+// A build runs the generators of the workspace before it reads what they write, see
+// generated.md. The planner puts them in order (plan/generators.lyr). Each one runs in a
+// directory of its own below .work/.generated, which has only the inputs that the
+// configuration names. It has to leave them as they are and write the output and
+// nothing else. Then the output goes to its place in the package.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put, size)
+
+// The workspace, the rows of the planner and their text.
+let generator_rows := new (u32, bytes, u32)
+
+// Write every output that is missing or old.
+let run_generators : planning -> u32 :=
+  | planned -> generators_from (generator_rows_of planned) 0
+
+// The rows of all generators, those that others need first. The text is 0 without any.
+let generator_rows_of : planning -> generator_rows :=
+  | planned -> (
+    let planning (dir := dir, graph := graph, ..) := planned;
+    let text := match has_generator (buffer graph) 0 with
+      | false -> 0
+      | true  -> plan_alone planned (literal "@steps");
+    generator_rows (dir, buffer text, text)
+  )
+
+let has_generator : bytes -> u32 -> bool :=
+  | b i -> match get (b, i) with
+    | 0 -> false
+    | _ when column_is b i "generate" -> true
+    | _                               -> has_generator b (line_end b i + 1)
+
+let generators_from : generator_rows -> u32 -> u32 :=
+  | rows i -> (
+    let generator_rows (_, b, text) := rows;
+    match text with
+      | 0 -> 0
+      | _ -> match get (b, i) with
+        | 0 -> 0
+        | _ when column_is b i "generate" -> (
+          let _ := run_generator rows i false;
+          generators_from rows (line_end b i + 1)
+        )
+        | _                               -> generators_from rows (line_end b i + 1)
+    )
+
+// Write the outputs that the sources of a plan need.
+let run_source_generators : planning -> u32 -> u32 :=
+  | planned plan -> (
+    let rows := generator_rows_of planned;
+    let generator_rows (_, _, text) := rows;
+    match text with
+      | 0 -> 0
+      | _ -> (
+        let b := buffer plan;
+        each_source rows b (first_row b)
+      )
+  )
+
+let each_source : generator_rows -> bytes -> u32 -> u32 :=
+  | rows plan i -> match get (plan, i) with
+    | 0 -> 0
+    | _ -> (
+      let _ := match generator_of rows 0 (column plan i) with
+        | none_writes    -> 0
+        | written_by row -> run_with_inputs rows row false;
+      each_source rows plan (line_end plan i + 1)
+    )
+
+// Build the target with this label, which the planner has found.
+let build_generated : planning -> u32 -> u32 :=
+  | planned target -> (
+    let rows := generator_rows_of planned;
+    match labelled rows 0 target with
+      | none_writes    -> fail "The planner lost a generated target.\n"
+      | written_by row -> run_with_inputs rows row true
+  )
+
+let generator_found := (
+  | none_writes
+  | written_by u32
+)
+
+let generator_of : generator_rows -> u32 -> u32 -> generator_found :=
+  | rows i path -> (
+    let generator_rows (_, b, _) := rows;
+    match get (b, i) with
+      | 0 -> none_writes
+      | _ when column_is b i "generate" -> match same (output_below b i) path with
+        | true  -> written_by i
+        | false -> generator_of rows (line_end b i + 1) path
+      | _                               -> generator_of rows (line_end b i + 1) path
+  )
+
+let labelled : generator_rows -> u32 -> u32 -> generator_found :=
+  | rows i target -> (
+    let generator_rows (_, b, _) := rows;
+    match get (b, i) with
+      | 0 -> none_writes
+      | _ when column_is b i "generate" -> match same (row_field b i 1) target with
+        | true  -> written_by i
+        | false -> labelled rows (line_end b i + 1) target
+      | _                               -> labelled rows (line_end b i + 1) target
+  )
+
+// Field n of the row at i. Only the arguments behind the fifth can have spaces.
+let row_field : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> match n with
+    | 0 -> column b i
+    | _ -> row_field b (stop b i + 1) (n - 1)
+
+// A path as a plan has it, the directory of the package first.
+let output_below : bytes -> u32 -> u32 :=
+  | b row -> cat (row_field b row 2) (literal "/") (row_field b row 3)
+
+// Other generators write some of the inputs, and the planner has refused a cycle.
+let run_with_inputs : generator_rows -> u32 -> bool -> u32 :=
+  | rows row shown -> (
+    let generator_rows (_, b, _) := rows;
+    let _ := run_before rows (line_end b row + 1);
+    run_generator rows row shown
+  )
+
+let run_before : generator_rows -> u32 -> u32 :=
+  | rows i -> (
+    let generator_rows (_, b, _) := rows;
+    let end := line_end b i;
+    match i with
+      | _ when column_is b i "expects" -> run_before rows (end + 1)
+      | _ when column_is b i "input"   -> (
+        let first := stop b (stop b i + 1);
+        let _     := match first with
+          | _ when first = end -> 0
+          | _ -> match labelled rows 0 (column b (first + 1)) with
+            | none_writes    -> 0
+            | written_by row -> run_with_inputs rows row false;
+        run_before rows (end + 1)
+      )
+      | _                              -> 0
+  )
+
+// The path and the text of a file that a generator reads.
+let generator_input := new (u32, u32)
+
+// The generator of a target: its label, its place below .work/.generated, the program
+// with its directory, and the output and the inputs as the configuration names them.
+let generator_run := new (u32, u32, (u32, u32), u32, [generator_input])
+
+// A lane that needs the same output waits here, and then finds it done.
+let run_generator : generator_rows -> u32 -> bool -> u32 :=
+  | rows row shown -> (
+    let generator_rows (dir, b, _) := rows;
+    let target := row_field b row 1;
+    let path   := join dir (output_below b row);
+    let place  := join dir (generator_place target);
+    let stamp  := append place (literal ".key");
+    let lock   := own_key stamp;
+    let end    := line_end b row;
+    let inputs := generator_inputs dir b row (end + 1) target;
+    let pinned := pinned_generator (row_field b row 4) (row_field b row 5);
+    let fields := [
+      record_bytes b row end, column b (stop b (end + 1) + 1), program_key pinned,
+      ..input_fields inputs
+    ];
+    let kept  := optional stamp;
+    let old   := optional path;
+    let ours  := is_ours kept old;
+    let one   := generator_run (target, place, pinned, row_field b row 3, inputs);
+    let state := match up_to_date ours kept fields with
+      | true  -> reused
+      | false -> (
+        let new := generator_output one b row;
+        let _   := place_output one path ours old new;
+        let _   := save stamp (with_fields (cache_key new 0 0) fields);
+        made
+      );
+    let _ := io_result (host_close lock);
+    match quiet_reuse state shown with
+      | true  -> 0
+      | false -> report_build (path_here path) (length (optional path)) state
+  )
+
+let up_to_date : bool -> u32 -> [u32] -> bool :=
+  | ours kept fields -> match ours with
+    | false -> false
+    | true  -> has_fields kept 16 fields
+
+// Only a command that names the target reports that its output is still good.
+let quiet_reuse : product_state -> bool -> bool :=
+  | state shown -> match shown with
+    | true  -> false
+    | false -> match state with
+      | reused            -> true
+      | made              -> false
+      | made_through_coda -> false
+      | made_through_generator -> false
+      | restored               -> false
+
+let generator_place : u32 -> u32 :=
+  | target -> (
+    let colon := label_end (buffer target) 2;
+    let owner := flat (slice target 2 colon);
+    let id    := slice target (colon + 1) (length target);
+    cat (literal ".work/.generated/") owner (append (literal "/") id)
+  )
+
+// Whether the output is the one that the last run wrote.
+let is_ours : u32 -> u32 -> bool :=
+  | kept old -> match kept with
+    | 0 -> false
+    | _ when length kept < 16 -> false
+    | _ when old = 0          -> false
+    | _                       -> same (slice kept 0 16) (cache_key old 0 0)
+
+let generator_inputs : u32 -> bytes -> u32 -> u32 -> u32 -> [generator_input] :=
+  | dir b row i target -> match i with
+    | _ when column_is b i "expects" ->
+      generator_inputs dir b row (line_end b i + 1) target
+    | _ when column_is b i "input"   -> (
+      let name  := row_field b i 1;
+      let below := cat (row_field b row 2) (literal "/") name;
+      let full  := join dir below;
+      let data  := match found_at (buffer full) with
+        | readable fd -> read_fd fd
+        | unopened _  ->
+          refuse_generator target " needs the file " (path_here full) ".";
+      let rest := generator_inputs dir b row (line_end b i + 1) target;
+      [generator_input (name, data), ..rest]
+    )
+    | _                              -> []
+
+let input_fields : [generator_input] -> [u32] :=
+  | inputs -> match inputs with
+    | [] -> []
+    | [generator_input (name, data), ..rest] -> [name, data, ..input_fields rest]
+
+let refuse_generator : u32 -> bytes -> u32 -> bytes -> u32 :=
+  | target before name after -> (
+    let head := cat target (literal before) name;
+    fatal 0 0 (append head (literal after))
+  )
+
+// The program of a pin and its directory. The helper says which one is missing.
+let pinned_generator : u32 -> u32 -> (u32, u32) :=
+  | id release -> (
+    let pin := cat (literal "tool\t") id (cat (literal "\t") release (lf 0));
+    let b   := buffer (select_pins activate pin);
+    (row_field b 0 1, row_field b 0 2)
+  )
+
+let program_key : (u32, u32) -> u32 :=
+  | (program, _) -> match found_at (buffer program) with
+    | readable fd -> (
+      let key := file_key fd (extent fd);
+      let _   := io_result (host_close fd);
+      cat program (lf 0) key
+    )
+    | unopened _  -> unread "Cannot read the program " program
+
+// Run the program in a new directory and return what it wrote. The directory stays for
+// a look if something is wrong, and the next run removes it.
+let generator_output : generator_run -> bytes -> u32 -> u32 :=
+  | one b row -> (
+    let generator_run (target, place, (program, bin), output, inputs) := one;
+    let box := append place (literal ".run");
+    let _   := remove_box box;
+    let _   := ensure_directory box;
+    let _   := place_inputs box inputs;
+    let _   := ensure_parent (join box output);
+    let _   := run_in_box one b row box;
+    let _   := only_files box target;
+    let _   := only_output one (buffer (files_in_box box)) (length box + 1) 0;
+    let _   := inputs_stay box target inputs;
+    let new := optional (join box output);
+    let _   := match new with
+      | 0 -> refuse_generator target " did not write " output "."
+      | _ -> 0;
+    let _ := expected_output one (column b (stop b (line_end b row + 1) + 1)) new;
+    let _ := remove_box box;
+    new
+  )
+
+// The path is that of a target below .work, never one from a command.
+let remove_box : u32 -> u32 :=
+  | box -> (
+    let remove := append (system_program "rm") (literal "\x00-rf\x00--\x00");
+    let _      := require_filter (buffer (append remove box)) 0;
+    0
+  )
+
+let place_inputs : u32 -> [generator_input] -> u32 :=
+  | box inputs -> match inputs with
+    | [] -> 0
+    | [generator_input (name, data), ..rest] -> (
+      let _ := save (join box name) data;
+      place_inputs box rest
+    )
+
+// The program sees no input stream and no variable but PATH. So the key of a step has all
+// that it was given. What it prints goes to stderr, as the output is a file.
+let run_in_box : generator_run -> bytes -> u32 -> u32 -> u32 :=
+  | one b row box -> (
+    let generator_run (target, _, (program, bin), _, _) := one;
+    let sys    := append (sibling_path (literal "lyr-sys")) (literal "\x00");
+    let search := cat (literal "\x00PATH=") bin (literal ":/usr/bin:/bin\x00");
+    let name   := row_field b row 4;
+    let head   := cat (cat sys box search) program (append (literal "\x00") name);
+    let args   := append head (generator_arguments b row);
+    let _      := ensure (length args < 32768) "Too many arguments for a generator.\n";
+    let input  := input_fd 0;
+    let said   := scratch_file 0;
+    let errno  := scratch_file 0;
+    let pid    := io_result (host_fork 0);
+    let _      := match pid with
+      | 0 -> (
+        let _ := io_result (host_dup (input, 0));
+        let _ := io_result (host_dup (said,  1));
+        let _ := io_result (host_dup (errno, 3));
+        let _ := host_exec (buffer args);
+        process_exit 127
+      )
+      | _ -> 0;
+    let status := io_result (host_wait  pid);
+    let _      := io_result (host_close input);
+    let _      := log (read_fd said);
+    let reason := read_fd errno;
+    match status with
+      | _ when 0 < length reason ->
+        refuse_generator target " cannot start " program "."
+      | 0 -> 0
+      | _ when status % 128 = 0 ->
+        refuse_generator target " failed with the exit status " (digits (status / 256)) "."
+      | _ ->
+        refuse_generator target " ended with the signal " (digits (status % 128)) "."
+  )
+
+// The arguments stand behind the version, each with a tab in front of it. A zero byte
+// takes the place of the tab.
+let generator_arguments : bytes -> u32 -> u32 :=
+  | b row -> (
+    let version := row_field_at b row 5;
+    let first   := stop b version;
+    let end     := line_end b row;
+    let part    := record_bytes b first end |> buffer;
+    record_bytes (split_arguments part 0) 0 (end - first)
+  )
+
+let split_arguments : bytes -> u32 -> bytes :=
+  | b i -> match get (b, i) with
+    | 0 -> b
+    | 9 -> (
+      let _ := put (b, i, 0);
+      split_arguments b (i + 1)
+    )
+    | _ -> split_arguments b (i + 1)
+
+let row_field_at : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> match n with
+    | 0 -> i
+    | _ -> row_field_at b (stop b i + 1) (n - 1)
+
+// Neither a link nor any other kind of node can be an output, and a link could lead out.
+let only_files : u32 -> u32 -> u32 :=
+  | box target -> (
+    let odd := found_in_box box "\x00!\x00-type\x00d\x00!\x00-type\x00f\x00-print0";
+    match length odd with
+      | 0 -> 0
+      | _ -> (
+        let name := below_box (buffer odd) (length box + 1);
+        refuse_generator target " made " name ", which is not a file."
+      )
+  )
+
+let files_in_box : u32 -> u32 :=
+  | box -> found_in_box box "\x00-type\x00f\x00-print0"
+
+let found_in_box : u32 -> bytes -> u32 :=
+  | box test -> (
+    let find := append (system_program "find") (literal "\x00");
+    require_filter (buffer (cat find box (literal test))) 0
+  )
+
+// The name of a file that find has listed, without the directory in front of it.
+let below_box : bytes -> u32 -> u32 :=
+  | paths at -> column (bytes_to_zero paths at) 0
+
+let bytes_to_zero : bytes -> u32 -> bytes :=
+  | paths at -> record_bytes paths at (zero_after paths at) |> buffer
+
+let zero_after : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | 0 -> i
+    | _ -> zero_after b (i + 1)
+
+// Each path ends with a zero byte, and the text with one more.
+let only_output : generator_run -> bytes -> u32 -> u32 -> u32 :=
+  | one paths skip i -> match get (paths, i) with
+    | 0 -> 0
+    | _ -> (
+      let generator_run (target, _, _, output, inputs) := one;
+      let end  := zero_after paths i;
+      let name := record_bytes paths (i + skip) end;
+      let _    := match true with
+        | _ when same name output        -> 0
+        | _ when is_input_of inputs name -> 0
+        | _ -> (
+          let head := cat target (literal " may only write ") output;
+          let tail := cat (literal ", but it wrote ") name (literal " too.");
+          fatal 0 0 (append head tail)
+        );
+      only_output one paths skip (end + 1)
+    )
+
+let is_input_of : [generator_input] -> u32 -> bool :=
+  | inputs name -> match inputs with
+    | [] -> false
+    | [generator_input (input, _), ..rest] -> match same input name with
+      | true  -> true
+      | false -> is_input_of rest name
+
+let inputs_stay : u32 -> u32 -> [generator_input] -> u32 :=
+  | box target inputs -> match inputs with
+    | [] -> 0
+    | [generator_input (name, data), ..rest] -> (
+      let now := optional (join box name);
+      let _   := match now with
+        | 0 -> refuse_generator target " removed its input " name "."
+        | _ when equal_texts now data -> 0
+        | _ -> refuse_generator target " changed its input " name ".";
+      inputs_stay box target rest
+    )
+
+let equal_texts : u32 -> u32 -> bool :=
+  | a b -> match length a with
+    | n when n = length b -> match n with
+      | 0 -> true
+      | _ -> same a b
+    | _                   -> false
+
+// A source of Lyren is UTF-8 without a zero byte. Bytes need no check.
+let expected_output : generator_run -> u32 -> u32 -> u32 :=
+  | (generator_run (target, _, _, output, _)) form new -> match form with
+    | _ when is form "bytes" -> 0
+    | _ -> (
+      let b := buffer new;
+      let n := length new;
+      match true with
+        | _ when utf8_valid_prefix b < n -> refuse_generator target " wrote " output
+          ", which is not UTF-8. Ask for raw_bytes if it is no text."
+        | _ when zero_after b 0 < n -> refuse_generator target " wrote " output
+          " with a zero byte. Ask for raw_bytes if it is no text."
+        | _                         -> 0
+    )
+
+// Never write over a file that a person wrote or changed. One with the same bytes, as
+// from a checkout, is as good as written. The new file takes the place of the old one at
+// once, so no reader sees a part of it.
+let place_output : generator_run -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | one path ours old new -> (
+    let generator_run (target, place, _, _, _) := one;
+    match old with
+      | 0 -> write_output place path new
+      | _ when equal_texts old new -> 0
+      | _ when ours                -> write_output place path new
+      | _ -> refuse_generator target " does not write over " (path_here path)
+        ", which is not what it wrote before. Remove that file first."
+  )
+
+let write_output : u32 -> u32 -> u32 -> u32 :=
+  | place path new -> (
+    let beside := append place (literal ".new");
+    let _      := publish_file beside new 420;
+    let _      := ensure_parent path;
+    io_ensure (replace_file beside path = 0) "Cannot write a generated file.\n"
+  )

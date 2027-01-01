@@ -1,0 +1,36 @@
+// Builds with generators for .x/cli_tests.lyr: two in a chain, whose last output
+// is the source of a library, and then one that breaks each rule in turn. The script
+// generated/checks.sh has the commands and checks.txt what they print.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let generated_checks : u32 -> u32 -> u32 :=
+  | dir driver -> replay_script dir driver "generated"
+    ["gen.sh", "root.txt", "chain.txt", "app.txt", "strict.txt"]
+
+// Copy the files of a directory beside this file, run its script with lyr as L and
+// compare all that it prints.
+let replay_script : u32 -> u32 -> bytes -> [bytes] -> u32 :=
+  | root driver name files -> (
+    let from := cat (literal "lyren/build/tests/") (literal name) (literal "/");
+    let dir  := join root (literal name);
+    let _    := command root (append (literal "mkdir\t-p\t") (literal name));
+    let _    := copy_data from dir ["checks.sh", ..files];
+    let run  := "/bin/sh\t-c\texec 2>&1; L=$0; export L; . ./checks.sh; :\t";
+    let said := command dir (append (literal run) driver);
+    match same said (append from (literal "checks.txt") |> file) with
+      | true  -> 0
+      | false -> (
+        let _ := log said;
+        fail "A build script printed something else.\n"
+      )
+  )
+
+let copy_data : u32 -> u32 -> [bytes] -> u32 :=
+  | from dir names -> match names with
+    | [] -> 0
+    | [name, ..rest] -> (
+      let _ := save (join dir (literal name)) (append from (literal name) |> file);
+      copy_data from dir rest
+    )

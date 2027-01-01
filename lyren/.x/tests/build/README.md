@@ -35,9 +35,10 @@ with the same tools. A failed control or scenario exits 1.
 * **Plans.** `lyr plan` prints the normalized plan. Scenarios compare its
   bytes or count the lines that name a source or generated output.
 * **Generators.** The tool case pins `touch` 1.0 with `tool` and
-  `generated` from env.std.build. A private `LYREN_HOME` holds a copy of
+  `generated` from env.std.build. A private `LYREN_HOME` holds a script for
   `/usr/bin/touch` at that pin, so only running the generator creates
-  `generated.lyr`.
+  `generated.lyr`. `collision` and `escape` declare two such targets. Their adjacent
+  cases run the tool.
 * **Planning.** The trace driver writes one `#plan` row per planner run.
   A scenario that needs this observation is unsupported with the quiet
   driver.
@@ -82,7 +83,7 @@ the spelling here when the driver and build library settle it.
 | --- | --- |
 | Requests | `lyr build`, `lyr plan` and `lyr test .x` from the package |
 | Worker count, product target | `--jobs N`, `--target arm64` |
-| Explicit output | `placed (target, path)` |
+| Explicit output | `output` of a `generated` target |
 | Existence | `source_exists path` |
 | Config helper import | `let env.package.MODULE.(name)` |
 | Workspace root | `workspace (members := [member (name := "package", path := "project")],)` |
@@ -91,8 +92,8 @@ Negative scenarios gate each spelling with an adjacent valid case.
 Positive scenarios gate it with `lyr check .config.lyr`. An unknown spelling
 therefore makes a scenario unsupported, never passed or failed.
 
-The configurations for `helper_cycle`, `collision`, `escape`, their adjacent
-controls and `absence` still fail configuration evaluation with E19. They
+The configurations for `helper_cycle`, its adjacent control and `absence` still fail
+configuration evaluation with E19. They
 inherit S0 in the repository. A dialect field would force evaluation even
 during repository-wide formatting (see [found_rows](../../../build/dialect.lyr)).
 When a spelling becomes executable, select S0 in its standalone copies and

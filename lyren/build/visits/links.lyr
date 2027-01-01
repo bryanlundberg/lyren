@@ -104,6 +104,11 @@ let register :
         | reason     -> bad_path (name, reason)
     )
     | 10 -> indexed scope
+    | 11 -> (
+      match check_path b last with
+        | valid_path -> indexed scope
+        | reason     -> bad_path (last, reason)
+    )
     | 2 when word_is b last (str.bytes ".") -> bind_name b scope name i
     | _ -> match check_path b last with
       | valid_path -> bind_name b scope name i
@@ -261,8 +266,9 @@ let {pub} mode_for : ref (array u8 buffer_size) -> u32 -> u32 -> bool -> selecto
           | true when mode = 66 -> markers (0, 76, 0)
           | true                -> wrong_library
       )
+      | 9 -> markers (0, 75, 0)
       | _ -> match rich with
-        | false when mode = 68 -> needs_driver
+        | false when (mode = 68) ∨ (mode = 81) ∨ (mode = 82) -> needs_driver
         | _ -> (
           let end     := word b (graph_room + name * 4);
           let options := match end with
@@ -284,11 +290,10 @@ let suite_marker : u32 -> bool -> u32 -> selector :=
 // Return the first non-library edge, if any, for a deferred diagnostic.
 // A later missing target or a cycle in the first traversal takes priority.
 let {pub} outcome := (
-  | linked           u32
+  | linked    u32
   | invalid_rows
-  | bad_label        u32
-  | absent           (u32, u32, u32)
-  | generated_target u32
+  | bad_label u32
+  | absent    (u32, u32, u32)
 )
 
 let {pub} dependencies : mut (array u8 buffer_size) -> u32 -> outcome / state :=
@@ -339,6 +344,14 @@ let dependency : mut (array u8 buffer_size) -> u32 -> u32 -> u32 -> outcome / st
       | _                          -> invalid_rows
   )
 
+// A generator whose input another one writes runs after that one. The input row keeps
+// the edge, so the walk puts them in order and finds a cycle.
+let {pub} follows : mut (array u8 buffer_size) -> u32 -> u32 -> u32 -> bool / state :=
+  | b step input before
+    when step < graph_room ∧ input < graph_room ∧ before < graph_room ->
+      append_edge b step input before
+  | _ _ _ _ -> false
+
 // When a target receives its first edge the head slot is its own.
 // Each later edge goes behind its predecessor in declaration order.
 let append_edge : mut (array u8 buffer_size) -> u32 -> u32 -> u32 -> bool / state :=
@@ -358,7 +371,6 @@ let append_edge : mut (array u8 buffer_size) -> u32 -> u32 -> u32 -> bool / stat
   )
 
 // Each request keeps its target in the word that holds a row's member.
-// The graph can list generators but a request cannot build one yet.
 let {pub} requests : mut (array u8 buffer_size) -> u32 -> outcome / state :=
   | b start when start < graph_room -> targets start b 1 start
   | _ _ -> invalid_rows
@@ -371,15 +383,11 @@ let targets : u32 -> mut (array u8 buffer_size) -> u32 -> u32 -> outcome / state
       | _  -> i;
     match resolve b label 0 with
       | linked row when row < graph_room -> (
-        match u32 b[tag_table + row] < 9 with
-          | false -> generated_target row
-          | true  -> (
-            save b (graph_room + i * 4) row;
-            let next := word b (link_table + i * 8);
-            match i < next with
-              | true  -> targets (fuel - 1) b next start
-              | false -> invalid_rows
-          )
+        save b (graph_room + i * 4) row;
+        let next := word b (link_table + i * 8);
+        match i < next with
+          | true  -> targets (fuel - 1) b next start
+          | false -> invalid_rows
       )
       | linked _ -> invalid_rows
       | failure  -> failure
@@ -405,31 +413,29 @@ let {pub} named : mut (array u8 buffer_size) -> u32 -> u32 -> u32 / state :=
   )
 
 // Walk every component, even if the current build would not reach it.
-// Only @plan lists generators. A lock can hash only existing sources.
-let {pub} whole : mut (array u8 buffer_size) -> u32 -> bool -> traversal / state :=
-  | b start generators -> match word b (link_table + 12) with
-    | 0 when word b (link_table + 8) = start -> all_rows graph_room b start 0 generators
+let {pub} whole : mut (array u8 buffer_size) -> u32 -> traversal / state :=
+  | b start -> match word b (link_table + 12) with
+    | 0 when word b (link_table + 8) = start -> all_rows graph_room b start 0
     | _                                      -> invalid_walk
 
-let all_rows :
-  u32 -> mut (array u8 buffer_size) -> u32 -> u32 -> bool -> traversal / state :=
-  | fuel b i count generators when 0 < fuel ∧ 0 < i ∧ i < graph_room -> (
+let all_rows : u32 -> mut (array u8 buffer_size) -> u32 -> u32 -> traversal / state :=
+  | fuel b i count when 0 < fuel ∧ 0 < i ∧ i < graph_room -> (
     match b[i] with
       | 0 -> ordered count
       | _ -> (
         let next   := word b (graph_room + i * 4 + 4);
         let result := match b[tag_table + i] with
-          | 5                 -> order b i count
-          | 6                 -> order b i count
-          | 9 when generators -> order b i count
-          | _                 -> ordered count;
+          | 5 -> order b i count
+          | 6 -> order b i count
+          | 9 -> order b i count
+          | _ -> ordered count;
         match result with
-          | ordered n when i < next -> all_rows (fuel - 1) b next n generators
+          | ordered n when i < next -> all_rows (fuel - 1) b next n
           | ordered _               -> invalid_walk
           | failure                 -> failure
       )
   )
-  | _ _ _ _ _ -> invalid_walk
+  | _ _ _ _ -> invalid_walk
 
 // The last target in a nonempty dependency order is its root. Profiles
 // affect only rendering, so consecutive requests for that root can keep

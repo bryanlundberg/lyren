@@ -325,6 +325,8 @@ profiles, B0, and Wasm offline on Linux (Darwin assertions remain untested there
 
 ## Related guides
 
+- [Generated files](generated.md): a pinned tool writes a source before the build reads it.
+- [Drivers of one's own](drivers.md): a backend for a target that lyr does not know.
 - [WebAssembly targets](wasm.md): profiles, component adapters, feature switches.
 - [Next dialect](next.md): `lyr check`, `lyr run`, `lyr build` results and exit codes.
 - [Packages and public names](packages.md): local packages, `--frozen` locks,

@@ -75,6 +75,14 @@ Reject cycles through helper compilation as well as target cycles.
    inputs and outputs. A host unable to enforce required isolation must
    fail closed. External toolchains are optional inputs to foreign builds.
    The Lyren bootstrap must not require them.
+   An external driver may define a whole target. It reads a documented form
+   of the program, a B0 image or a WASI Preview 1 module, from stdin. The
+   build checks what it writes before publication. No other form between two
+   steps of the compiler is a contract. See the
+   [drivers](../../build/drivers.md) and the
+   [generated files](../../build/generated.md) of this stage. The latter run
+   in a private directory with only their declared inputs, but nothing stops
+   a tool that opens an absolute path.
 5. Apply the [incremental rules](32-toolchain.md#incremental-builds)
    separately to planning and execution. Key actions by semantic inputs,
    including tool identity, arguments, target and observed dependencies.
