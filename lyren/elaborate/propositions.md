@@ -191,7 +191,7 @@ other, and a declaration of the unit hides all three words.
 - A lemma with a signature, as `let positive : (n : nat) -> 0 < n + 1`, `type` at the
   proposition, or with an index in braces, `binder` there.
 - `cast h t`, which moves an owner along a proof, as in
-  [RUN.PROG.148](../.x/tests/evaluation/programs/proofs.lyr). No chapter declares it yet
+  [RUN.PROG.148](../.x/tests/evaluation/programs/proofs.lyr). The [target rule](../.x/spec/27-transport.md#reindexing-a-value) is pending here
   ([#10255](https://github.com/lyren-lang/lyren/issues/10255)). It also needs a type of
   its own with an index, `| (n : nat) -> new u32`, a proof in a signature and before the
   arguments, `{n m @ 0 : nat}`, and `refl` to tell an index that no argument tells.

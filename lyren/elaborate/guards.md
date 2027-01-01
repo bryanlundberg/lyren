@@ -59,6 +59,7 @@ bits are compared exactly. A possible equality of wider numerals of the
 same size is unsupported. Reject an arm repeating a covered numeral at
 the bar, also when a binder took it. A numeral can inspect a loan of an
 integer. At `fin n` the same bound check applies as for a value.
+The checker does not yet implement the [floating rule](../.x/spec/53-coverage.md#floating-numerals).
 A pattern on a floating type or a type still unknown remains unsupported.
 At an open numeral a pattern asks for an integer type and has to fit the
 one that the numeral takes.

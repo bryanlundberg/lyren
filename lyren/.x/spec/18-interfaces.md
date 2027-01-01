@@ -347,6 +347,12 @@ Omission grants none for custom destruction. Emit the checked contract in
 the module signature. Configuration evaluation may select the metadata
 source but cannot depend on compiling the consumer first.
 
+For a [mutable input](09-types.md#state-at-return) include the checked
+`post` input position, exit kinds, resolved predicates and evidence
+dependencies in the interface fingerprint. Renaming a binder preserves
+the contract. Inlining, re-export and separate compilation must use the
+same promises. An unchecked entry provides no facts to clients.
+
 Recursive sums and records use
 [unique handles where needed](25-placement.md#finite-representation-and-costs).
 A placement provider selects storage, never an incompatible field representation.

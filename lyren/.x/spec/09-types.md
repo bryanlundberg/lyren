@@ -138,6 +138,68 @@ In a proposition a machine number stands for the integer that it holds, as in an
 
 Use ordinary proof terms, scoped rule sets, automatic proof search and interactive holes. A hole reports the local context, target and unresolved constraints. A tactic receives the expected proposition and produces evidence for independent checking. A simplifier rule is not a new definitional equality. Search limits are measured in deterministic steps. Timeout, exhaustion and unknown never count as success. No proof from unchecked foreign behavior or unverified automation may enter the kernel.
 
+### State at return
+
+A transition constrains a write. A function can also promise what holds
+when it returns, including on a path with no writes. Give its
+[interface contract](18-interfaces.md#interface-contracts) a `post` field.
+
+```lyren
+let env.core.(
+  effect.(state),
+  mem.(mut),
+  num.(u32),
+)
+
+let clear : mut u32 -> () / state :=
+  | m -> (
+    m := 0;
+  )
+
+let clear_contract := (
+  subject := clear,
+  post    := (input := 0, on_ok := (| _ new -> new = 0)),
+)
+```
+
+`input` selects one `mut` parameter by its zero-based position among
+explicit inputs in the signature. Each predicate is a pure total
+condition as in [transitions](#transitions), over the value at call
+entry and the final value of the same place, in that order. Both are
+erased observations. No copy, extra load or runtime check is permitted.
+Require a live initialized place at both ends and exclusive control
+throughout the call. Shared mutable or volatile reads cannot supply
+these facts. A second predicate on the type still checks each write
+independently.
+
+* `on_ok` covers every normal return, including a returned `err` value.
+  `on_err` covers every propagated `fail`, regardless of payload.
+  Supply either or both. Check the final outcome after cleanup.
+  A handled failure followed by a return owes `on_ok`. Cancellation
+  and an omitted exit promise nothing beyond the ordinary type.
+* Prove each promised condition on every reachable exit of its kind.
+  The example fails if a branch can leave a nonzero input untouched.
+  The caller first invalidates facts under the usual
+  [mutation rules](26-destruction.md#evidence-across-mutation), then
+  instantiates only the checked promise for that edge. Composition uses
+  the first call's final state as the second's entry when still valid.
+  An indirect call needs evidence for every possible target.
+* Use these relations in [termination](08-recursion.md#stable-projections)
+  only with a checked well-founded measure. Compare the value at function
+  entry with that at the recursive edge. For instance, a guarded decrement
+  of a private `u32` above zero proves descent. A type requiring `new < old`
+  on each write still allows a path with no writes. It cannot by itself
+  prove strict descent. Compose actual steps with evidence. Never assume
+  transitivity or use the promise of a pending call to prove its descent.
+
+This is a conditional guarantee. To conclude that a state is reached,
+also establish termination, progress of any required external operations
+and the condition on every possible outcome. No scheduler fairness follows
+from a type or from absence of `diverge`. The
+[return cases](../tests/ownership/evidence/stores.lyr) specify the target
+for [#10213](https://github.com/lyren-lang/lyren/issues/10213).
+Checking this metadata is pending.
+
 ## Cubical boundary
 
 ```text

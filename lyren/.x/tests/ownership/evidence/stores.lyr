@@ -244,3 +244,175 @@ let inner_unknown := (
     message := "The second binding has no upper bound.",
   ),
 )
+
+// Chapter 9, State at return. Each contract below is an entry in the
+// defining module's contracts input. A missing write can break a promise
+// even when every write is legal.
+let clear_at_return := (
+  id := "MEM.FACT.055",
+  source := raw """
+    let clear : mut u32 -> () / state :=
+      | m -> (
+        m := 0;
+      )
+
+    let clear_contract := (
+      subject := clear,
+      post    := (input := 0, on_ok := (| _ new -> new = 0)),
+    )
+    """,
+  check := (status := pending, verdict := accept),
+)
+
+let idle_at_return := (
+  id := "MEM.FACT.056",
+  source := raw """
+    let clear : mut u32 -> () / state :=
+      | m when 1 < m -> (
+        m := 0;
+      )
+      | _            -> ()
+
+    let clear_contract := (
+      subject := clear,
+      post    := (input := 0, on_ok := (| _ new -> new = 0)),
+    )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := missing_evidence,
+    at := (line := 9, text := "new = 0"),
+    message := "The last clause leaves 1 unchanged.",
+  ),
+)
+
+// The failure returns the original state, which need not be zero.
+let distinct_exits := (
+  id := "MEM.FACT.057",
+  source := raw """
+    let clear : mut u32 -> bool -> () / state, fail bool :=
+      | m true  -> (
+        m := 0;
+      )
+      | _ false -> fail false
+
+    let clear_contract := (
+      subject := clear,
+      post    := (
+        input  := 0,
+        on_ok  := (| _   new -> new = 0),
+        on_err := (| old new -> new = old),
+      ),
+    )
+    """,
+  check := (status := pending, verdict := accept),
+)
+
+let changed_on_failure := (
+  id := "MEM.FACT.058",
+  source := raw """
+    let clear : mut u32 -> bool -> () / state, fail bool :=
+      | m true  -> (
+        m := 0;
+      )
+      | m false -> (
+        m := 0;
+        fail false
+      )
+
+    let clear_contract := (
+      subject := clear,
+      post    := (
+        input  := 0,
+        on_ok  := (| _   new -> new = 0),
+        on_err := (| old new -> new = old),
+      ),
+    )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := missing_evidence,
+    at := (line := 15, text := "new = old"),
+    message := "A failure after clearing can change a nonzero input.",
+  ),
+)
+
+// A wrapper gets the published fact on its return edge.
+let clear_forwarded := (
+  id := "MEM.FACT.059",
+  source := raw """
+    let clear : mut u32 -> () / state :=
+      | m -> (
+        m := 0;
+      )
+
+    let clear_contract := (
+      subject := clear,
+      post    := (input := 0, on_ok := (| _ new -> new = 0)),
+    )
+
+    let wrapper : mut u32 -> () / state :=
+      | m -> clear m
+
+    let wrapper_contract := (
+      subject := wrapper,
+      post    := (input := 0, on_ok := (| _ new -> new = 0)),
+    )
+    """,
+  check := (status := pending, verdict := accept),
+)
+
+// The step in the body proves strict descent. The transition alone
+// would also allow an idle path.
+let exclusive_descent := (
+  id := "MEM.FACT.060",
+  source := raw """
+    let falling := refine u32 (| _ -> true) (| old new -> new < old)
+
+    let finish : mut falling -> () / state :=
+      | m when 0 < m -> (
+        m := m - 1;
+        finish m
+      )
+      | _            -> ()
+    """,
+  check := (status := pending, verdict := accept),
+)
+
+let no_descent := (
+  id := "MEM.FACT.061",
+  source := raw """
+    let falling := refine u32 (| _ -> true) (| old new -> new < old)
+
+    let finish : mut falling -> () / state :=
+      | m when 0 < m -> finish m
+      | _            -> ()
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := termination,
+    at := (line := 4, text := "finish"),
+    message := "The call takes the same value again.",
+  ),
+)
+
+// A failure owes no promise that only covers normal returns.
+let only_on_return := (
+  id := "MEM.FACT.062",
+  source := raw """
+    let clear : mut u32 -> bool -> () / state, fail bool :=
+      | m true  -> (
+        m := 0;
+      )
+      | _ false -> fail false
+
+    let clear_contract := (
+      subject := clear,
+      post    := (input := 0, on_ok := (| _ new -> new = 0)),
+    )
+    """,
+  check := (status := pending, verdict := accept),
+)

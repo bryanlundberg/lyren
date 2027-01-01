@@ -108,6 +108,8 @@ without changing acceptance.
   `0x10` and `1.6e1` select one value at `u32`. Low words and hashes alone
   cannot establish equality. `0` and `1` exhaust `u1`. At `u8` the same
   rows need another arm. No finite list exhausts `nat` or `int`.
+- Partition a floating input by the [numerals below](#floating-numerals)
+  and the remaining values, including every NaN.
 - For `fin n` use the same [checked bound](42-inference.md#closed-indices)
   as for values. The domain is `0 ≤ i < n`. Require each literal to be
   valid at the declared bound. At `fin 0` there are no cases. No
@@ -117,6 +119,35 @@ without changing acceptance.
   `"e\u{301}"` remains distinct. A finite list of text literals always
   leaves other texts. No implicit normalization, case folding or
   locale-sensitive equality enters coverage.
+
+### Floating numerals
+
+At a binary floating type, check each numeral as an expression of the
+subject's type. Use the [format and profile](15-numeric.md#floating-semantics)
+already selected by ordinary inference. A pattern cannot select a width
+by trying which one keeps its arms distinct. Round the exact numeral once,
+directly to that format, nearest with ties to even. Keep subnormals.
+This applies to integer spellings and to `fast` inputs too.
+
+The run-time test of `| 0.1 -> e` is the Boolean test in
+`| x when ieee.equal x 0.1 -> e`. The pattern is structural, so unlike
+the guard it gives definite coverage in an unguarded row. Compare
+the rounded values, even inside another pattern. Two different
+spellings may therefore hide an arm.
+
+| Patterns in order | Input type | Result with a final wildcard |
+| --- | --- | --- |
+| `0.0`, `(-0.0)` | Any binary format | Reject the second arm. Both zeros reach the first. |
+| `16777216`, `16777217` | `f32` | Reject the second arm. The tie rounds down. |
+| `16777216`, `16777217` | `f64` | Both arms are useful. |
+| `65520`, `1e9` | `float 16` | Both round to positive infinity. Reject the second arm. |
+
+No numeral takes a NaN. Even a list naming every ordered value of the
+format leaves a gap on the full type. A match preserves the subject's
+bits and supplies no [path](10-elaboration.md#partial-and-full-equality)
+between it and the numeral. For example, after matching `0.0` the
+reciprocal can still be negative infinity. To distinguish the zeros use
+a `bits.equal` guard or match on the integer bits.
 
 ### Empty and indexed inputs
 
@@ -181,5 +212,8 @@ for products and sums. See [whole rows](../tests/types/matches/usefulness.lyr),
 [empty alternatives](../tests/types/matches/results.lyr). The checker
 uses the checked bound for `fin` and compares decoded text literals
 within their [structural cases](../tests/types/matches/literals.lyr).
+The [floating cases](../tests/types/matches/boundaries.lyr)
+include an executable guard. Floating patterns themselves still report
+`unsupported pattern` ([#10074](https://github.com/lyren-lang/lyren/issues/10074)).
 Diagnostics that list joint predecessors still require implementation
 work. A stage limitation cannot serve as evidence for a rejection.

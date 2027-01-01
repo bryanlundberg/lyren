@@ -48,6 +48,11 @@ or traps. Explicit checked operations report invalid, division by zero,
 overflow, underflow and inexact as applicable, testing tininess after
 rounding, with underflow only for tiny inexact results.
 
+In a [numeral pattern](53-coverage.md#floating-numerals) round to the
+subject's format just as for an expression. Test the two numbers by
+`ieee.equal`. This keeps both signs of zero in one case without losing
+the sign of the original value.
+
 Strict mode forbids reassociation and implicit contraction. Explicit fma
 rounds once. The fast profile permits only contraction of a single-use
 multiply into its immediately consuming add of the same binary format,

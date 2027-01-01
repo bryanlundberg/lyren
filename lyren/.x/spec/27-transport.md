@@ -31,6 +31,51 @@ pure fragment. Never turn logical equality into an ABI or ownership cast.
    unchecked cast from a hole. A representation-changing operation that
    allocates or can fail belongs in an explicit effectful function.
 
+## Reindexing a value
+
+The [core binding](17-library.md) `env.core.proof.cast` has this schema,
+with `a` a discrete integer index type (`nat`, a mathematical integer or
+a fixed-width integer). Its proof input is explicit and erased.
+
+```text
+cast : {p : a -> type v} -> {x y @ 0 : a} -> (h @ 0 : x = y) -> p x -> p y
+```
+
+Determine the source type of `t` and expected result of `cast h t`
+independently of the missing family. A declared result, argument position
+or local annotation can supply the expectation. Do not search later uses.
+Without that expectation require an explicit family. With a supplied
+family check both applications directly.
+
+For an omitted family, compare source and target after transparent
+conversion, with the endpoints of `h` fixed. Keep equal subterms unchanged.
+At a difference matching `x` on the left and `y` on the right, abstract
+that whole pair over one fresh index. Otherwise descend together through
+identical rigid type constructors, labels and argument positions. Respect
+binder scope, nominal identity and opacity. Reject every unexplained
+difference. Check the resulting family and both endpoints in the kernel.
+There is no backtracking, inferred symmetry or rewrite by a nearby lemma.
+
+For `h : n = m` the expected result `(token m, token n)` selects only
+the first index of `(token n, token n)`. Expecting `(token m, token m)`
+selects both. Neither follows from an unannotated `let u := cast h t`
+alone. See the [examples](../tests/types/proofs/casts.lyr).
+
+Require rule 2 above for the whole change, including the representation
+of every live field. On success evaluate `t` once with its ordinary effects
+and transfer its duties once. No test, allocation, copy or destructor is
+introduced. This operation cannot cast between type paths or stand in for
+a computing `transport`.
+
+For a resource-bearing equivalence, call the chosen forward or inverse
+function explicitly in a program. Its signature and body have the ordinary
+usage, effect and cleanup checks. An equivalence proof never registers
+these functions as implicit realizers for rule 3. In this profile there is
+no direct executable `transport (ua e)` of an owner. Keep the pure
+[computation laws](#checked-examples), including Boolean negation.
+See [#10255](https://github.com/lyren-lang/lyren/issues/10255) and
+[RUN.PROG.148–149](../tests/evaluation/programs/proofs.lyr).
+
 ## Preservation obligations
 
 For each direction check a single input-to-output transfer of linear

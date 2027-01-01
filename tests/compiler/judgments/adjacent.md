@@ -209,7 +209,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [pattern_repeated](cases/pattern_repeated.lyr) | judgments_guard | 16 and `1.6e1` are one integer value. Reject the second arm. |
 | [pattern_after](cases/pattern_after.lyr) | judgments_guard | The name takes every number. Reject the arm for 0. |
 | [pattern_loan](cases/pattern_loan.lyr) | judgments_guard | A numeral looks through a `ref` loan at the number: 0 selects the first arm. |
-| [pattern_floating](cases/pattern_floating.lyr) | judgments_guard | No chapter says what a numeral matches at a floating type, to which it rounds. |
+| [pattern_floating](cases/pattern_floating.lyr) | judgments_guard | [Floating numerals](../../../lyren/.x/spec/53-coverage.md#floating-numerals) take either zero here. The checker still reports an unsupported pattern. |
 | [pattern_fin](cases/pattern_fin.lyr) | judgments_guard | Zero selects the first arm under the [finite literal rule](../../../lyren/.x/spec/53-coverage.md#structural-cases). |
 | [left](cases/left.lyr) | judgments_select | On `true` the run logs only `left`, so the selection follows the flag. |
 | [untaken](cases/untaken.lyr) | judgments_select | On `false` a left branch that would raise a failure never runs: the run returns 2. |
