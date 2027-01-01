@@ -94,3 +94,26 @@ branches and uses one scratch byte at address zero.
 | 46–48 | Reject via a byte trap |
 | 49–55 | Continue until LF and return the word |
 | 56–75 | Write four little-endian bytes and return |
+
+## Review of the three images
+
+On 1 January 2027 Claude, an AI, read each of the 7, 72 and 76 instructions beside its
+Lyren source, at 4be1e05db9. It had no part in writing the images in that session, but
+earlier sessions of the same model worked on this repository. So this is a second look
+and no review by a person, which nobody has done.
+
+| Image | SHA-256 |
+| --- | --- |
+| `digit.b0` | `6bc75357336e0948349aad001cd3f7d6cf0ddd68b1f0a40ef6f320f1c158eee4` |
+| `decimal.b0` | `780eb0f2526f41971d3dff11137f5fedc05ca8ff8b797e4a8a50a03b4ffae78b` |
+| `pack.b0` | `18d80dcb45b185a554ede8c7836fd4713ab27fa8dfc5d027d5afba5e0447aa8c` |
+
+It found no difference. The tail calls of the sources are the jumps to 2 and 23. The
+bound 429496730 of both images is `429496729 < acc` turned around. Below it, ten times
+the accumulator fits a word, so a sum under the digit is the one sign of a carry.
+
+It also ran them in an interpreter written for this from the [definition of
+B0](../../../lyren/bootstrap/b0/README.md) alone, against the answers of a few lines of
+Python. `digit.b0` was right for all 257 inputs, `decimal.b0` for 33,033 with every last
+digit around 4294967295, and `pack.b0` for 20,000 drawn lists of pairs, a third of them
+damaged. `pack.b0` also encoded all three images again from their `.words`.

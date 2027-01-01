@@ -26,7 +26,9 @@ The [early hand translations](../../tests/bootstrap/c0/) are fixtures.
 
 The [first compiler image](c0/core/#origin-of-the-starting-image) traces
 back to a temporary Rust transcription. Byte equality demonstrates
-repeatability. Independent reconstruction and review remain open.
+repeatability. An AI has [reviewed](../../tests/bootstrap/c0/README.md#review-of-the-three-images)
+the small images translated by hand. No person has, and nobody has reconstructed the
+compiler image from its sources by another way.
 
 The [planned stages](../.x/spec/32-toolchain.md) introduce modules, polymorphism
 and borrowing in C1, effects and dependent checking in C2, then paths and

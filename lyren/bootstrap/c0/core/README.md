@@ -186,8 +186,8 @@ The resulting 29,774-byte image compiled the nominal sum extension. That
 requires this image or an independent implementation of the subset.
 
 Two identical builds check reproducibility. They cannot detect a mistake
-shared by the transcription and the image. An independent translation and
-review remain open under #8. The test harness also compiles the [original
+shared by the transcription and the image. Nobody has made an
+independent translation of this image, and no person has reviewed it. The test harness also compiles the [original
 digit, decimal and word-packing probes](../../../../tests/bootstrap/c0/) and checks their observable results.
 
 ## Extended arithmetic replay
