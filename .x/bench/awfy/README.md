@@ -66,6 +66,59 @@ scratch copies and build each with `lyr build --dialect full`.
   standard input, expect `Json 0`. The reader can still count 156 operations
   when the arena refuses to store part of a string.
 
+## Compare two revisions
+
+[compare.lyr](compare.lyr) says whether a change made a program slower. It builds each
+program with two compilers and runs them in turn:
+
+```sh
+lyr=$(cat .work/boot-path)
+"$lyr" exec --dialect full .x/bench/awfy/compare.lyr -- OLD NEW WORK [--cpu N] \
+  [--pairs N] [--limit SECONDS] [--strict] [NAME...]
+```
+
+- `OLD` and `NEW` are each a `lyr`, such as the one that `.work/boot-path` of a checkout
+  names. `LYR@FOLDER` takes the sources from another folder. So the same `LYR` with two
+  folders measures a change of the sources, and two with one folder that of the compiler.
+  Old compilers can lack what new sources use. Then give `OLD` its own folder.
+- `WORK` gets the programs, what each build said, and all samples in `NAME.tsv`.
+- Each round starts the old program, the new one and the old one again, and the order turns.
+  A round in front of them does not count. There are at least 15 of them.
+- `--cpu N` keeps the programs on one processor with `taskset` of Linux. Without it a
+  system moves them around.
+- With `--strict` the status is 1 if a program is slower. Nothing asks for that in CI, as
+  nobody has measured how restless its machines are.
+
+```text
+| Program | Old ms | New ms | New / old | Middle half | Old / old | Middle half | Rounds slower | |
+| nbody | 20.34 | 20.69 | 1.0093 | 1.0015 to 1.0316 | 1.0085 | 0.9990 to 1.0271 | 16 of 21 | same program |
+| permute | 22.65 | 28.20 | 1.2470 | 1.2353 to 1.2651 | 0.9997 | 0.9885 to 1.0138 | 21 of 21 | slower |
+```
+
+These rows are from macOS on a busy M2 Max. The first one compared a compiler with itself. In
+the second one the new source did 1,300 rounds in place of 1,000. The ratios are medians of
+what the runs of one round gave, and `Old / old` says how far two runs of one program differ.
+A row ends with
+
+| Verdict | When |
+| --- | --- |
+| `slower`, `faster` | The middle half of `New / old` lies on one side of that of `Old / old` and of 1 |
+| `no clear change` | It does not. Take more rounds or a quiet machine |
+| `same program` | Both builds gave the same bytes |
+| `missing`, `failed`, `timed out`, `wrong answer` | The build, the status, the limit or the line of [programs.tsv](programs.tsv) |
+
+To find the commit that made a program slower, let Git run the comparison. In a worktree
+of its own, with `OLD` from a good commit:
+
+```sh
+git bisect start BAD GOOD
+git bisect run sh -c './x boot --jobs 2 || exit 125
+  lyr=$(cat .work/boot-path)
+  "$lyr" exec --dialect full .x/bench/awfy/compare.lyr -- OLD "$lyr" WORK --strict list'
+```
+
+On macOS `/usr/bin/time -l` also counts instructions, which do not depend on other programs.
+
 The other languages stand beside these programs if you build them first. Take those whose
 compiler you have. A column stays empty without its program.
 

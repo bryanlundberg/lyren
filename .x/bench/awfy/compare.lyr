@@ -1,0 +1,451 @@
+// Two compilers, or two versions of the sources, on the programs of programs.tsv. See
+// "Compare two revisions" in README.md.
+//
+//   lyr exec --dialect full .x/bench/awfy/compare.lyr -- OLD NEW WORK [OPTION...] [NAME...]
+//
+// OLD and NEW are a lyr, or LYR@FOLDER for one with the sources in another folder. Each round
+// starts the old program, the new one and the old one again, in an order that turns, so the
+// last column says how much two runs of the same program differ here.
+let env.core.(
+  arith.(div, mod),
+  bool.(bool, false, true),
+  effect.(diverge, fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(f64, i64, u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  task.(async),
+  text.(str, string),
+)
+let env.std.(
+  cmp, fs,
+  host.(
+    argument, arguments, command, exit, failure, finished, io_error, now, program,
+    reason, success, tool, warn, with_argument, with_input_from, with_output_to
+  ),
+  io.(println),
+  fmt, list,
+  list.(cons, list, nil),
+  parse, process, text,
+  time.(duration),
+)
+
+let source := ".x/bench/awfy"
+
+let side   := (
+  lyr    : string,
+  folder : string,
+)
+
+let plan := (
+  old    : side,
+  new    : side,
+  work   : string,
+  cpu    : option string,
+  rounds : u64,
+  limit  : duration,
+  strict : bool,
+  names  : list string,
+)
+
+let usage :=
+  "compare.lyr -- OLD NEW WORK [--cpu N] [--pairs N] [--limit SECONDS] [--strict] [NAME...]"
+
+let main :=
+  | () -> match arguments () with
+    | cons (old, cons (new, cons (work, rest))) ->
+      compared (planned (side_of old) (side_of new) work rest)
+    | _                                         -> stopped "${usage}"
+
+let stopped :=
+  | (what : string) -> (
+    warn what;
+    failure 2
+  )
+
+let side_of :=
+  | (word : string) -> match text.cut "@" (string.view word) with
+    | some (lyr, folder) -> side (lyr := "${lyr}", folder := "${folder}")
+    | none               -> side (lyr := word,     folder := "${source}")
+
+// Fewer than fifteen rounds say little about a middle half. Without an option a program that
+// runs longer than two minutes has no time.
+let planned :=
+  | (old : side) (new : side) (work : string) (words : ref (list string)) ->
+    plan (
+      old    := old,
+      new    := new,
+      work   := work,
+      cpu    := option_of "--cpu" words,
+      rounds := u64 (larger 15 (number_of "--pairs" 15 words)),
+      limit  := duration (
+        nanoseconds := i64 (number_of "--limit" 120 words) * 1000000000,
+      ),
+      strict := list.any (
+        | (w : ref string) -> text.equal (string.view w) "--strict"
+      ) words,
+      names := list.reverse (names_in false nil words),
+    )
+
+let larger : u32 -> u32 -> u32 :=
+  | a b when a < b -> b
+  | a _            -> a
+
+let number_of : str -> u32 -> ref (list string) -> u32 / alloc, fail oom :=
+  | name usual words -> match option_of name words with
+    | none   -> usual
+    | some n -> match parse.natural 100000 (string.view n) with
+      | ok x when x < 100000 -> u32 x
+      | _                    -> usual
+
+let option_of : str -> ref (list string) -> option string / alloc, fail oom :=
+  | _ nil -> none
+  | name (cons (word, rest)) -> match text.equal (string.view word) name with
+    | true  -> first_of rest
+    | false -> option_of name rest
+
+let first_of : ref (list string) -> option string / alloc, fail oom :=
+  | nil             -> none
+  | cons (value, _) -> some "${value}"
+
+// What is no option and no value of one.
+let names_in :
+  bool -> list string -> ref (list string) -> list string / alloc, fail oom :=
+  | _ found nil                 -> found
+  | true found (cons (_, rest)) -> names_in false found rest
+  | false found (cons (word, rest)) -> match string.view word with
+    | "--strict" -> names_in false found rest
+    | "--cpu"    -> names_in true  found rest
+    | "--pairs"  -> names_in true  found rest
+    | "--limit"  -> names_in true  found rest
+    | _          -> names_in false (cons ("${word}", found)) rest
+
+// What one program of the table is: its name, and the line that it has to print.
+let case := (
+  name : string,
+  says : string,
+)
+
+let compared :=
+  | (asked : plan) -> match fs.read_to_string "${asked.old.folder}/programs.tsv" with
+    | err cause -> stopped "programs.tsv: ${reason cause}"
+    | ok table  -> (
+      let _ := fs.create_dir asked.work;
+      about asked;
+      println "";
+      let times := "| Program | Old ms | New ms | New / old | Middle half ";
+      println "${times}| Old / old | Middle half | Rounds slower | |";
+      println "| --- | ---: | ---: | ---: | --- | ---: | --- | ---: | --- |";
+      let cases := chosen asked.names (string.view table);
+      let slow  := each_case asked cases 0;
+      match asked.strict ∧ 0 < slow with
+        | true  -> failure 1
+        | false -> success
+    )
+
+let chosen :=
+  | (names : ref (list string)) (table : str) -> text.lines (
+    | (found : list case) line -> match text.parts "\t" line with
+      | cons (name, cons (_, cons (_, cons (_, cons (says, _)))))
+        when wanted names (string.view name) ->
+          list.append found (cons (case (name := name, says := says), nil))
+      | _ -> found
+  ) nil table
+
+let wanted :=
+  | (names : ref (list string)) (name : str) -> match names with
+    | nil -> true
+    | _   -> list.any (| (one : ref string) -> text.equal (string.view one) name) names
+
+// Who measures what, for a reader of the samples.
+let about :=
+  | (asked : ref plan) -> (
+    let machine := told (tool "uname" |> with_argument "-srm");
+    let pinned  := match ref asked.cpu with
+      | none   -> "any processor"
+      | some n -> "processor ${n}";
+    println "Host: ${machine}";
+    println "${asked.rounds} rounds on ${pinned}";
+    about_side "Old" asked.old;
+    about_side "New" asked.new
+  )
+
+// The commit is that of the folder in which the lyr stands, which a boot may have left behind.
+let about_side :=
+  | (name : string) (one : ref side) -> (
+    let commit := commit_of (string.view one.lyr);
+    println "${name}: ${one.lyr}";
+    println "  in a checkout at ${commit}";
+    println "  with the sources in ${one.folder}"
+  )
+
+let commit_of :=
+  | (lyr : str) -> (
+    let folder := match text.cut_last "/" lyr with
+      | some (before, _) -> before
+      | none             -> ".";
+    told (git_in folder)
+  )
+
+let git_in :=
+  | (folder : str) -> with_words "-C ${folder} describe --always --dirty" (tool "git")
+
+let told :=
+  | (start : command) -> match process.output start with
+    | ok ended when ended.status = 0 -> "${text.trim (string.view ended.text)}"
+    | _                              -> "nobody knows"
+
+// Return how many programs are slower than before.
+let each_case :
+  ref plan -> list case -> u32 ->
+    u32 / async, clock, diverge, fs.read, fs.write, io, log, process, alloc, fail oom :=
+  | _ nil slow -> slow
+  | asked (cons (one, rest)) slow -> (
+    let more := one_case asked one;
+    each_case asked rest (slow + more)
+  )
+
+// A program that cannot be built or that stops has a line that says so. It is not slower.
+let one_case :=
+  | (asked : ref plan) (one : ref case) -> (
+    let old := built "old" asked.old asked.work one.name;
+    let new := built "new" asked.new asked.work one.name;
+    match (old, new) with
+      | (ok before, ok after) -> match measured asked one before after with
+        | ok rows  -> shown asked one before after rows
+        | err what -> missing one.name what
+      | (err what, _) -> missing one.name "old: ${what}"
+      | (_, err what) -> missing one.name "new: ${what}"
+  )
+
+let missing :=
+  | (name : ref string) (what : string) -> (
+    println "| ${name} | | | | | | | | ${what} |";
+    u32 0
+  )
+
+let built :
+  str -> ref side -> ref string -> ref string ->
+    result string string / async, process, alloc, fail oom :=
+  | which one work name -> (
+    let path := "${work}/${which}-${name}";
+    match process.run (build_of one name path) with
+      | err cause -> err (reason cause)
+      | ok 0      -> ok path
+      | ok code   -> err "missing, the build ended with ${code}"
+  )
+
+// What the build says goes to the error stream, so the table stays one.
+let build_of : ref side -> ref string -> ref string -> command / alloc, fail oom :=
+  | one name path -> (
+    let words := "build --dialect full ${one.folder}/${name}.lyr --out ${path}";
+    with_output_to "${path}.log" (with_words words (program one.lyr))
+  )
+
+// A command with the words of a text, so no path here can have a space.
+let with_words : ref string -> command -> command / alloc, fail oom :=
+  | words start ->
+    text.split " " (
+      | (c : command) word -> with_argument "${word}" c
+    ) start (string.view words)
+
+// The times of one round in nanoseconds: the old program, the new one and the old one again.
+let round := (
+  old   : u64,
+  new   : u64,
+  again : u64,
+)
+
+// The first round warms up and does not count. The order turns from round to round.
+let measured :
+  ref plan -> ref case -> ref string -> ref string ->
+    result (list round) string / async, clock, diverge, process, alloc, fail oom :=
+  | asked one before after -> match round_of asked one before after 0 with
+    | err what -> err what
+    | ok _     -> rounds_of asked one before after asked.rounds nil
+
+let rounds_of :
+  ref plan -> ref case -> ref string -> ref string -> u64 -> list round ->
+    result (list round) string / async, clock, diverge, process, alloc, fail oom :=
+  | asked one before after left rows -> match left with
+    | 0 -> ok rows
+    | _ -> match round_of asked one before after left with
+      | err what -> err what
+      | ok row   -> rounds_of asked one before after (left - 1) (cons (row, rows))
+
+let round_of :
+  ref plan -> ref case -> ref string -> ref string -> u64 ->
+    result round string / async, clock, process, alloc, fail oom :=
+  | asked one before after turn -> match turn & 1 with
+    | 0 -> match timed asked one before with
+      | err what -> err "old: ${what}"
+      | ok old   -> match timed asked one after with
+        | err what -> err "new: ${what}"
+        | ok new   -> match timed asked one before with
+          | err what -> err "old: ${what}"
+          | ok again -> ok (round (old := old, new := new, again := again))
+    | _ -> match timed asked one after with
+      | err what -> err "new: ${what}"
+      | ok new   -> match timed asked one before with
+        | err what -> err "old: ${what}"
+        | ok old   -> match timed asked one before with
+          | err what -> err "old: ${what}"
+          | ok again -> ok (round (old := old, new := new, again := again))
+
+// The clock runs around the start of the process, too, as it does for both.
+let timed :
+  ref plan -> ref case -> ref string ->
+    result u64 string / async, clock, process, alloc, fail oom :=
+  | asked one path -> (
+    let ready := start_of asked path;
+    let start := now ();
+    let ended := process.within asked.limit ready;
+    let spent := now () - start;
+    match wrong_with one ended with
+      | none      -> ok spent
+      | some what -> err what
+  )
+
+let start_of : ref plan -> ref string -> command / alloc, fail oom :=
+  | asked path -> (
+    let bare := match ref asked.cpu with
+      | none   -> program path
+      | some n -> with_words "-c ${n} ${path}" (tool "taskset");
+    with_input_from "${asked.old.folder}/request.json" bare
+  )
+
+let wrong_with :
+  ref case -> result (option finished) io_error -> option string / alloc, fail oom :=
+  | _ (err cause) -> some "failed, ${reason cause}"
+  | _ (ok none)   -> some "timed out"
+  | one (ok (some ended)) -> match ended.status with
+    | 0    -> wrong_answer one (string.view ended.text)
+    | code -> some "failed with status ${code}"
+
+// The value of main follows the line in a build of the full dialect.
+let wrong_answer : ref case -> str -> option string / alloc, fail oom :=
+  | one said -> (
+    let line := match text.cut "\n" said with
+      | some (first, _) -> first
+      | none            -> said;
+    match text.equal line (string.view one.says) with
+      | true  -> none
+      | false -> some "wrong answer"
+  )
+
+let shown :
+  ref plan -> ref case -> ref string -> ref string -> ref (list round) ->
+    u32 / async, fs.write, io, log, process, alloc, fail oom :=
+  | asked one before after rows -> (
+    kept asked one rows;
+    let same := text.equal (
+      string.view (program_sum before)
+    ) (string.view (program_sum after));
+    let (cells, said) := judged rows;
+    let what := match same with
+      | true  -> "same program"
+      | false -> said;
+    println "| ${one.name} | ${cells} | ${what} |";
+    match text.equal what "slower" with
+      | true  -> 1
+      | false -> 0
+  )
+
+// Each ratio is that of two runs in one round.
+let judged : ref (list round) -> (string, str) / alloc, fail oom :=
+  | rows -> (
+    let n      := list.size rows;
+    let change := column (| (r : ref round) -> parts r.new   r.old) rows;
+    let repeat := column (| (r : ref round) -> parts r.again r.old) rows;
+    let said   := verdict (quarters n change) (quarters n repeat);
+    let worse  := slower_rounds 0 change;
+    let ratios := "${spread_of n change} | ${spread_of n repeat} | ${worse} of ${n}";
+    ("${medians n rows} | ${ratios}", said)
+  )
+
+let medians : u32 -> ref (list round) -> string / alloc, fail oom :=
+  | n rows -> (
+    let olds := column (| (r : ref round) -> r.old) rows;
+    let news := column (| (r : ref round) -> r.new) rows;
+    "${milliseconds (at_rank (div n 2) olds)} | ${milliseconds (at_rank (div n 2) news)}"
+  )
+
+// The median and the middle half, in two cells of a row.
+let spread_of :=
+  | (n : u32) (xs : ref (list u64)) -> (
+    let (low, high) := quarters n xs;
+    "${ratio (at_rank (div n 2) xs)} | ${ratio low} to ${ratio high}"
+  )
+
+let ratio :=
+  | (x : u64) -> "${div x 10000}.${fmt.zeros 4 "${mod x 10000}"}"
+
+let milliseconds :=
+  | (x : u64) -> "${div x 1000000}.${fmt.zeros 2 "${div (mod x 1000000) 10000}"}"
+
+// All rounds of a program in WORK/NAME.tsv, in nanoseconds and with the last one first.
+let kept :=
+  | (asked : ref plan) (one : ref case) (rows : ref (list round)) -> (
+    let text := list.look (
+      | (before : string) (r : ref round) -> "${before}${r.old}\t${r.new}\t${r.again}\n"
+    ) "old\tnew\told again\n" rows;
+    match fs.write_text "${asked.work}/${one.name}.tsv" text with
+      | ok _      -> ()
+      | err cause -> warn "${one.name}.tsv: ${reason cause}"
+  )
+
+// The checksum and the size of a program, as cksum gives them.
+let program_sum :=
+  | (path : ref string) -> (
+    let sum := with_input_from path (tool "cksum");
+    told sum
+  )
+
+let column :=
+  | (pick : ref round -> u64) (rows : ref (list round)) ->
+    in_order (
+      list.look (| (found : list u64) (r : ref round) -> cons (pick r, found)) nil rows
+    )
+
+// What a column of times or ratios is, from the least to the greatest.
+let in_order :=
+  | (xs : list u64) -> list.sort (
+    | (a : ref u64) (b : ref u64) -> match a < b with
+      | true  -> cmp.less
+      | false -> match b < a with
+        | true  -> cmp.greater
+        | false -> cmp.equal
+  ) xs
+
+// Parts per ten thousand, rounded down. A run of no time would be a broken clock.
+let parts :=
+  | (x : u64) (y : u64) -> match y with
+    | 0 -> u64 0
+    | _ -> div (x * 10000) y
+
+// A change is clear if its middle half lies on one side of the one of two equal programs and
+// of 1. So where the machine is restless, only a large change has a verdict.
+let verdict : (u64, u64) -> (u64, u64) -> str :=
+  | (low, high) (least, most) -> match true with
+    | _ when most < low ∧ 10000 < low    -> "slower"
+    | _ when high < least ∧ high < 10000 -> "faster"
+    | _                                  -> "no clear change"
+
+// The first and the last quarter point, between which the middle half lies.
+let quarters :=
+  | (n : u32) (xs : ref (list u64)) -> (
+    at_rank (div n 4) xs,
+    at_rank (n - 1 - div n 4) xs
+  )
+
+let slower_rounds : u32 -> ref (list u64) -> u32 :=
+  | found nil -> found
+  | found (cons (x, rest)) -> match 10000 < x with
+    | true  -> slower_rounds (found + 1) rest
+    | false -> slower_rounds found rest
+
+let at_rank : u32 -> ref (list u64) -> u64 :=
+  | i xs -> match list.at i xs with
+    | some x -> x + 0
+    | none   -> 0
