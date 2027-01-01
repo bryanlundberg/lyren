@@ -53,6 +53,8 @@ with type parameters is a protocol, and a value of it a dictionary.
 - **Cycles.** Each chosen canonical declaration is checked once. A value leads to
   the declaration its name resolves to. A field label or a local of the same name
   adds no such edge. Types in signatures can still lead to defaults and initializers.
+  What a declaration leads to waits in a list, so a long chain of functions behind a
+  dictionary takes no more [depth](limits.md) than a short one.
 
 Unsupported, each at the place named here:
 

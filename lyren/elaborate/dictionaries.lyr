@@ -294,8 +294,8 @@ let check_dictionaries : bytes -> bytes -> u32 :=
     match fill_places b e 0 0 with
       | 0 -> 0
       | _ when elaborate_failed e -> 0
-      | _ when reserve_reading e (declaration_count e * 2) 0 ->
-        refuse_cycles b e (alloc (declaration_count e * 2)) 0
+      | _ when reserve_reading e (declaration_count e * 4) 0 ->
+        refuse_cycles b e (alloc (declaration_count e * 4)) 0
       | _                                                    -> 0
   )
 
@@ -438,7 +438,9 @@ let mark_filled : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // A dictionary whose value leads back to itself is a recursion that the group filter
 // could not see, since it reads names alone. Keep the declarations visited for
-// this target in the first half and the targets already checked in the second.
+// this target in the first quarter and the targets already checked in the second. The
+// rest holds the declarations that wait to be read, in half words. So a chain of
+// functions behind a dictionary takes no depth, however long it is.
 let refuse_cycles : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e visited i -> match true with
     | _ when elaborate_failed e                -> 0
@@ -451,10 +453,11 @@ let refuse_cycles : bytes -> bytes -> bytes -> u32 -> u32 :=
         | 0 -> 0
         | _ when get (visited, done) = 1 -> 0
         | _ -> (
-          let _     := put (visited, done, 1);
-          let _     := clear_bytes visited 0 (declaration_count e);
-          let first := declared_parts b e (found - 1);
-          match leads_back b e visited first (found - 1) with
+          let _       := put (visited, done, 1);
+          let _       := clear_bytes visited 0 (declaration_count e);
+          let first   := declared_parts b e (found - 1);
+          let waiting := leads_to b e visited first (found - 1) 0;
+          match leads_back b e visited (found - 1) waiting with
             | true  -> unsupported e missing_recursion (node_start b node)
             | false -> 0
         );
@@ -505,33 +508,60 @@ let named_dependency : bytes -> bytes -> u32 -> u32 :=
     | mark when mark < prelude_mark  -> mark - declared_mark
     | _                              -> 0
 
-// Whether a node or a later sibling leads to a declaration by resolved names
-// and filled places.
+// Read the declarations that wait until one leads to the target or none is left.
 let leads_back : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e visited node target -> match true with
-    | _ when node = 0 -> false
-    | _ when opposite (elaborate_step e (node_start b node)) -> false
+  | b e visited target waiting -> match waiting with
+    | 0 -> false
+    | _ when waiting = target_reached -> true
+    | _ when elaborate_failed e       -> false
+    | _ -> (
+      let next  := load_half visited (waiting_row e (waiting - 1)) - 1;
+      let parts := declared_parts b e next;
+      leads_to b e visited parts target (waiting - 1)
+        |> leads_back b e visited target
+    )
+
+// More than any number of declarations.
+let target_reached := 65535
+
+let waiting_row : bytes -> u32 -> u32 :=
+  | e place -> 2 * (declaration_count e + place)
+
+// The declarations that a node and its later siblings lead to by resolved names and
+// filled places wait as well, unless they were visited. Return how many wait then, or
+// target_reached.
+let leads_to : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e visited node target waiting -> match true with
+    | _ when node = 0                 -> waiting
+    | _ when waiting = target_reached -> waiting
+    | _ when opposite (elaborate_step e (node_start b node)) -> waiting
     | _ -> (
       let next := match node_kind b node with
         | 1  -> named_dependency b e node
         | 38 -> canonical_at b e node 0
         | _  -> 0;
+      let more := match next with
+        | 0 -> waiting
+        | _ when next = target + 1           -> target_reached
+        | _ when get (visited, next - 1) = 1 -> waiting
+        | _ -> (
+          let _ := put (visited, next - 1, 1);
+          let _ := store_half visited (waiting_row e waiting) next;
+          waiting + 1
+        );
       let below := match next with
         | 0 -> match node_kind b node with
           | 1 -> 0
           | 11 when names_local b (first_child b node) ->
             second_child b node
           | _                                          -> first_child b node
-        | _ when get (visited, next - 1) = 0 -> (
-          let _ := put (visited, next - 1, 1);
-          declared_parts b e (next - 1)
-        )
-        | _                                  -> 0;
+        | _ -> 0;
       match true with
-        | _ when next = target + 1 -> true
-        | _ when below = 0 -> leads_back b e visited (next_sibling b node) target
-        | _ when opposite (descend e (node_start b node)) ->
-          leads_back b e visited (next_sibling b node) target
-        | _ when ascended e (leads_back b e visited below target) -> true
-        | _ -> leads_back b e visited (next_sibling b node) target
+        | _ when below = 0 -> leads_to b e visited (next_sibling b node) target more
+        | _ when opposite (descend e (node_start b node)) -> more
+        | _ -> (
+          let inner := leads_to b e visited below target more;
+          let _     := ascend e 0;
+          leads_to b e visited (next_sibling b node) target inner
+        )
     )
