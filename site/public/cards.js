@@ -24,7 +24,7 @@ function join(chunks) {
   return all
 }
 
-export function createCard() {
+export function createCard(signal) {
   const card = document.createElement('aside')
   card.className = 'card'
   card.id = 'card'
@@ -102,8 +102,8 @@ export function createCard() {
   card.addEventListener('pointerleave', leave)
   addEventListener('scroll', event => {
     if (!card.contains(event.target)) hide()
-  }, { passive: true, capture: true })
-  addEventListener('keydown', event => { if (event.key === 'Escape') hide() })
+  }, { passive: true, capture: true, signal })
+  addEventListener('keydown', event => { if (event.key === 'Escape') hide() }, { signal })
   return { card, show, hide, leave }
 }
 
@@ -125,7 +125,7 @@ function listing(node) {
 }
 
 export function connectCards(signal) {
-  const view = createCard()
+  const view = createCard(signal)
   let node, timer
 
   function open(next) {
@@ -159,5 +159,8 @@ export function connectCards(signal) {
     if (next && event.pointerType !== 'mouse') open(next)
     else if (!view.card.contains(event.target)) { node = null; view.hide() }
   }, { signal })
-  signal?.addEventListener('abort', view.hide)
+  signal?.addEventListener('abort', () => {
+    clearTimeout(timer)
+    view.hide()
+  }, { once: true })
 }
