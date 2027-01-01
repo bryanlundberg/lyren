@@ -385,9 +385,13 @@ Inspection commands (none execute the unit):
 
 ### Targets, tests, and compile-time evaluation
 
-Full-dialect package `binary` and `suite` (e.g. `//std/flags:spec`) targets list only their
-root `source` with empty `deps`; a build or check
-[never searches](../.x/spec/18-interfaces.md) the disk for their other files;
+Full-dialect package `binary` and `suite` (e.g. `//std/flags:spec`) targets list their
+root `source` and the libraries of other packages that they import from `env.deps` in
+`deps`. An import of a module that is no direct dependency stops a build, check or test
+with [`E26`](packages.md#modules) at the import, as in S0
+([dependencies.lyr](dependencies.lyr), [transcript](tests/undeclared/transcript.txt)).
+Files of the own package and of `env.std` need no entry. A build or check
+[never searches](../.x/spec/18-interfaces.md) the disk for them, since imports lead there;
 `backend := native` or [WASI](wasm.md#the-full-dialect)
 writes `.work/PROFILE/PKG/NAME`. S0 targets and single-file S0 commands can import a
 `dialect := full` `lib` (also buildable to `.b0lib` under `b0`): the driver runs

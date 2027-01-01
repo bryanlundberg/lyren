@@ -168,9 +168,13 @@ library offers the names of its root file, passed on or declared.
 An import must meet these conditions.
 
 - The plan contains the file. A dependency in the configuration puts it
-  there, and a file of another package needs a direct one. A `lib` in the
-  [full dialect](next.md#targets) that a build lowers to S0 needs it as well, also for
-  a module of its own package that it names through `env.package`.
+  there, and a file of another package needs a direct one. A target in the
+  [full dialect](next.md#targets-tests-and-compile-time-evaluation) needs it as well.
+  Only its own package and `env.std` need none there, unless a build lowers a `lib` to
+  S0, which then also depends on the modules that it names through `env.package`.
+- In the full dialect the source of a library has the dependencies of that library.
+  A file that is the source of no library has those of the target and of all libraries
+  of its package.
 - The [scope](#scopes) of the name reaches the importing file. A name without a scope stays in its own file, and `{super}` reaches the
   module around it and everything below that one.
 - A name that is passed on reaches no further than its own scope.

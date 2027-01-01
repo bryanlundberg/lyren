@@ -1,0 +1,264 @@
+// A target in the full dialect finds its files by their imports (../cli/unit.lyr). One
+// that leads to another package needs a dependency as in S0, where interfaces/input.lyr
+// looks for it, see packages.md#modules. A file without a label needs none.
+//
+// The source of a library has the dependencies of this library, and the root has those of
+// its target. Any other file of a package has those of all its libraries and of the
+// target, since no configuration names it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, size)
+
+// The files of a target of the full dialect. The root lies at this path.
+let target_unit : u32 -> u32 -> u32 -> bytes :=
+  | graph target path -> (
+    let named := alloc 4;
+    let _     := store_word named 0 path;
+    let tally := alloc tally_size;
+    let files := unit_within named 0 tally;
+    let own   := dependent_unit (buffer graph, buffer target, path);
+    let _     := declared_only own (load_word tally tally_foreign);
+    files
+  )
+
+// The graph of the workspace, the label of the target and the path of its root.
+let dependent_unit := new (bytes, bytes, u32)
+
+// A file that imports from env.deps: the one behind it, its path and its imports.
+let note_foreign : bytes -> u32 -> u32 -> u32 :=
+  | tally path links -> match imports_deps (buffer links) 0 with
+    | false -> 0
+    | true  -> (
+      let row := alloc 12;
+      let _   := store_word row 0 (load_word tally tally_foreign);
+      let _   := store_word row 4 path;
+      let _   := store_word row 8 links;
+      store_word tally tally_foreign (record_bytes row 0 12)
+    )
+
+let imports_deps : bytes -> u32 -> bool :=
+  | lines i -> match get (lines, i) with
+    | 0 -> false
+    | _ when equal_chunk lines i "deps." 0 5 -> true
+    | _ -> imports_deps lines (line_end lines i + 1)
+
+let declared_only : dependent_unit -> u32 -> u32 :=
+  | own row -> match row with
+    | 0 -> 0
+    | _ -> (
+      let b    := buffer row;
+      let path := load_word b 4;
+      let _    := match in_package path with
+        | on_its_own -> 0
+        | in_member place -> (
+          let whose := package_of (module_names place) |> buffer;
+          let lines := load_word b 8 |> buffer;
+          declared_imports own path (buffer place, whose) lines 0
+        );
+      declared_only own (load_word b 0)
+    )
+
+// The place of the file is that of a unit, as in deps/kit/text.lyr.
+let declared_imports :
+  dependent_unit -> u32 -> (bytes, bytes) -> bytes -> u32 -> u32 :=
+  | own path (place, whose) lines i -> match get (lines, i) with
+    | 0 -> 0
+    | _ -> (
+      let end := line_end lines i;
+      let _   := match foreign_import lines i end whose with
+        | false -> 0
+        | true  -> (
+          let module := record_bytes lines i end;
+          let dependent_unit (graph, target, root) := own;
+          let kind := match root = path with
+            | true  -> of_target
+            | false -> match library_at graph 0 0 place with
+              | true  -> of_library
+              | false -> of_package;
+          match depends_on graph 0 (0, false) (target, place, kind) module with
+            | true  -> 0
+            | false -> undeclared_import own path module
+        );
+      declared_imports own path (place, whose) lines (end + 1)
+    )
+
+// Whether the line from i to end names a module of env.deps outside of this package.
+let foreign_import : bytes -> u32 -> u32 -> bytes -> bool :=
+  | lines i end whose -> match equal_chunk lines i "deps." 0 5 with
+    | false -> false
+    | true  -> (
+      let n := size whose - 1;
+      match true with
+        | _ when end - i < n -> true
+        | _ when equal_chunk lines i whose 0 n -> match get (lines, i + n) with
+          | 10 -> false
+          | 46 -> false
+          | _  -> true
+        | _                                    -> true
+    )
+
+// Whose dependencies a file has.
+let file_kind := (
+  | of_target
+  | of_library
+  | of_package
+)
+
+let library_at : bytes -> u32 -> u32 -> bytes -> bool :=
+  | graph i package place -> match get (graph, i) with
+    | 0 -> false
+    | _ -> (
+      let field := stop graph i + 1;
+      let next  := line_end graph i + 1;
+      match i with
+        | _ when column_is graph i "package" -> library_at graph next field place
+        | _ when column_is graph i "library" ->
+          match is_place graph package (stop graph field + 1) place with
+            | true  -> true
+            | false -> library_at graph next package place
+        | _                                  -> library_at graph next package place
+    )
+
+// Whether the source of a unit in the graph has this place.
+let is_place : bytes -> u32 -> u32 -> bytes -> bool :=
+  | graph package source place -> (
+    let front := match equal_chunk place 0 "deps/" 0 5 with
+      | true  -> 5
+      | false -> 0;
+    let middle := front + (stop graph package - package);
+    let length := stop graph source - source;
+    match size place = middle + length + 2 with
+      | false -> false
+      | true  -> match equal_chunk place front graph package (middle - front) with
+        | false -> false
+        | true  -> match get (place, middle) with
+          | 47 -> equal_chunk place (middle + 1) graph source length
+          | _  -> false
+    )
+
+// The rows of the dependencies stand behind that of their unit. The state is where the
+// name of the package stands and whether the file has the dependencies of the unit.
+let depends_on :
+  bytes -> u32 -> (u32, bool) -> (bytes, bytes, file_kind) -> u32 -> bool :=
+  | graph i (package, counts) file module -> match get (graph, i) with
+    | 0 -> false
+    | _ -> (
+      let field := stop graph i + 1;
+      let next  := line_end graph i + 1;
+      let found := match counts with
+        | false -> false
+        | true  -> match column_is graph i "depends" with
+          | false -> false
+          | true  -> offers graph 0 (0, stop graph field + 1) module;
+      let (owner, holds) := match i with
+        | _ when column_is graph i "package" -> (field, false)
+        | _ when column_is graph i "depends" -> (package, counts)
+        | _ -> (package, has_dependencies graph i package file);
+      match found with
+        | true  -> true
+        | false -> depends_on graph next (owner, holds) file module
+    )
+
+let has_dependencies : bytes -> u32 -> u32 -> (bytes, bytes, file_kind) -> bool :=
+  | graph i package (target, place, kind) -> (
+    let field   := stop graph i + 1;
+    let library := column_is graph i "library";
+    match kind with
+      | of_target  -> names_unit graph package field target 0
+      | of_library -> match library with
+        | true  -> is_place graph package (stop graph field + 1) place
+        | false -> false
+      | of_package -> match one_package graph package place with
+        | false -> false
+        | true  -> match library with
+          | true  -> true
+          | false -> names_unit graph package field target 0
+  )
+
+// Whether the package is the outermost one around the place, or lies in that one.
+let one_package : bytes -> u32 -> bytes -> bool :=
+  | graph package place -> (
+    let front := match equal_chunk place 0 "deps/" 0 5 with
+      | true  -> 5
+      | false -> 0;
+    let n := component_end place front - front;
+    match equal_chunk graph package place front n with
+      | false -> false
+      | true  -> match get (graph, package + n) with
+        | 47 -> true
+        | x  -> x < 32
+  )
+
+// Whether the label at start is //PACKAGE:NAME of these fields of the graph.
+let names_unit : bytes -> u32 -> u32 -> bytes -> u32 -> bool :=
+  | graph package name label start -> (
+    let owner := stop graph package - package;
+    let id    := stop graph name    - name;
+    let colon := start + 2 + owner;
+    match stop label start = colon + 1 + id with
+      | false -> false
+      | true  -> match equal_chunk label (start + 2) graph package owner with
+        | false -> false
+        | true  -> match get (label, colon) with
+          | 58 -> equal_chunk label (colon + 1) graph name id
+          | _  -> false
+  )
+
+// Whether the library with the label at this place of the graph is the module.
+let offers : bytes -> u32 -> (u32, u32) -> u32 -> bool :=
+  | graph i (package, label) module -> match get (graph, i) with
+    | 0 -> false
+    | _ -> (
+      let field := stop graph i + 1;
+      let next  := line_end graph i + 1;
+      match i with
+        | _ when column_is graph i "package" -> offers graph next (field, label) module
+        | _ when column_is graph i "library" ->
+          match names_unit graph package field graph label with
+            | false -> offers graph next (package, label) module
+            | true  -> (
+              let source := column graph (stop graph field + 1);
+              let owned  := cat (column graph package) (literal "/") source;
+              same (module_names (package_words owned)) module
+            )
+        | _ -> offers graph next (package, label) module
+    )
+
+// What has no file in the full dialect is missing (N31), whatever a target depends on.
+let undeclared_import : dependent_unit -> u32 -> u32 -> u32 :=
+  | (dependent_unit (_, _, root)) path module ->
+    match module_at (unit_home of_programs root (alloc tally_size)) module with
+      | no_module           -> 0
+      | two_files (_, _, _) -> 0
+      | module_file (_, _, _) -> (
+        let source := source_file path;
+        let place  := import_place (buffer source) 0 (buffer module);
+        fatal path source (cat (literal "E26@") (digits place) (lf 0))
+      )
+
+// The last name of the path in the import that leads to the module. The linker of S0 puts
+// its report there as well. In front of a list it is the name before the list.
+let import_place : bytes -> u32 -> bytes -> u32 :=
+  | b i module -> (
+    let start := past_bom b i;
+    let at    := after_env b start (size b);
+    let leads := match at with
+      | 0 -> false
+      | _ when equal_chunk b at "module := env." 0 14 -> false
+      | _ -> has_line (with_import b at (alloc 1)) 0 module 0 (size module - 1);
+    match leads with
+      | true  -> import_leaf b at (without_dots b at (path_letters b at)) at
+      | false -> match next_let b (start + 1) with
+        | 0    -> 0
+        | next -> import_place b next module
+  )
+
+// A list behind env. itself has no such name, and then the place is that of env.
+let import_leaf : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end last -> match i < end with
+    | false -> match last < end with
+      | true  -> last
+      | false -> last - 4
+    | true  -> match get (b, i) with
+      | 46 -> import_leaf b (i + 1) end (i + 1)
+      | _  -> import_leaf b (i + 1) end last
