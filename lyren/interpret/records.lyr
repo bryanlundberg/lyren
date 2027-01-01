@@ -417,38 +417,40 @@ let name_behind : bytes -> u32 -> u32 :=
 // no other input of the call may hold the same resource, lent or owned,
 // and no call around it that has not started may hold it as a loan, as
 // reserve does in reserve stream (refill stream), since that loan lasts
-// as long as its own call. A reader inside an argument's own call has
-// ended by then. A call that would start with both stops before its
+// as long as its own call. A callee that writes nothing may, see
+// may_write_places. A reader inside an argument's own call has ended by then. A call that would start with both stops before its
 // body: invalid 6. Give whether the inputs from pattern on, bound from
 // index, may start the call.
-let exclusive_alone : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b v pattern index base at -> match pattern with
+let exclusive_alone : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b v callee pattern index base at -> match pattern with
     | 0 -> true
     | _ -> (
       let shape := input_shape b v pattern;
       let next  := next_sibling b pattern;
       match true with
-        | _ when shape = braced_shape -> exclusive_alone b v next index base at
-        | _ when conflicting b v (shape % 4) index base -> (
+        | _ when shape = braced_shape -> exclusive_alone b v callee next index base at
+        | _ when conflicting b v callee (shape % 4) index base -> (
           let _ := broken v broken_conflict at;
           false
         )
-        | _ -> exclusive_alone b v next (index + 1) base at
+        | _ -> exclusive_alone b v callee next (index + 1) base at
     )
 
 // Whether the input bound at index is exclusive and another binding of the running
 // frame holds the same resource, see held_elsewhere, a future of the caller keeps a
 // reader of it, see pending_reader, or another input of the call does, see
 // retained_beside. Every use of a top-level value reads it.
-let conflicting : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b v permission index base -> (
+let conflicting : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b v callee permission index base -> (
     let value := run_binding_value v index;
     match value_kind v value with
       | 19 when loan_node v value -> opposite (node_lives v value)
       | _ when opposite (permission = reads_writes) -> false
       | _ when opposite (bears_resource v value)    -> false
       | _ when kept_resource v value                -> true
-      | _ when held_elsewhere v value (load_word v 20) base index -> true
+      | _ when held_elsewhere v value base base index -> true
+      | _ when held_elsewhere v value (load_word v 20) base index ->
+        may_write_places b v callee
       | _ when pending_reader b v value (load_word v 20) base     -> true
       | _ -> retained_beside b v value base index
   )

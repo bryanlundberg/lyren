@@ -174,7 +174,7 @@ wrapper that nobody opens destroys it.
 | [moved_while_lent](cases/moved_while_lent.lyr) | borrow | The stream cannot move into the call it is lent to. Run anyway, the second `stream` moves while the first one's loan is pending: invalid 6 there. |
 | [cell_while_lent](cases/cell_while_lent.lyr) | borrow | Nor can a cell. Run anyway: invalid 6 at the second `c`. |
 | [option_while_lent](cases/option_while_lent.lyr) | borrow | Nor can an option. Run anyway: invalid 6 at the second `o`. |
-| [nested_writer](cases/nested_writer.lyr) | reserve | An argument's own call may not lend the reserved stream exclusively. Run anyway, `refill` never starts: invalid 6. |
+| [nested_writer](cases/nested_writer.lyr) | reserve | An argument's own call may not lend the reserved stream exclusively if its row has `state`. Without it the call reads the stream, as `MEM.BORROW.784` does. Run anyway, `refill` never starts: invalid 6. |
 | [nested_move](cases/nested_move.lyr) | reserve | Nor may it take the stream. Run anyway, `close stream` takes it while `reserve`'s loan is pending: invalid 6 at that `stream`. |
 | [idle_reserve](cases/idle_reserve.lyr) | nested_move | `reserve h (close h)` where `reserve` never uses its loan. Run anyway: invalid 6 at the inner `h`. Before moves asked for pending loans, the run completed with `value 8`. |
 | [copied_count](cases/copied_count.lyr) | reserve | Copying a reserved `u32` only reads it. |

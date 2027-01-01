@@ -1,0 +1,59 @@
+// A call inside of another one, chapter 26. In
+//
+//   reserve stream (refill stream)
+//
+// the outer call has reserved stream, and refill takes it as mut. Its row tells whether it
+// writes. Without state, or any other effect beside fail and diverge, it only reads the
+// stream, and that loan may stand beside the reserved one. The checker asks the same, see
+// lyren/elaborate/reserved.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Whether the written type of a callee says that it may write. A function without a type
+// says nothing. The checker found its row then, and accepted the call.
+let may_write_places : bytes -> bytes -> u32 -> bool :=
+  | b v callee -> (
+    let clause := callee_clause b v callee;
+    let slot   := next_sibling b (first_child b clause);
+    let ty     := match true with
+      | _ when node_kind b slot = tree_result -> first_child b slot
+      | _ -> match declared_callee v callee with
+        | 0     -> 0
+        | found ->
+          after_arrows b (declared_type b v found) (first_input b clause);
+    match ty with
+      | 0 -> false
+      | _ -> match node_with b ty tree_infix 47 with
+        | true  -> opposite (quiet_effects b (next_sibling b (first_child b ty)))
+        | false -> false
+  )
+
+// The declaration of a function, plus one, or zero for a clause value.
+let declared_callee : bytes -> u32 -> u32 :=
+  | v callee -> match value_kind v callee with
+    | 8  -> value_first v callee + 1
+    | 17 -> declared_callee v (value_first v callee)
+    | _  -> 0
+
+// Whether a row has nothing but fail, with or without a payload, and diverge.
+let quiet_effects : bytes -> u32 -> bool :=
+  | b entry -> match entry with
+    | 0 -> true
+    | _ -> (
+      let quiet := match node_kind b entry with
+        | 1  -> quiet_effect (word_code b entry)
+        | 7  -> quiet_effect (word_code b (first_child b entry))
+        | 8  -> quiet_effects b (first_child b entry)
+        | 9  -> quiet_effects b (first_child b entry)
+        | 36 -> quiet_effects b (first_child b entry)
+        | _  -> false;
+      match quiet with
+        | true  -> quiet_effects b (next_sibling b entry)
+        | false -> false
+    )
+
+let quiet_effect : u32 -> bool :=
+  | 15 -> true // fail
+  | 16 -> true // diverge
+  | _  -> false
