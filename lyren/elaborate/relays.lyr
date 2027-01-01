@@ -22,13 +22,16 @@ let env.s0.mem.(bytes)
 // what takes its note, and the offset of the call. That is the type of an input around the
 // call, zero for an argument that stays on its worker, or relay_unsaid where a type that
 // does not tell of the note hides it.
-let relay_count  := 1856248
+let relay_count := 1856248
 
-let relay_rows   := 1856252
+let relay_rows  := 1856252
 
-let relay_limit  := 256
+let relay_limit := 255
 
-let relay_unsaid := 1
+// How many of the first rows of ask_crossing need no walk any more, see send_given.
+let given_settled := 1859312
+
+let relay_unsaid  := 1
 
 // Plain bindings that lead from one local to the next.
 let relay_levels := 8
@@ -40,7 +43,7 @@ let relay_call : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 :=
     let (_, callee) := callees;
     let at := node_start b head;
     let _  := place_relays e (load_word e relay_count) at;
-    let _  := send_given e 0;
+    let _  := send_given e (load_word e given_settled) true;
     let _  := refuse_pointed b e head callee;
     relay_arguments b e argument callees 1 at
   )
@@ -269,19 +272,56 @@ let refuse_pointed : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 // A use of a declared function gives types for its letters. One whose values go to a task
 // notes that on the functions in the type that it stands for, as in lend send. The rows
-// are those of ask_crossing in crossing.lyr.
-let send_given : bytes -> u32 -> u32 :=
-  | e i -> match i < load_word e asked_count with
+// are those of ask_crossing in crossing.lyr. A note can come later than its row, so each
+// call goes over them again, but for the first ones whose letters stand for numbers.
+let send_given : bytes -> u32 -> bool -> u32 :=
+  | e i first -> match i < load_word e asked_count with
     | false -> 0
     | true  -> (
       let row      := asked_rows + i * 12;
       let declared := load_word e row;
-      let _        := match true with
-        | _ when declared < elaborate_type_base -> 0
-        | _ when declared = asks_elements       -> 0
-        | _ -> send_letters e declared (load_word e (row + 4)) passage_levels;
-      send_given e (i + 1)
+      let used     := load_word e (row + 4);
+      let asks     := match true with
+        | _ when declared < elaborate_type_base -> false
+        | _ when declared = asks_elements       -> false
+        | _                                     -> true;
+      let _ := match asks with
+        | false -> 0
+        | true  -> send_letters e declared used passage_levels;
+      let settled := match true with
+        | _ when opposite first -> false
+        | _ when opposite asks  -> true
+        | _                     -> gives_numbers e declared used passage_levels;
+      let _ := match settled with
+        | false -> 0
+        | true  -> store_word e given_settled (i + 1);
+      send_given e (i + 1) settled
     )
+
+// Whether each letter of a declared type stands for a number or another single word, so
+// that no note on it says anything about this use.
+let gives_numbers : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e declared used depth -> (
+    let ty   := resolve e declared;
+    let t    := resolve e used;
+    let kind := type_kind e ty;
+    match true with
+      | _ when ty = t                -> true
+      | _ when depth = 0             -> false
+      | _ when kind = type_parameter -> type_kind e t < type_nominal
+      | _ when opposite (kind = type_kind e t) -> false
+      | _ when kind = type_applied             -> false
+      | _ when opposite (holds_part kind)      -> true
+      | _ when holds_second kind ->
+        both_numbers e (type_second e ty, type_second e t) (depth - 1)
+          (gives_numbers e (type_first e ty) (type_first e t) (depth - 1))
+      | _ -> gives_numbers e (type_first e ty) (type_first e t) (depth - 1)
+  )
+
+let both_numbers : bytes -> (u32, u32) -> u32 -> bool -> bool :=
+  | e (declared, used) depth first -> match first with
+    | false -> false
+    | true  -> gives_numbers e declared used depth
 
 // The letters in a declared type and what a use gives for them, as in proven_passage.
 let send_letters : bytes -> u32 -> u32 -> u32 -> u32 :=
