@@ -381,7 +381,7 @@ let forget : u32 -> mut (vec u8) -> () / state :=
 // Write some bytes over the first ones.
 let patch : slice u8 -> mut (vec u8) -> () / state :=
   | new xs when slice.len new ≤ vec.len xs -> slice.copy new xs[0..slice.len new]
-  | _ _                                    -> ()
+  | _ _ -> ()
 ```
 
 Each is one copy of all bytes. The loop over blocks of 24 words of
