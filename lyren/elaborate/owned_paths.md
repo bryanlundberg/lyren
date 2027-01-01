@@ -148,7 +148,7 @@ holder ends normally, is discarded or unwinds on failure. Both the
 evaluator and the native generator run the nominal destructor once on each
 live arm and skip it on non-owning arms or moved values, also for a value that a match
 makes and for a numeral of the type
-([RUN.PROG.821–828 and 844–849](../.x/tests/evaluation/programs/owned_values.lyr)).
+([RUN.PROG.821–828 and 850–855](../.x/tests/evaluation/programs/owned_values.lyr)).
 Heap storage (boxes, cells, vecs, reference-counted blocks, declared and recursive sums)
 and fixed arrays preserve these drop rows eagerly, running custom destructors in reverse
 order on exit or unwinding. Generic calls record which type parameters are dropped or overwritten (including
