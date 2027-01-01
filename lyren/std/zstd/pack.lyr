@@ -18,7 +18,7 @@ let env.std.(
   zstd.chains.(effort),
   zstd.coded,
   zstd.dict.(dict),
-  zstd.moves.(smaller),
+  zstd.moves.(ready, smaller, take),
   zstd.steps,
   zstd.writer.(number, patch),
   zstd.xxh64,
@@ -248,7 +248,9 @@ let search :
 
 // The next place whose five bytes stood before, and where. Both are 0 if there is none.
 // The loop calls nothing, so what it needs stays in registers. It takes longer steps the
-// longer it finds nothing, since such data often goes on that way.
+// longer it finds nothing, since such data often goes on that way. The first 64 places have
+// no such step. A branch says so, for a processor can then begin with the next place before
+// it has the bytes of this one.
 let look :
   u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> mut {h} (slice u32) ->
     (u32, u32) / state h :=
@@ -264,10 +266,12 @@ let look :
             word (before - 1) data ^ all
           ) with
             | true  -> (at, before - 1)
-            | false ->
-              look (left - 1) (
-                at + 1 + stride (at - since >> 6) key
-              ) since one stop data heads
+            | false -> match at - since < 64 with
+              | true  -> look (left - 1) (at + 1) since one stop data heads
+              | false ->
+                look (left - 1) (
+                  at + 1 + stride (at - since >> 6) key
+                ) since one stop data heads
     )
   | _ _ _ _ _ _ _ -> (0, 0)
 
@@ -341,19 +345,23 @@ let body :
     mut {l} (vec u8) -> mut {r} (vec u8) ->
     () / alloc, fail oom, state l, state o, state r :=
   | from used stop data parts old plain xs -> (
-    vec.truncate 0 plain;
-    gathered 0 from data parts plain;
-    keep (piece used stop data) plain;
-    coded.section (vec.view plain) old.code xs;
+    ready 0 (stop - from) plain;
+    let room := vec.len plain;
+    let rest := stop - used;
+    let size := gathered 0 from 0 data parts plain[0..room];
+    take rest used size data plain[0..room];
+    coded.section (piece 0 (size + rest) (vec.view plain)) old.code xs;
     steps.section parts old.tables xs
   )
 
+// Move the literals in front of each copy together, and give how many they are. Most runs
+// are short, and take has a move of eight bytes for them.
 let gathered :
-  u32 -> u32 -> bytes -> ref (vec (u32, u32, u32)) -> mut {r} (vec u8) ->
-    () / alloc, fail oom, state r :=
-  | at from data parts xs when at < vec.len parts -> (
+  u32 -> u32 -> u32 -> bytes -> ref (vec (u32, u32, u32)) -> mut {r} (slice u8) ->
+    u32 / state r :=
+  | at from to data parts xs when at < vec.len parts -> (
     let (plain, count, _) := parts[at];
-    keep (piece from (from + plain) data) xs;
-    gathered (at + 1) (from + plain + count) data parts xs
+    take plain from to data xs;
+    gathered (at + 1) (from + plain + count) (to + plain) data parts xs
   )
-  | _ _ _ _ _ -> ()
+  | _ _ to _ _ _ -> to

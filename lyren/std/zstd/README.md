@@ -202,6 +202,7 @@ let blocks : mut reader -> u64 -> u64 / alloc, diverge, fail oom, fail flaw, sta
   65,536 bytes of the stack, or 4,096 if the data has no more than 4,096 bytes.
 - It tries the distance of the last copy first, and names one of the last three distances
   by its number. Where it finds nothing for long, it looks at fewer places.
+- For the literals of a block it asks `alloc` for as many bytes as the block has.
 - The [literals](coded.lyr) get Huffman codes of 11 bits at most, made for each block. They
   stay as they are if there are fewer than 32 or if codes save nothing.
 - The three tables of the [sequences](steps.lyr) are chosen for each block: the one that the
@@ -294,9 +295,9 @@ and the others their fastest one. Go `internal/zstd` and Zig `std` only read.
 - The tables are from before the dictionaries. The room for their tables makes 1,000 bytes
   take about 3 percent longer to read and 7 to write. For megabytes nothing changed.
 
-The reader has become faster since these tables. Megabytes of unpacked data in a second on
-an Apple M2 Max, which had other work to do as well, before and after the change, the best of
-five runs:
+Both have become faster since these tables. Megabytes of unpacked data in a second on
+an Apple M2 Max, which had other work to do as well, before and after the changes. First the
+reader, the best of five runs:
 
 | Read | Before | After |
 | --- | --- | --- |
@@ -312,6 +313,26 @@ in [codes.lyr](codes.lyr) as numbers and are not made for each block. Frames wit
 dictionary share one state with 10 KB of tables, which used to be made for each of them
 and copied several times. For long ones the two loops over the sequences have fewer
 operations.
+
+The writer at level 1 beside libzstd 1.5.7, in the same loop and in turn, the best of nine
+runs. Since the clock of this machine changes, the cycles for a byte stand there as well.
+The frames did not change.
+
+| Write | Before | After | libzstd | Cycles before | After | libzstd |
+| --- | --- | --- | --- | --- | --- | --- |
+| Lyren sources | 216 | 247 (737,833) | 461 (728,965) | 11.2 | 9.8 | 5.2 |
+| A program of macOS | 124 | 165 (731,628) | 402 (747,294) | 19.4 | 14.6 | 6.1 |
+| A text in Japanese | 87 | 110 (3,218) | 286 (3,326) | 27.4 | 21.8 | 8.4 |
+| A part of a source | 54 | 63 (511) | 169 (518) | 44.4 | 38.5 | 14.2 |
+
+The same loop gave libzstd 1,200, 753 and 545 megabytes for reading the first three, so the
+reader takes 1.6 to 1.7 times as many cycles.
+
+In the search, the next place hung on the bytes of the one before, even where no step was to
+be longer. Now a branch tells that, and the processor begins with the next place at once. In
+the sources most of the time goes into the copies, one for 19 bytes, and there into branches
+that nobody can guess. In 1,000 bytes more than half goes into the codes and the tables of
+the two sections.
 
 `stream` with parts of 64 KiB took 4 percent longer than `into` for the sources, 8 for the
 program and 20 for the 1,000 bytes, where each frame had a new reader. It unpacked a file
