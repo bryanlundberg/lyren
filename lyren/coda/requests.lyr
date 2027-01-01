@@ -622,7 +622,7 @@ let req_class_steps : bytes -> bytes -> u32 -> u32 :=
     let grow_b := ir_empty_block e f;
     let hit_b  := ir_empty_block e f;
     let big_b  := ir_empty_block e f;
-    let _      := req_class_small e f nbytes 0 8 loop_b;
+    let _      := req_class_small e f nbytes loop_b;
     let _      := ir_enter_block     f loop_b;
     let k      := ir_blk_args_vstart f loop_b;
     let cap    := k + 1;
@@ -644,22 +644,22 @@ let req_class_steps : bytes -> bytes -> u32 -> u32 :=
       (emit_const32 e f req_class_count 0) 0) 1
   )
 
-// Return the first classes without a loop, as most requests are small.
-let req_class_small : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f nbytes k cap loop_b -> match k with
-    | 4 -> (
-      let ivl := ir_vlist_start f;
-      let _   := ir_vlist_push e f (emit_const32 e f k   0) 0;
-      let _   := ir_vlist_push e f (emit_const32 e f cap 0) 0;
-      ir_end_jump f loop_b ivl 2
-    )
-    | _ -> (
-      let hit  := ir_empty_block e f;
-      let more := ir_empty_block e f;
-      let big  := emit_binary e f op_lt_u (emit_const32 e f cap 0) nbytes 0;
-      let _    := ir_end_test e f big more 0 0 hit 0 0;
-      let _    := ir_enter_block f hit;
-      let _    := ir_end_return f (ir_vlist_push e f (emit_const32 e f k 0) 0) 1;
-      let _    := ir_enter_block f more;
-      req_class_small e f nbytes (k + 1) (cap * 2) loop_b
-    )
+// Most requests are small, and the next one has any size. So up to 64 bytes the class is the
+// number of smaller blocks that do not suffice, with no branch that depends on the size.
+let req_class_small : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f nbytes loop_b -> (
+    let few := ir_empty_block e f;
+    let ivl := ir_vlist_start f;
+    let _   := ir_vlist_push e f (emit_const32 e f 4   0) 0;
+    let _   := ir_vlist_push e f (emit_const32 e f 128 0) 0;
+    let low := emit_binary e f op_lt_u nbytes (emit_const32 e f 65 0) 0;
+    let _   := ir_end_test e f low few 0 0 loop_b ivl 2;
+    let _   := ir_enter_block f few;
+    let two := req_beyond e f 8 nbytes;
+    let k   := emit_binary e f op_add two (req_beyond e f 16 nbytes) 0;
+    let all := emit_binary e f op_add k   (req_beyond e f 32 nbytes) 0;
+    ir_end_return f (ir_vlist_push e f all 0) 1
+  )
+
+let req_beyond : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f cap nbytes -> emit_binary e f op_lt_u (emit_const32 e f cap 0) nbytes 0

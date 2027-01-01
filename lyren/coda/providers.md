@@ -67,6 +67,33 @@ A request may be lowered before the scope that serves it. So
 [`fr_find_scopes`](providers.lyr) goes through the node records first, and only in a
 program with such a scope does a request read the word. Other modules are as before.
 
+## What the end of an arena costs
+
+An arena counts requests and has no blocks of its own. They come from the heap of the
+program and go back to it one by one, when the drop of their owner walks over it. The end of
+the scope of an arena does nothing. So [`storage`](../../.x/bench/awfy/storage.lyr), which
+makes a tree of 5,461 nodes in an arena, walks over all of them again at the end of a round.
+
+Could the whole arena go at once? On 1 January 2027 a copy of the finished module got the
+blocks of each round from one run of addresses, and its drop only set that back to the start.
+It took 239 instead of 338 million cycles on an Apple M2 Max. That is the most that is to
+gain, 29 %. Three things are missing for it:
+
+- **Blocks of its own.** The free lists are those of the whole program. An arena needs its
+  own run of pages, and a block needs a way to tell where it came from.
+- **The fact that all of it is dead.** The checker stops a function whose result may still
+  need its own arena, `N31`, so nothing from there is alive behind it. But it does not
+  say which drops are of values from that arena alone. A tree can also have nodes that
+  came from the heap, and those have to go back.
+- **No observable drop.** A node that owns a value with a destructor has to be visited, in
+  the same order as now. The rows `owner_` of
+  [owner_programs.txt](../../tests/compiler/coda/next/owner_programs.txt) compare that.
+
+Until then the cost of a leaf is the search for the size of its block. The leaves of
+`storage` have one to ten words in any order, so a chain of comparisons went another way
+each time. Up to 64 bytes `rt_req_class` adds three comparisons now, without a branch. That
+takes 330 instead of 349 million cycles, with 1.4 % more instructions.
+
 ## What is refused
 
 Such a body in a library or a world, whose recursive sums lie in the bump heap and would
