@@ -50,8 +50,9 @@ let main :=
     text`), borrows `xs` exclusively, copies all elements in one allocation request, and
     returns `result () alloc_error` (leaving `xs` unchanged on refusal). Non-copyable
     element types are `copy` errors; appending a view of `xs` itself is an `ownership`
-    error; elements containing arrays are unsupported. For an unannotated vec, the slice
-    determines the element type.
+    error. The copy of an element with an array has an array of its own
+    ([RUN.STORE.190–192](../.x/tests/evaluation/units/vec_appends.lyr)). For an
+    unannotated vec, the slice determines the element type.
 - **Copying (`vec.repeat`, `vec.copy_within`, `slice.copy`).** `vec.repeat x n xs`
   evaluates `x` and `n : u32`, borrows `xs` exclusively, adds `n` copies with one request
   and returns `result () alloc_error` as `vec.append` does. `vec.copy_within from to count
@@ -146,12 +147,21 @@ let main :=
     values in `vec.push h xs`; later vec uses keep the loan live and `vec.pop` preserves
     the borrow ([MEM.ALLOC.870–871](../.x/tests/ownership/allocation/vec_pops.lyr),
     [MEM.ALLOC.872](../.x/tests/ownership/allocation/vecs.lyr)).
+- **Vecs of arrays.** For `vec (array t n)`, and for records with arrays, `xs[i][j] := e;`,
+  `xs[i][j][k] := e;`, `xs[i].words[j] := e;` and ranges like `xs[i][1..3]` or `mut
+  xs[i].words[1..3]` stay in the element
+  ([RUN.STORE.193–194](../.x/tests/evaluation/units/vec_appends.lyr)). Only `i` needs a
+  guard on `vec.len xs`; the type bounds the others. A range lends its elements, so `xs`
+  may not grow or shrink meanwhile, while other rows and the elements beside the range can
+  change ([MEM.ALLOC.910–912](../.x/tests/ownership/allocation/vec_ranges.lyr)). Behind a
+  second index the loans are not told apart (see [spans.lyr](spans.lyr)), so `mut
+  xs[i][j][k]` beside a live loan of another element of `xs[i][j]` is unsupported.
 - **Vecs of vecs.** `vec (vec t)` (and records/options/sums containing vecs) own their
   inner vecs; each inner provider must outlive the outer vec. `vec.push e xs[i]`,
   `xs[i][j] := e;`, and `f xs[i]` (for `mut (vec t)`) borrow `xs` so it cannot grow;
   `vec.len xs[i]` and `xs[i][j]` read it. Guards on `vec.len xs` prove `xs[i]`; literal
   indices can also track inner lengths (below); for variable indices, lend `xs[i]` to a
-  guarded helper. `xs[i][j][k] := e;` and `xs[i][1..2]` are unsupported. Pushing a fresh
+  guarded helper. `xs[i][1..2]` of an inner vec is unsupported. Pushing a fresh
   `vec.empty_in r ()` into a local `vec (vec (ref u32))` carries no loans and does not
   establish reference lifetimes in an arbitrary row.
 - **Functions.** `vec.push f xs` accepts declared functions or pure clauses capturing

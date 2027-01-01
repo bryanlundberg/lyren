@@ -25,10 +25,12 @@ let tell_capture_move : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // effect, and an exclusive use with each. A move takes the storage, so it
 // conflicts with a loan of no element too, and one that moves only if an
 // unsolved type turns out not to copy conflicts perhaps. One that parts a field from
-// its owner takes the storage of that field only.
+// its owner takes the storage of that field only. An exclusive use of a part that shares its
+// numbers with the parts beside it, see crowded in spans.lyr, perhaps meets what it seems to.
 let place_use := (
   | reading
   | claiming
+  | perhaps_claiming
   | taking
   | perhaps_taking
   | parting
@@ -73,17 +75,21 @@ let conflicts : bytes -> u32 -> elements -> place_use -> bool :=
         | true  -> overlap part (loan_elements e i)
         | false -> false
     )
-    | claiming -> match spared e i with
-      | true  -> false
-      | false -> overlap part (loan_elements e i)
-    | taking   -> true
-    | perhaps_taking -> true
+    | claiming -> claims e i part
+    | perhaps_claiming -> claims e i part
+    | taking           -> true
+    | perhaps_taking   -> true
     | parting -> (
       let elements (first, last, _) := loan_elements e i;
       match first < last with
         | false -> true
         | true  -> overlap part (loan_elements e i)
     )
+
+let claims : bytes -> u32 -> elements -> bool :=
+  | e i part -> match spared e i with
+    | true  -> false
+    | false -> overlap part (loan_elements e i)
 
 // A use ends the loan of row i. A match may still read its subject, where the
 // loan is marked, see keep_lost.
@@ -92,9 +98,10 @@ let lose_loan : bytes -> u32 -> place_use -> u32 -> u32 :=
     let taken := loan_flags  e i;
     let held  := loan_holder e i;
     let flags := match use with
-      | perhaps_taking -> with_flag taken loan_doubtful
-      | parting        -> with_flag taken loan_doubtful
-      | _              -> taken;
+      | perhaps_claiming -> with_flag taken loan_doubtful
+      | perhaps_taking   -> with_flag taken loan_doubtful
+      | parting          -> with_flag taken loan_doubtful
+      | _                -> taken;
     let aside := match true with
       | _ when held = 0 -> false
       | _ when held - held_by_arm < held_by_scope - held_by_arm -> false
@@ -168,8 +175,11 @@ let start_loans : bytes -> u32 -> u32 :=
             | _ when overlap part whole_place ->
               reject_because e reason_lent 0 rule_ownership at
             | _                               -> 0;
-          let _ := store_half e (loan_row i) place_unused;
-          let _ := use_elements e (place - 1) part claiming at;
+          let _   := store_half e (loan_row i) place_unused;
+          let use := match mask_has (loan_flags e i) loan_doubtful with
+            | true  -> perhaps_claiming
+            | false -> claiming;
+          let _ := use_elements e (place - 1) part use at;
           let _ := store_half e (loan_row i) place;
           mark_loan_at e i 0
         );
