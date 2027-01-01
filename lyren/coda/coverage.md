@@ -5,14 +5,15 @@
 
 Do these designs meet the whole specification? No. Each chapter that asks for something at
 run time has a row in section 1, but some programs that the language permits are still
-refused. Section 2 lists all of these that are known: what can be built now, what the
-language has to decide first, and what these designs leave out themselves. And a design is no proof that it works.
+refused. Section 2 lists implementation work and links it to the
+[decisions](#decided-awaiting-implementation) that specify the missing
+behavior. A design alone does not establish support.
 
 | Mark | Means |
 | --- | --- |
 | Now | [Lowered today](README.md#supported-fragment), at least in part |
 | Step | Nothing has to be decided. The [list of steps](#what-can-be-built-now) says what is missing and in which layer |
-| Open | A question to the language or to Coda has to be answered first |
+| Pending | A [decision](#decided-awaiting-implementation) fixes the behavior. Lowering or checking is still missing |
 
 ## 1. By chapter
 
@@ -32,29 +33,29 @@ language has to decide first, and what these designs leave out themselves. And a
 | [15](../.x/spec/15-numeric.md) | Integers up to 64 bits | Now |
 | | Refined numbers and tuples | Now in a program as the [value below](bare_types.lyr). A library refuses them with `unsupported type`, since a host could give a value that breaks the condition |
 | | Floats, wide integers, `nat` and `int` | Now for the four formats of chapter 15, also as `fast` ones, `fma`, integers up to 65,535 bits, and `nat` and `int` in a program: [below](#numbers) |
-| | `rational`, `decimal`, rounding | Now for `rational` in a program and for [conversions of floats](float_casts.lyr) in the directions of `T.trunc`, `floor`, `ceil` and `nearest`. Open for [`decimal`](https://github.com/lyren-lang/lyren/issues/9354) and [other rounding modes](https://github.com/lyren-lang/lyren/issues/9353) |
-| [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Now for implicit dictionaries, passed as records of functions, with [direct calls](#erasure-and-evidence) where a call gives a constant. Open for `dyn`, which has no form for making or calling one: [#9318](https://github.com/lyren-lang/lyren/issues/9318) |
+| | `rational`, `decimal`, rounding | Now for `rational` in a program and for [conversions of floats](float_casts.lyr) in the directions of `T.trunc`, `floor`, `ceil` and `nearest`. Pending for [`decimal`](https://github.com/lyren-lang/lyren/issues/9354) and [other rounding modes](https://github.com/lyren-lang/lyren/issues/9353) |
+| [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Now for implicit dictionaries, passed as records of functions, with [direct calls](#erasure-and-evidence) where a call gives a constant. Pending for `dyn` dispatch, [#9318](https://github.com/lyren-lang/lyren/issues/9318) |
 | [19](../.x/spec/19-services.md) | Operations of the host | Now in a program for [output, input and files](host.md), and for [times](suspension.md#waits-for-a-time). On Linux also [connections](suspension.md#waits-for-a-connection), [names of hosts](host.md#the-addresses-of-a-name) and [programs](suspension.md#waits-for-a-program). [Step](#what-can-be-built-now) for these three on macOS |
 | [21](../.x/spec/21-resources.md) | Ownership, cells, `defer`, counted owners | Now for frame storage, owners, [counted owners](programs.md#counted-owners) in one thread and [`with defer`](../elaborate/cleanups.lyr), whose work may log, give turns and fail in a task. [Child attempts](suspension.md#states-on-one-worker) handle `bool` and `u32` cleanup failures during cancellation. [`mutex` and `rw_lock`](suspension.md#locks) and [typed channels](channels.md) also between threads |
 | | `linear` | Now in a program, where a value is what it holds. The checker has seen to its end |
 | | `lazy` | Now as a [function](programs.md#6-instances) without an input that runs at most once. An unforced one [drops](programs.md#functions-that-own) what it took |
 | | `mem.uninit` | Now for a `mut` local, its fields and its drops, an array and a cell without owners. See [empty_places.lyr](empty_places.lyr) |
 | | Bit fields | Now for [reads and writes](#places-without-a-value-bit-fields-and-ref_cell). A local with `mut` may hold a record with a layout |
-| | `ref_cell` | Open: [#9316](https://github.com/lyren-lang/lyren/issues/9316) has to name its operations. Then the [design below](#places-without-a-value-bit-fields-and-ref_cell) |
-| | Pinned places, `mem.reserve` | Open: [#9317](https://github.com/lyren-lang/lyren/issues/9317) has to say how a layout is written and a block is used. Then the design of [raw blocks](programs.md#operations-on-raw-blocks) |
+| | `ref_cell` | Pending for [guard checks](#places-without-a-value-bit-fields-and-ref_cell) |
+| | Pinned places, `mem.reserve` | Pending for [raw blocks](programs.md#operations-on-raw-blocks) |
 | [22](../.x/spec/22-memory.md) | Atomic access | Now for [atomic operations](../../coda/graph/atomics.md). A cell lies where a `cell` does |
 | [23](../.x/spec/23-provenance.md) | Pointers into the own memory | Now for places in flat memory: [an address with the bounds of its origin](pointers.lyr), compared as the chapter says. Records, arrays, options and sums of such parts are read and written [as a whole](pointed_wholes.lyr), and a loan that a call or another name gives [leads to its place](place_loans.lyr), and so does one that an arm of a `match` or a part of a tuple names. [Step](#what-can-be-built-now) for a tuple with a name |
 | | Pointers of C | [Step](#what-can-be-built-now): [by copies](hosts.md#3-pointers-of-the-program-and-of-c), so not without a copy |
-| | Devices | Open: [#3537](https://github.com/lyren-lang/lyren/issues/3537), then [one form each](hosts.md#devices) |
+| | Devices | Pending for [mapped transactions](hosts.md#devices) |
 | [24](../.x/spec/24-layout.md) | Sizes, niches, explicit layouts | Now for [layout](programs.md#layout). [Step](#what-can-be-built-now) for [native addresses of 8 bytes](hosts.md#2-addresses-in-memory) |
 | [25](../.x/spec/25-placement.md) | Providers, construction in place | Now for [provider scopes](providers.md), boxes and vecs. The [provider protocol](../.x/spec/25-placement.md#providers-in-a-program) still needs [lowering](programs.md#other-providers) |
 | [26](../.x/spec/26-destruction.md) | Destructors, partial moves, every exit | Now for drops, also of [cycles](programs.md#drops-without-recursion), and failure unwind, and for the [destructor](programs.md#destructors) of a type that `new` makes, inside of any owner and [in the cycle of a type](programs.md#drops-without-recursion). The destructor of an owner with a name may have other effects than `log` and `alloc`. So may that of one without a name, but not with effects that a handler or the host answers, and not where a function or a future captured the owner |
-| [28](../.x/spec/28-computation.md) | Functions, packages, handlers, futures | Now for closures, also ones [that own](programs.md#functions-that-own) what they capture, `attempt`, provider scopes, [handlers](links.md), and futures [without a state](suspension.md#futures-without-a-state) and [with one](suspension.md#states-on-one-worker). A future with a name on the stack of who waits only lends what its body does not use up. A call can also [make a child](suspension.md#states-on-one-worker). Open for packages, which have no form in the source: [#9428](https://github.com/lyren-lang/lyren/issues/9428) |
+| [28](../.x/spec/28-computation.md) | Functions, packages, handlers, futures | Now for closures, also ones [that own](programs.md#functions-that-own) what they capture, `attempt`, provider scopes, [handlers](links.md), and futures [without a state](suspension.md#futures-without-a-state) and [with one](suspension.md#states-on-one-worker). A future with a name on the stack of who waits only lends what its body does not use up. A call can also [make a child](suspension.md#states-on-one-worker). Pending for storage in packages, [#9428](https://github.com/lyren-lang/lyren/issues/9428) |
 | [29](../.x/spec/29-concurrency.md) | Scopes on one worker | Now for [`join` and `race`](suspension.md#states-on-one-worker), `give_turn`, [scopes](suspension.md#tasks-of-a-scope) and [times](suspension.md#waits-for-a-time) on Linux and macOS, [connections](suspension.md#waits-for-a-connection) and [programs](suspension.md#waits-for-a-program) on Linux, and [replays](suspension.md#replays). Repetition and history are [programs](../../tests/compiler/coda/next/time_programs.txt) |
-| | Workers | Now for tasks that compute, stop and wait for a time or a lock, in [programs](suspension.md#6-workers) for Linux x86-64. Open for tasks that log or ask the host: [#9277](https://github.com/lyren-lang/lyren/issues/9277) has to say the order of the lines. [Step](#what-can-be-built-now) for [handlers and providers across threads](suspension.md#what-still-stays-with-the-parent) and for other targets |
+| | Workers | Now for tasks that compute, stop and wait for a time or a lock, in [programs](suspension.md#6-workers) for Linux x86-64. Pending for ordered output and host requests ([#9277](https://github.com/lyren-lang/lyren/issues/9277)). [Step](#what-can-be-built-now) for [handlers and providers across threads](suspension.md#what-still-stays-with-the-parent) and for other targets |
 | [30](../.x/spec/30-execution.md) | Failures, `main` | Now for [printable failures and exit status](README.md). [`stack_full`](recursion.md#what-is-left) awaits [profile 1](../.x/spec/31-cost.md#logical-stack-charges) checks. [Step](#what-can-be-built-now) for `net` beyond [local lines](lines.md) on macOS |
-| [31](../.x/spec/31-cost.md) | Bounds that a source states | Open: [#9355](https://github.com/lyren-lang/lyren/issues/9355) has to say how. Then the design [below](#bounds). Now for the bound of the stack on Linux and macOS |
-| [35](../.x/spec/35-abi.md), [36](../.x/spec/36-freestanding.md) | C, WebAssembly, processor features, boards | Now for [World mode](README.md#world-mode), [AVX2 detection](hosts.md#features-of-the-processor), also for a feature that a value names, and [functions of C](c_imports.lyr) with numbers, slices, and [records](c_records.lyr) with the layout of C (at most 16 bytes on Apple silicon). Open for callbacks and interrupts: [#10016](https://github.com/lyren-lang/lyren/issues/10016) has to say how a module names the address of an export. [Step](#what-can-be-built-now) for the rest of both chapters |
+| [31](../.x/spec/31-cost.md) | Bounds that a source states | Pending for [declared bounds](#bounds). Now for the bound of the stack on Linux and macOS |
+| [35](../.x/spec/35-abi.md), [36](../.x/spec/36-freestanding.md) | C, WebAssembly, processor features, boards | Now for [World mode](README.md#world-mode), [AVX2 detection](hosts.md#features-of-the-processor), also for a feature that a value names, and [functions of C](c_imports.lyr) with numbers, slices, and [records](c_records.lyr) with the layout of C (at most 16 bytes on Apple silicon). Pending for [callbacks](hosts.md#callbacks) and interrupts ([#10016](https://github.com/lyren-lang/lyren/issues/10016)). [Step](#what-can-be-built-now) for the rest of both chapters |
 | [43](../.x/spec/43-operations.md) | Vecs | Now for [buffer requests](programs.md#4-requests), the [tail guard](vec_tails.lyr) of `spare`, which drops what it wrote unless `finish` comes, and `fixed`, whose slots lie in a frame and move along when the vec leaves that frame. A guard runs the destructors of its items too |
 | | Elements of size 0 | Now: a buffer of zero bytes with its capacity at the largest index |
 | | Iterators | Now for the [stages](programs.md#functions-that-a-call-makes) of `env.std.iter.pull` in a program, also of those [that fail](programs.md#values-that-can-fail). The calls between stages are [direct](#iterators), apart from a test of one word where two functions share a type |
@@ -101,12 +102,10 @@ In `next_coda` and `coda_lower`:
 
 The single forms that are not built stand [at the end](#what-a-program-is-still-refused-for).
 
-### What has to be decided first
-
-| Subject | What is missing | Issue |
-| --- | --- | --- |
-| Registers of devices | A mapping and volatile access | [#3537](https://github.com/lyren-lang/lyren/issues/3537) |
-| Inputs of the lowering for partial moves and bounds of loops | What `lsp_settle` hands over | [#8665](https://github.com/lyren-lang/lyren/issues/8665) |
+[Partial moves](programs.md#9-order-of-work) use the tree and the marks
+in `M`. There is no separate ownership input from `lsp_settle`.
+[Loop bounds](#bounds) travel with the contract that uses them
+([#8665](https://github.com/lyren-lang/lyren/issues/8665)).
 
 ### Decided, awaiting implementation
 
@@ -114,6 +113,9 @@ See the [decision and case index](../.x/spec/39-open.md#implementation-questions
 
 | Subject | Next step | Issue |
 | --- | --- | --- |
+| Device registers | Implement [mapped loads and stores](hosts.md#devices) and check the [transaction cases](../../coda/.x/tests/extensions.md) | [#3537](https://github.com/lyren-lang/lyren/issues/3537) |
+| Waiting for process signals | Supply a scoped [listener](../.x/spec/19-services.md#awaited-signals) and wake the waiting task | [#9830](https://github.com/lyren-lang/lyren/issues/9830) |
+| Frameworks in macOS packages | Preserve [link requirements](../.x/spec/35-abi.md#macos-frameworks) through the driver | [#9948](https://github.com/lyren-lang/lyren/issues/9948) |
 | Bounds that a source states, chapter 31 | Validate the declared resource bound | [#9355](https://github.com/lyren-lang/lyren/issues/9355) |
 | `cast h t`, `transport`, `ua` and `glue` in a program, `RUN.PROG.148` | Erase only checked integer reindexing. Keep computing maps explicit | [#10255](https://github.com/lyren-lang/lyren/issues/10255) |
 | Conversions to `float 16` and to `float 128` | Handle destination widths symmetrically | [#9352](https://github.com/lyren-lang/lyren/issues/9352) |
@@ -129,7 +131,7 @@ See the [decision and case index](../.x/spec/39-open.md#implementation-questions
 | Providers of a program | Dispatch the original provider dictionary on release | [#10015](https://github.com/lyren-lang/lyren/issues/10015) |
 | A recursion without a bound, memory for work behind `k`, a place of run-time size | Carry logical charges and catchable refusal through lowering | [#10014](https://github.com/lyren-lang/lyren/issues/10014) |
 | A callback from C, handlers of interrupts | Add [`addr_of`](../../coda/.x/spec/host.md#32-exports-with-a-signature) to Coda and let the lowerers take `"all"` | [#10016](https://github.com/lyren-lang/lyren/issues/10016) |
-| Two libraries in one memory. Until then each has its own, and they meet at exports | Let `coda_link` join the exports of several roots of [one build](../.x/spec/32-toolchain.md#abi-and-storage-formats) | [#10256](https://github.com/lyren-lang/lyren/issues/10256) |
+| Two libraries in one memory. Until then each has its own, and they meet at exports | Let `coda_link` join the exports of several roots of [one build](../.x/spec/32-toolchain.md#linking-several-roots) | [#10256](https://github.com/lyren-lang/lyren/issues/10256) |
 | A raw pointer that C gives | Read [`extent`](../.x/spec/35-abi.md#raw-pointer-results) and check each derivation by it | [#10270](https://github.com/lyren-lang/lyren/issues/10270) |
 | Live tasks through calls | Infer the two counts of [task slots](../.x/spec/29-concurrency.md#task-slots) and compare them at each call | [#10249](https://github.com/lyren-lang/lyren/issues/10249) |
 

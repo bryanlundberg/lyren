@@ -394,7 +394,6 @@ and no page uses it any more.
 
 | Question | State |
 | --- | --- |
-| How code gets a `ptr` and a `state` for a device mapping | No form yet |
 | How the verifier learns the width of `ptr` | An access to a `ptr` has 4 or 8 bytes, but a module names no target |
 | Function references in memory | No access has the type `fn`. A closure in a data structure has to keep a number, and a `?` picks the function |
 | `&@f` of an import | Refused with G10. The type `fn` has no convention. A function of the module that only calls the import does the same |

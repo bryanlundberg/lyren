@@ -174,17 +174,20 @@ An adapter checks what comes in, calls, and gives the answer. Exports need
   left there, and gives a status or traps if it does not fit. A cycle compares its
   frame with the lower end of the region in place of `room`. Bytes of places of any size
   and lists of free blocks go on from where they were.
-- **Which thread.** Coda permits
-  [two threads of a host](../../coda/.x/spec/host.md#2-instances) in one instance. Here they
-  would use equal frames and lists. So the header says that calls must not overlap. Once
-  there are atomic forms, each entry takes a record `w` of its own from a list.
+- **Which thread.** Only a [shared entry](../../coda/.x/spec/host.md#32-exports-with-a-signature)
+  admits another thread. It needs a separate frame region per thread
+  and synchronized access to the allocator. A target without that
+  support must refuse such an entry.
 
 ### Callbacks
 
-A callback is an export with a context as its first input. C needs its address, and Wire v1
-cannot name it ([gap 1](../../coda/.x/spec/overview.md#10-what-is-missing-for-all-of-lyren)).
-The lowerers also refuse a call back. So all of this waits for Coda on native
-targets. Under WebAssembly a table has the same gap.
+A callback is a C export with a context as its first input. Pass
+[`addr_of`](../../coda/.x/spec/host.md#32-exports-with-a-signature) of the
+adapter alongside its context. The import needs `!all`. A synchronous
+loan stays on the calling thread. A [registration](../.x/spec/36-freestanding.md#registered-callbacks)
+that permits another thread also needs `shared` and the corresponding
+capture checks. Native lowering still refuses callbacks. A Wasm table
+cannot supply a native address.
 
 | | [For one call](../.x/spec/35-abi.md#foreign-target-arms-and-callback-loans) | Registered |
 | --- | --- | --- |
@@ -263,9 +266,12 @@ header of ELF and a map of the addresses are missing in the board of Coda.
 
 ### Devices
 
-Reading a register takes one access of the declared width at a fixed address, which is
-outside of flat memory. A copy by the system is no such access. This waits for the mapping
-and `volatile_load` and `volatile_store`
-([#3537](https://github.com/lyren-lang/lyren/issues/3537)). The lowering is then one form
-for one operation: never joined, never dropped, in the order of the source. Before that
-the unit is refused, as [chapter 23](../.x/spec/23-provenance.md#device-access) demands.
+Lower a [checked port](../.x/spec/23-provenance.md#device-access) to its
+[declared mapping](../../coda/.x/spec/wire-v2-records.md#device-operands)
+and byte offsets. Check a dynamic port at construction so a bad offset
+takes `fail bounds` even if the port is never used. Never truncate to
+`i32` before checking. Preserve one transaction per volatile operation,
+in order. A Coda trap on a malformed dynamic access cannot implement
+a catchable source failure. Until the target supports the mapping and
+the exact transaction, refuse the unit
+([#3537](https://github.com/lyren-lang/lyren/issues/3537)).

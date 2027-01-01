@@ -240,9 +240,9 @@ own objects, lend them to calls and return them. These things are left.
 
 | # | What cannot be written | Why | Suggestion |
 | --- | --- | --- | --- |
-| 1 | A function pointer from or to C, so also `release` of a foreign buffer that C chooses | The type `fn` has no convention | A convention in the type |
+| 1 | Calling a function pointer supplied by C, including a release function that C chooses | Only an internal reference can be called indirectly | Use a C adapter. The reverse direction has [export addresses](host.md#32-exports-with-a-signature) awaiting lowering |
 | 2 | A function in a data structure without a `switch` over all candidates | No access has the type `fn` | A number of a reference, and a checked way back |
-| 3 | Units that are compiled apart | An import never has the internal convention, and two units choose the same flat addresses | That convention inside of one build, and flat data with a movable base |
+| 3 | Joining independent finished images in one memory | Both can already use the same flat addresses | Keep their memories separate. The [Lyren driver](../../../lyren/.x/spec/32-toolchain.md#linking-several-roots) assigns offsets before lowering within one build |
 | 4 | An index into owned memory that Lyren has proved and the [rules for bounds](memory.md#how-a-bound-is-shown) do not show, without a comparison. Lyren [demands that][l30p] | A module carries no proof | Certificates (decision C). A length that is needed for the proof is kept |
 | 5 | A thread that gets a `state`, and two threads with a grant for the same bytes | `spawn` takes no `state` | A thread that takes a list of grants as a call does, and gives them back at its join |
 | 6 | An owned object in a tree, a list or a sum that stays a value | A `state` is never stored | [Shapes](memory.md#9-pointers-in-memory), step F4. The [verifier](../../graph/roots.md) has them |

@@ -167,7 +167,7 @@ the listed operands. A dash consumes zero bytes.
 94 load_at         Width U V V       95 store_at       Width U V V V
 96..99             V V V V           9A split          V V V
 9B merge           V V               A4,A5             V
-A6 volatile_load   Width V V         A7 volatile_store Width V V V
+A6 volatile_load   Width U Q V       A7 volatile_store Width U Q V V
 B0 empty           H                 B1 pack           H V V V [V]
 B2 unpack          V Edge Edge       B3 null           T
 B4 some            V                 B5 if_some        V Edge Edge
@@ -217,6 +217,38 @@ Every other opcode and subopcode is reserved.
 The S of `feature` and of needs is a canonical Lyren name as in the
 [text](wire-v2-text.md), such as `x64.avx2`. A well-formed name that a reader lacks
 is no verdict. A shape, a lane or a byte of a shuffle out of its range is D6 there.
+
+### Device operands
+
+For A6 and A7, U indexes MAPPINGS in ascending base order, Q is the
+constant byte offset and V supplies the unsigned dynamic `i32` offset.
+A7 appends the word to write. Neither instruction takes or returns a
+state. No other meaning of the reserved opcodes is valid. Use D8 for a
+missing mapping index, G2 for a wrong operand type and the
+[device checks](instructions.md#7-atomic-volatile-and-device-access)
+for the selected register.
+
+```text
+coda 2 {
+  export @main
+  map $port = 4096 + 8 align 4 [16] both big
+  @main(%0: i32) → i32 {
+  ^0:
+    %1 := vld.i16 [$port + 2 + %0]
+    vst.i16 [$port + 2 + %0], %1
+    ← %1
+  }
+}
+```
+
+The two instruction records are `a6 01 01 05 01` and
+`a7 01 01 05 05 01`. The load advances `curr_v` from 1 to 2.
+The store reads %0 at distance one and %1 at distance zero and
+defines nothing. Both set USES_MEM. Neither sets USES_OWNED or
+USES_ATOMICS. Module bit 10 covers the mapping and its operations
+without requiring F2, HAS_MEM or F3_FLAT_ATOMICS.
+Current tools report `unsupported profile`. See the
+[pending observations](../tests/extensions.md).
 
 ## Flags
 

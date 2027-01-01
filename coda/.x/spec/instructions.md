@@ -207,8 +207,8 @@ bound are in [memory](memory.md#how-a-bound-is-shown).
 | `armw_at.op.W.order [p], a, s` | old word, `state` | op is `xchg` `add` `sub` `and` `or` `xor` `min_u` `max_u` `min_s` `max_s` | all five | F3 |
 | `acas_at.W.yes.no [p], a, b, s` | old word, `i32`, `state` | Writes b and gives 1 if the old word is a. Else only reads and gives 0 | Pairs below | F3 |
 | `share s`, `unshare s` | `state` | Makes the grants of s shared, and exclusive again | | F3 |
-| Volatile load of width W | word | [Flat mapping and offsets](extensions.md#flat-f3), observable exactly once | none | No tool |
-| Volatile store of width W | | The same, with a word to store | none | No tool |
+| `vld.W [$map + c + i]` | word | [Flat mapping and offsets](extensions.md#flat-f3), observable exactly once | none | No tool |
+| `vst.W [$map + c + i], a` | | The same, with a word to store | none | No tool |
 
 - The five orders are `rlx`, `acq`, `rel`, `ar` and `sc`: relaxed, acquire, release, both
   of them, and one order for all threads. What they mean is the [memory model of Lyren][l22].
@@ -221,9 +221,17 @@ bound are in [memory](memory.md#how-a-bound-is-shown).
 - `fence` is an action and needs no `state`. No access to either memory moves across it.
 - Atomic access needs a shared grant, and a shared grant allows nothing else. So
   a valid module has no data race in owned memory.
-- Volatile access goes to a mapping that the module declares with its address,
-  size and widths. It orders nothing between threads. A fault of the device is
-  a trap.
+- Volatile access names a [mapping](types.md#22-device-mappings) directly.
+  No `memory` line is required. For `i8`, `i16`, `i32`, `i64` let w be
+  1, 2, 4, 8 bytes respectively. Check direction and permitted width.
+  For size n require w ≤ n, c ≤ n − w and c a multiple of w. A violation
+  is G7 at the instruction. These checks include unreachable code.
+- At run time require unsigned i ≤ n − w − c and i a multiple of w.
+  Otherwise trap before touching the device. This applies even when
+  the value operand is a literal. Access base + c + i once in bus
+  byte order. The word is `i64` for eight bytes and `i32` otherwise.
+  Zero-extend narrow reads and write only the low bits. A device fault
+  traps without retry. Volatile access orders nothing between threads.
 
 ## 8. Endings
 
@@ -273,7 +281,7 @@ These are the reasons for owned memory. The last column is the number of the old
 | to a living object | F13 | V613 |
 | `free`, or a call of an import with an `own`, without grants to write the whole object. `free` with a pointer that is not the one of its `own`, or for an object of an import | F15 | V615 |
 | The `own` of a `slot` leaves its function | F16 | |
-| Volatile access outside of a declared mapping, or of another width | None yet. Every volatile access is `unsupported profile` | V618 |
+| Invalid static offset, width or direction in a mapping | G7 in the device profile. Current tools give `unsupported profile` | V618 |
 | An order that section 7 does not list for the form | G11 | V619 |
 | A type or an operation that it does not list | T4, D6 | V620, V621 |
 
@@ -303,7 +311,7 @@ have been compared with the definition in the upstream interpreter.
 | `fptrunc` `fpext` `fptoui` `fptosi` `uitofp` `sitofp` | `narrow` `widen` `f2u` `f2s` `u2f` `s2f` |
 | `struct_make` `struct_extract` `struct_insert`, `array_make` `array_extract` `array_insert` | One value for each field |
 | `enum_make` `enum_tag` `enum_payload` | A tag and the payload words. A `switch` on the tag |
-| `addr_of` | `&@f` for a function. An address in flat memory for data |
+| `addr_of` | `&@f` for an internal reference, a flat address for data. Only [a C export](host.md#32-exports-with-a-signature) can supply a machine code address |
 | `ptr_add` `ptr_sub`, `ptr_diff`, `ptrtoint` | `off`, `addr` and `-` |
 | `inttoptr`, `addrspacecast` | Nothing. There is one kind of pointer and no way from a word to it |
 | `alloc` of kind heap, stack, arena | `alloc`, `slot`, library code over one large object |

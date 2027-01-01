@@ -233,14 +233,20 @@ taking it.
 | A second owner of a `nat` with a known range ([#3597](https://github.com/lyren-lang/lyren/issues/3597)) | The [checker](../lyren/elaborate/exact.md#a-second-owner) accepts it and refuses the others. The lowering copies the word of names of up to 60 bits, also into closures, and the digits of wider ones. Neither asks the provider. A closure that leaves its frame takes the digits along. Next: let the checker mark the bound of a name, so that `exact_left_closure`, whose bound comes from a guard, runs too. A sum of what a guard bounds needs no request |
 | Where the state of a recursive `async` function lies ([#3582](https://github.com/lyren-lang/lyren/issues/3582)) | Migrate the recursive children of `linked` and `lanes` to [boxed futures](../lyren/.x/spec/28-computation.md#boxed-futures). Extend the [cycle check](../lyren/elaborate/recursion.md#states-that-hold-themselves) to named futures and check [task slots](../lyren/.x/spec/29-concurrency.md#task-slots) through calls. |
 | `ref_cell`, `mem.reserve` and `dyn` | Implement [counted loans](../lyren/.x/spec/21-resources.md#counted-owners-and-synchronization), [blocks](../lyren/.x/spec/43-operations.md#blocks-of-a-provider) and [packages](../lyren/.x/spec/56-dynamic-dispatch.md). |
-| `decimal`, named rounding, `f16` conversions, chapter 31 bounds | The checker lacks each, see [coverage](../lyren/coda/coverage.md#what-has-to-be-decided-first) |
-| Step 0, the ownership input of `next_coda` | Not useful as written: steps 1 to 11 find ownership themselves, and no bounds read the loop counts. Decide in [#8665](https://github.com/lyren-lang/lyren/issues/8665) |
+| `decimal`, named rounding, `f16` conversions, chapter 31 bounds | The checker lacks each, see [coverage](../lyren/coda/coverage.md#decided-awaiting-implementation) |
+| Stored shared loans ([#10334](https://github.com/lyren-lang/lyren/issues/10334)) | Track [definite writes and possible stores](../lyren/.x/spec/26-destruction.md#shared-loans-in-local-storage) through the [local cases](../lyren/.x/tests/ownership/borrows/fixed_loans.lyr) |
 | macOS for step 11 | Sockets and programs are refused there (`net_on_macos`, `reads_and_runs_macos`), and a Mac only verifies the network programs without running them |
 | Division above 1,024 bits | It makes [one bit of the quotient in each turn](../lyren/coda/tall_divide.lyr). Measure it, then take a word at a time |
 | The [steps of Coda](../lyren/coda/coverage.md#what-can-be-built-now) | Nothing has to be decided for these. Take one row, begin with the program that it names, and move the row when that runs |
 | Iterator chains of seven or more stages | The state of a stage [triples](../lyren/coda/coverage.md#iterators), and a seventh `map` gives `unsupported generic`. [#8223](https://github.com/lyren-lang/lyren/pull/8223) shared substituted types, which is another limit |
 
 ## Decisions to build on
+
+[Direct lowering](../lyren/coda/programs.md#9-order-of-work) recovers
+ownership from the tree and `M`. Pass loop bounds with their resource
+contracts ([#8665](https://github.com/lyren-lang/lyren/issues/8665)).
+The [decision index](../lyren/.x/spec/39-open.md#implementation-questions)
+links the remaining checks to their examples.
 
 Made without asking the owner first; reopen in the linked place if needed.
 

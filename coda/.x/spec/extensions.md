@@ -176,8 +176,8 @@ width. It supplies no synchronization. After checking the address, an
 interpreter without the device answers `inconclusive`. A target without
 the mapping refuses the profile.
 
-The [atomic forms](../../graph/atomics.md) and fences work on flat memory
-except for minimum and maximum, which remain planned. See
+The [atomic forms](../../graph/atomics.md) and fences work on flat memory,
+including signed and unsigned minimum and maximum. See
 [threads](../../graph/threads.md) for interpreter and target support.
 Handles remain checked `i32` values. The current tools refuse volatile
 access. These decisions continue [#3537](https://github.com/lyren-lang/lyren/issues/3537).

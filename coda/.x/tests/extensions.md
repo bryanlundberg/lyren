@@ -7,7 +7,14 @@ and [macOS](../../../tests/compiler/coda/machine/README.md#programs).
 
 | ID | Setup and observation |
 | --- | --- |
+| F0.C1 | Take the address of a C export twice and compare. Require equality. A second export with the same body and a distinct symbol has a distinct address. Repeat after optimization. Refuse an internal function, import or IRQ as the operand. |
+| F0.C2 | With room 16 and a depth of two including the outer entry, enter through C twice. Use 16 bytes each. Return from the inner call, repeat it and check the outer bytes. A third simultaneous entry traps before writing. |
+| F0.C3 | A second thread calling an ordinary callback traps. With `shared`, keep both threads in their entries and check independent frames and the same synchronized instance data. |
 | F3.03 | Volatile alone cannot justify a race-free read. The other half has a run below. |
+| F3.04 | Assemble the [register pair](../spec/wire-v2-records.md#device-operands). Check the two byte strings and both flag sets, then disassemble and reassemble. No flat memory or F2 grants. |
+| F3.05 | On that pair use constant offset 1 or 8, a read-only mapping for the store or a forbidden width. Refuse each at the offending instruction with G7, even in a dead block. A missing mapping index in the bytes gives D8. |
+| F3.06 | With dynamic offset 4 and device bytes `80 01` at offsets 6 and 7, observe one read of 16 bits yielding `0x8001` and one write of the same bytes. With `little` expect `0x0180`. Repeat after removing all uses of the load and supplying a constant to the store. Both accesses remain. |
+| F3.07 | For dynamic offsets 1, 6 and `0xffffffff`, trap before any access, even without a model. Offset 4 without a model is inconclusive. A fault on the first transaction traps without a second transaction. |
 | M2.01 | Room 8 permits two nested enter 4 operations. The third traps before any guard access. |
 | M2.02 | A non-tail recursive cycle with enter 0 cannot use a charge-only bound. A balanced tail loop reuses its frame. |
 

@@ -131,6 +131,39 @@ Write ELF64 directly first. Mach-O objects for arm64 exist too. Relocatable ELF 
 
 The proposed development container has a read-only index with magic, version, target identity and count. Each entry stores kind, flags, offset, stored length, expanded length and content digest. Validate bounds and limits before decoding. Reject unknown mandatory sections and skip unknown optional ones. Load signatures on lookup, transparent bodies on reduction, evidence on rechecking, IR on optimization, code on linking and source maps on demand. See the [artifacts profile](34-artifacts.md).
 
+### Linking several roots
+
+A library image can expose the union of the exports of several roots
+without a `main`. An executable still selects one entry. Form the
+reachable graph by resolved identity. A dependency reached by two
+paths occupies one place. Preserve the export of each distinct binding.
+Reject different definitions of the same external symbol, even for
+equal signatures or identical code.
+
+Plan data ranges and alignments, shared runtime storage, failure tags
+and function identities once for that graph. Fix them before emitting
+absolute offsets. Check ranges and arithmetic before publication.
+Never search the words of an object for addresses to rebase. Reuse an
+object only under its recorded convention and placement assumptions.
+Earlier queries retain their [own dependencies](#incremental-builds).
+Root traversal order and parallel completion order cannot decide the
+layout or which definition wins.
+
+Compute [stack requirements](31-cost.md#stack-capacity) over calls
+across roots as within one unit. Account for simultaneously live
+frames, cycles, cleanup and any reentry from outside. A call within
+the build cannot reset a limit by crossing an object boundary.
+
+For [#10256](https://github.com/lyren-lang/lyren/issues/10256), build
+two library roots A and B that share a third unit. In A allocate an
+owner and pass it with a function to B. Have B invoke it, release
+the owner once and return a failure that A handles. Require the same
+handler, one shared initializer and one release with the roots
+reversed and in a single unit. Reject a second definition of A's
+export and, separately, substitution of B from another build.
+[Direct linking](../../coda/coverage.md#decided-awaiting-implementation)
+still needs multiple library roots.
+
 ## Incremental builds
 
 The [self-hosted build contract](33-build.md) defines how

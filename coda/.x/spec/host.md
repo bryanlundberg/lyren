@@ -20,7 +20,7 @@ The lines stand in this order. One that is not needed is left out. The
 [section](wire-v2-binary.md) for each.
 
 ```text
-memory, room, data, imp, export, functions
+memory, room, shape, type, data, imp, export, map, proto, functions
 ```
 
 This program prints one line with a system call of Linux. A result below 0 is an error
@@ -83,11 +83,11 @@ main, that each run starts with fresh memory, is the case of an instance with on
 | Interpreter | One for each request, as on main |
 
 - Foreign code may call an export while an import runs. The memory is the same one.
-- Two threads of a foreign program may call exports at once. The rules of
+- Two foreign threads may enter [shared exports](#32-exports-with-a-signature) at once. The rules of
   [section 4](#4-threads) (including the three race-safety pass rules and synchronized
   stream buffers) hold for every library image. A library image cannot use `spend`.
 - Each call from outside starts with the full `room`, also a call from within an import.
-  The verifier cannot see how deep such calls nest. Foreign code has to bound that.
+  The host declares the nesting limit and the entry adapter checks it.
 - A trap ends the process, not only the call. No export of the instance runs after it.
 
 ## 3. Imports and exports
@@ -183,7 +183,7 @@ The types are those of the table above without `flat` and `hid`, and each fits t
 type of the function. Symbols are distinct. C passes a pointer as an `i64`. Reading what
 it points to needs [owned memory](#34-owned-memory-at-the-boundary).
 
-C can also call an export through its address, as a comparison for `qsort` or a handler:
+C can also call an export through its address, for example a comparison with a context argument:
 
 ```text
 export @compare as c "ly_compare" (i64, i64, i64) → i32
@@ -194,18 +194,32 @@ export @compare as c "ly_compare" (i64, i64, i64) → i32
   C. It names an export with a signature for C, and any other function is refused. So no
   internal address gets out, a reference of the type `fn` needs no convention, and a call
   through one needs no check of it.
-- Each entry from outside gets the full `room`. Its frames start behind those that the module
-  has in use, whose end the module keeps in a word of its memory. So the stack of a
-  module that C calls back has a bound if the producer states how deep the entries nest. An
-  entry past that bound traps before it writes a frame.
+- The address names the C entry adapter for the life of the instance.
+  Keep it stable and distinct from other observable entries, even when
+  their bodies are identical. Zero-extend a narrower machine address.
+  Taking an address neither pins its context nor extends its lifetime.
+  The host must stop calls and drain outstanding entries before release.
+- Each entry from outside gets the full `room`. Save the end of the
+  live frames before a call that can reenter. Start the new region
+  beyond them and restore the previous end on return. Check the
+  declared nesting limit and available storage before writing any frame.
+  Exceeding either traps. A finite stack claim must also account for
+  the C stack used between entries.
 - An import with the reach `!all` may call an export. Nothing is known behind it, see below.
 - A callback comes on the thread of the call that handed it out. An export that another thread
-  may enter says `shared`, and then it has a memory of its own for its frames. An entry on
-  any other thread traps.
+  may enter says `shared`. Each admitted thread has its own frame region,
+  current end and nesting count. The instance's data still obey the
+  [thread rules](#4-threads). An unauthorized thread traps before entry.
 - `export @tick as irq "TIMER0" () → ()` is a handler of an [interrupt](../../system/README.md).
   It takes and gives nothing and saves each register that it changes. Each priority has a room
   of its own, and the bound of the stack adds the rooms of those that can interrupt each
   other.
+
+Refuse `addr_of` on an import, an internal function or an interrupt.
+An IRQ entry is installed by the board, with its own calling convention.
+The [pending cases](../tests/extensions.md) distinguish these rules.
+The notation above specifies the host contract. Current Wire tools
+cannot produce these callbacks.
 
 ### 3.3 What a pass may assume
 
@@ -412,11 +426,11 @@ The interpreter runs an import by a model that the request names. Without one th
 | Provisional `send`/`stop` actions (#3291) vs F0 `imports` | #3291 adds `send`/`stop` for immediate x64 `lyr build` wins; open whether they are replaced once `imports` land or kept alongside `read`/`write` |
 | The end of a loan from C | An import can grant `r` for bytes of C, for instance `strlen` for those that it counted. A grant ends only in a call that takes it, so C needs a function for that, even an empty one |
 | An address that C writes into memory, such as in `getaddrinfo` | It is a word, and no word becomes a `ptr`. A small C function returns it as its result |
-| Function pointers from and to C | No form yet. See the [gaps](overview.md#10-what-is-missing-for-all-of-lyren) |
+| Calling a function pointer received from C | [Export addresses](#32-exports-with-a-signature) cover the other direction. A word cannot be called as a Coda `fn` |
 | Pointers to flat memory inside of a structure, such as `iovec` | A form that gives the address for the machine would make a value depend on the image. Suggested: calls without such structures, `pwrite` for `writev` |
 | Read-only data | Wanted for boards, which keep it in flash |
 | Records by value in a C signature | An import lists the words of one, and [two results](#31-types-at-the-boundary) for up to 16 bytes. Open: larger results on AAPCS64, whose address goes in `x8`, and all records in exports. See [gaps](overview.md#10-what-is-missing-for-all-of-lyren) |
-| Bound for nested calls through foreign code | Assumed, never checked |
+| Stack consumed inside foreign code | The host vouches for the C stack bound. [Entry depth](#32-exports-with-a-signature) is checked separately |
 | Threads of Wasm | [Wasm](wasm.md#12-open-points) names no standard way to start one |
 
 [l22]: ../../../lyren/.x/spec/22-memory.md

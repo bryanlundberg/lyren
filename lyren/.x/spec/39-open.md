@@ -14,8 +14,8 @@ work in the open issues. See the [cases](../tests/README.md).
 ## Decisions still needed
 
 Start with an issue and the smallest pair of programs that distinguishes
-the choices. Two [Coda questions](../../coda/coverage.md#what-has-to-be-decided-first)
-remain.
+the choices. Check [decided Coda work](../../coda/coverage.md#decided-awaiting-implementation)
+before treating a missing lowering as a language question.
 
 [NaN bits in fast arithmetic](15-numeric.md#floating-semantics) belong to the `fast`
 types alone ([#6408](https://github.com/lyren-lang/lyren/issues/6408)). Measure
@@ -106,6 +106,13 @@ separately from the cases exercised by this stage.
 
 | Issue | Contract | Cases |
 | --- | --- | --- |
+| [#10334](https://github.com/lyren-lang/lyren/issues/10334) | [Shared loans in local storage](26-destruction.md#shared-loans-in-local-storage) | [Overwrites and escapes](../tests/ownership/borrows/fixed_loans.lyr) |
+| [#10220](https://github.com/lyren-lang/lyren/issues/10220) | [Loans carried by values](23-provenance.md#loans-carried-by-values) | [Tuple extraction and addresses](../tests/ownership/pointers/reads.lyr) |
+| [#9833](https://github.com/lyren-lang/lyren/issues/9833) [#7740](https://github.com/lyren-lang/lyren/issues/7740) | [Native programs and fuel](30-execution.md#native-programs-and-fuel) | [Countdown](../tests/evaluation/programs/effects.lyr) and [teardown](30-execution.md#distinguishing-runs) |
+| [#9830](https://github.com/lyren-lang/lyren/issues/9830) | [Awaited signals](19-services.md#awaited-signals) | [Delivery and cleanup](../tests/effects/host/cleanup.lyr) |
+| [#9948](https://github.com/lyren-lang/lyren/issues/9948) | [macOS frameworks](35-abi.md#macos-frameworks) | [Import metadata](../tests/abi/link/metadata.lyr) |
+| [#10256](https://github.com/lyren-lang/lyren/issues/10256) | [Linking several roots](32-toolchain.md#linking-several-roots) | [One build, shared dependencies and stale objects](32-toolchain.md#linking-several-roots) |
+| [#10016](https://github.com/lyren-lang/lyren/issues/10016) [#3537](https://github.com/lyren-lang/lyren/issues/3537) | [C entry addresses](../../../coda/.x/spec/host.md#32-exports-with-a-signature) and [device access](../../../coda/.x/spec/wire-v2-records.md#device-operands) | [Reentry and device transactions](../../../coda/.x/tests/extensions.md) |
 | [#10249](https://github.com/lyren-lang/lyren/issues/10249) | [Task slots](29-concurrency.md#task-slots) | [Peak demand](../tests/effects/tasks/retention.lyr) |
 | [#10213](https://github.com/lyren-lang/lyren/issues/10213) | [State at return](09-types.md#state-at-return) | [Normal and failing exits](../tests/ownership/evidence/stores.lyr) |
 | [#10255](https://github.com/lyren-lang/lyren/issues/10255) | [Reindexing a value](27-transport.md#reindexing-a-value) | [Choosing the indices](../tests/types/proofs/casts.lyr) |

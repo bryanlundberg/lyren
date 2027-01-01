@@ -238,7 +238,7 @@ coda 2 {
 | Two threads reading the same bytes | Calls can lend twice, but `spawn` cannot take `state` (same gap as [shared grants](instructions.md#12-open-points)) |
 | Unprovable bounds | Products of two unknowns (`row * width + col`) and indices behind `remu`/`&` keep runtime checks or await [certificates](optimization.md#7-decisions-that-are-needed) |
 | Aliasing of two pointers into one object | Callees treat distinct pointer params as distinct objects and cannot coalesce adjacent ranges (callers can) |
-| Protocols and mappings | [Wire v2 records](wire-v2-records.md#other-sections) exist, but tools still return `unsupported profile`; device direction/order/cache fields remain open |
+| Protocols and mappings | [Wire v2 records](wire-v2-records.md#other-sections) exist, but tools still return `unsupported profile`. [Mappings](types.md#22-device-mappings) specify direction and bus order. Cache maintenance belongs to the platform contract |
 
 [graph]: ../../graph/README.md
 [actions]: semantics.md#actions
