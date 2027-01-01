@@ -20,7 +20,6 @@ let linux_file_routine : bytes -> u32 -> u32 :=
     | 9  -> linux_readlink b
     | 10 -> linux_entries  b
     | 11 -> linux_folder   b
-    | 12 -> linux_signal   b
     | 13 -> linux_poll     b
     | 14 -> linux_queue    b
     | 15 -> linux_ring     b
@@ -136,13 +135,18 @@ let linux_folder : bytes -> u32 :=
 
 // rt_sigprocmask blocks for 0 and unblocks for 1, as the request does. rt_sigtimedwait
 // takes a signal. Both read the set in the same place, and the time lies above it.
-let linux_signal : bytes -> u32 :=
-  | b -> (
+//
+// The requests from 3 on go to linux_signal_rest, which lies at far. This code starts at
+// at.
+let linux_signal : bytes -> u32 -> u32 -> u32 :=
+  | b at far -> (
     let request := elf_require 2 + linux_access b 139 107 248;
-    let known   := elf_three 131 253 2 + elf_guard 118;
-    let short   := linux_access b 129 123 252 + (elf_word 999 + elf_guard 118);
-    let checks  := request + known + short;
-    let time    := linux_time b;
+    // cmp ebp, 2 / ja far
+    let known  := elf_three 131 253 2 + elf_two 15 135;
+    let other  := elf_word (far - (at + request + known + 4));
+    let short  := linux_access b 129 123 252 + (elf_word 999 + elf_guard 118);
+    let checks := request + (known + other) + short;
+    let time   := linux_time b;
     // push set / mov rdi, rsp / keep the trap in r10 / size of the set
     let set   := elf_immediate 104 134758407 + elf_three 72 137 231;
     let keep  := elf_two 65 82 + elf_two 106 8 + elf_two 65 90;
@@ -155,6 +159,34 @@ let linux_signal : bytes -> u32 :=
     let none  := elf_two 133 192 + elf_two 121 2 + elf_two 49 192;
     let start := checks + time + (set + keep + take);
     start + which + mask + (call + none + linux_result b 2)
+  )
+
+// The same for SIGINT and SIGTERM alone: 3 blocks them, 4 lets them through and 5 takes
+// one. 6 gives a descriptor that can be read while one of them waits, or 0. The bytes below
+// are those of an assembler.
+let linux_signal_rest : bytes -> u32 -> u32 :=
+  | b back -> (
+    let known := elf_three 131 253 6 + elf_guard 118;
+    let time  := linux_time b;
+    // push set / mov rdi, rsp / push r10 / push 8 / pop r10 / xor esi, esi
+    let set := elf_immediate 104 16386
+      + code_text "\x48\x89\xe7\x41\x52\x6a\x08\x41\x5a\x31\xf6";
+    // mov eax, rt_sigtimedwait / sub ebp, 5 / je call
+    let take := elf_immediate 184 128 + code_text "\x83\xed\x05\x74\x22";
+    // mov rsi, rdi / ja place / lea edi, [rbp + 2]
+    let mask := code_text "\x48\x89\xfe\x77\x0c\x8d\x7d\x02";
+    // xor edx, edx / mov eax, rt_sigprocmask / jmp call
+    let call := code_text "\x31\xd2" + elf_immediate 184 14 + code_text "\xeb\x11";
+    // place: or edi, -1 / push 8 / pop rdx / mov r10d, close at exec and no wait
+    let place := code_text "\x83\xcf\xff\x6a\x08\x5a\x41\xba" + elf_word 526336;
+    // mov eax, signalfd4 / call: syscall / pop r10
+    let open := elf_immediate 184 289 + code_text "\x0f\x05\x41\x5a";
+    // test eax, eax / jns given / xor eax, eax / given:
+    let none  := code_text "\x85\xc0\x79\x02\x31\xc0";
+    let start := known + time + (set + take + mask) + (call + place + open);
+    // mov rsp, r9 / jmp back
+    let leave := start + none + linux_result b 2 + elf_three 76 137 204;
+    leave + elf_immediate 233 (back - (leave + 5))
   )
 
 // Push the milliseconds as a timespec without seconds. rdx points at it.

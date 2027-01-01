@@ -1,0 +1,37 @@
+// While a task runs on another thread a signal could reach that one, so nobody may listen.
+// Once it has ended the program may.
+let env.core.(
+  effect.(diverge, log),
+  mem.(mut),
+  num.(u32),
+  result.(err, ok),
+  task.(async, future, join, scope, spawn),
+)
+let env.std.(process, process.signal, time.(duration))
+
+let count : u32 -> u32 -> u32 / diverge :=
+  | 0 n -> n
+  | i n -> count (i - 1) (n * 31 + i)
+
+let heavy : () -> u32 / async, diverge :=
+  | () -> count 150000000 1
+
+let try_listen : () -> () / process, log :=
+  | () -> match signal.listen (| (_ : mut signal.listener) -> log "ran") with
+    | ok _            -> log "ok"
+    | err signal.busy -> log "busy"
+    | err (signal.unavailable _) -> log "unavailable"
+
+let later : () -> () / async, process, log :=
+  | () -> (
+    process.sleep (duration (nanoseconds := 50000000,));
+    try_listen ()
+  )
+
+let main :=
+  | () -> (
+    let _ := with scope 2
+      let t := spawn (future (heavy ()))
+      (join (t, future (later ()))).await;
+    try_listen ()
+  )

@@ -1,0 +1,65 @@
+// The signal ends the race, and the other work is given up with its cleanup. Another one
+// during the cleanup does not cut that short. With an argument the program sends itself one
+// more, which does then what it always does.
+let env.core.(
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  task.(async, future, race),
+  text.(string),
+)
+let env.std.(
+  host.(argument, tool, with_argument),
+  process, process.signal,
+  time.(duration),
+)
+
+// This program is the parent of the shell.
+let told : string -> () / async, process, alloc, fail oom :=
+  | script -> (
+    let shell :=
+      tool "sh"
+        |> with_argument "-c"
+        |> with_argument script;
+    let _ := process.run shell;
+    ()
+  )
+
+let pass_time : u32 -> u32 -> () / async
+
+let work :=
+  | () -> (
+    let _ := with defer
+      log "cleaning"
+      pass_time 0 300000000
+      log "clean";
+    told "(sleep 0.1; kill -TERM $PPID) & kill -TERM $PPID";
+    process.sleep (duration (nanoseconds := 20000000000,));
+    log "finished"
+  )
+
+let waits :=
+  | (s : mut signal.listener) -> match signal.next s with
+    | ok signal.interrupt -> log "interrupt"
+    | ok signal.terminate -> log "terminate"
+    | err _               -> log "failed"
+
+let run :=
+  | (s : mut signal.listener) -> (race (future (work ()), future (waits s))).await
+
+let main :=
+  | () -> (
+    match signal.listen run with
+      | ok _  -> log "returned"
+      | err _ -> log "refused";
+    match argument 0 with
+      | none   -> ()
+      | some _ -> (
+        told "kill -TERM $PPID";
+        process.sleep (duration (nanoseconds := 20000000000,));
+        log "never"
+      )
+  )

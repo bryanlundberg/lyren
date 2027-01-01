@@ -110,7 +110,6 @@ every thread has stopped. Here the process ends too, but a worker that computes
 
 | Issue | Contract | Cases |
 | --- | --- | --- |
-| [#9830](https://github.com/lyren-lang/lyren/issues/9830) | [Awaited signals](19-services.md#awaited-signals) | [Delivery and cleanup](../tests/effects/host/cleanup.lyr) |
 | [#10256](https://github.com/lyren-lang/lyren/issues/10256) | [Linking several roots](32-toolchain.md#linking-several-roots) | [One build, shared dependencies and stale objects](32-toolchain.md#linking-several-roots) |
 | [#10016](https://github.com/lyren-lang/lyren/issues/10016) [#3537](https://github.com/lyren-lang/lyren/issues/3537) | [C entry addresses](../../../coda/.x/spec/host.md#32-exports-with-a-signature) and [device access](../../../coda/.x/spec/wire-v2-records.md#device-operands) | [Reentry and device transactions](../../../coda/.x/tests/extensions.md) |
 | [#10249](https://github.com/lyren-lang/lyren/issues/10249) | [Task slots](29-concurrency.md#task-slots) | [Peak demand](../tests/effects/tasks/retention.lyr) |

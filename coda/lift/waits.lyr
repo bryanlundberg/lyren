@@ -27,34 +27,57 @@ let time    := 16
 // SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP and SIGWINCH, a bit for each.
 let watched := 134758407
 
+// SIGINT and SIGTERM.
+let asked := 16386
+
 // 0 blocks these signals and 1 lets them through. 2 waits for one as many milliseconds as
-// the second word says and gives its number, or 0 if none came.
+// the second word says and gives its number, or 0 if none came. 3 to 5 do the same with
+// the two that a program asks for, and 6 gives a descriptor that can be read while one of
+// them waits, or 0.
 let {pub} take_signal : bytes -> u32 :=
   | b -> (
-    let _     := out.literal b 3    |> calls.two b codes.lt_u 0 |> calls.holds b;
+    let _     := out.literal b 7    |> calls.two b codes.lt_u 0 |> calls.holds b;
     let _     := out.literal b 1000 |> calls.two b codes.lt_u 1 |> calls.holds b;
+    let three := out.literal b 3;
+    let all   := calls.two b codes.lt_u 0 three;
+    let few   := calls.two b codes.eq all (out.literal b 0);
+    let kind  := calls.two b codes.mul few three |> calls.two b codes.sub 0;
+    let both  := out.literal b asked   |> calls.two b codes.mul few;
+    let six   := out.literal b watched |> calls.two b codes.mul all;
+    let mask  := calls.two b codes.add both six |> calls.one b codes.extend_u;
     let set   := out.literal b signals;
-    let _     := out.long_literal b watched |> out.pair b codes.store64 set;
+    let _     := out.pair b codes.store64 set mask;
     let none  := out.long_literal b 0;
     let eight := out.literal      b 8;
     let two   := out.literal      b 2;
     let next  := calls.coming b;
-    let _     := calls.two b codes.eq 0 two |> calls.choose b next (next + 1);
+    let _     := calls.two b codes.eq kind two |> calls.choose b next (next + 1);
     let _     := calls.block b;
-    let _     := calls.call b names.rt_sigprocmask 4 (0, set, none, eight);
-    let _     := out.literal b 0 |> calls.gives b;
-    let _     := calls.block b;
-    let at    := out.literal b time;
-    let _     := out.pair b codes.store64 at none;
-    let rest  := out.literal b 1000000
+    let _    := calls.two b codes.eq kind three |> calls.choose b (next + 2) (next + 3);
+    let _    := calls.block b;
+    let at   := out.literal b time;
+    let _    := out.pair b codes.store64 at none;
+    let rest := out.literal b 1000000
       |> calls.two b codes.mul 1
       |> calls.one b codes.extend_u;
-    let last  := out.literal b (time + 8);
-    let _     := out.pair b codes.store64 last rest;
-    let given := calls.call b names.rt_sigtimedwait 4 (set, none, at, eight)
-      |> calls.one b codes.wrap;
-    let zero := out.literal b 0;
-    // An error, such as the end of the time, is no signal.
+    let last := out.literal b (time + 8);
+    let _    := out.pair b codes.store64 last rest;
+    let _    := calls.call b names.rt_sigtimedwait 4 (set, none, at, eight)
+      |> gives_found b;
+    let _     := calls.block b;
+    let _     := calls.call b names.rt_sigprocmask 4 (kind, set, none, eight);
+    let _     := out.literal b 0 |> calls.gives b;
+    let _     := calls.block b;
+    let fresh := out.literal b 4294967295;
+    let flags := out.literal b 526336;
+    calls.call b names.signalfd4 4 (fresh, set, eight, flags) |> gives_found b
+  )
+
+// An error, such as the end of the time, is no signal and no descriptor.
+let gives_found : bytes -> u32 -> u32 :=
+  | b long -> (
+    let given := calls.one b codes.wrap long;
+    let zero  := out.literal b 0;
     calls.two b codes.lt_s zero given |> calls.two b codes.mul given |> calls.gives b
   )
 

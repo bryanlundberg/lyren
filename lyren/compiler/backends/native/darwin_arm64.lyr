@@ -1,6 +1,6 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.io.(write)
+let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
 // The register of the consumed divisor is free for the quotient.
@@ -159,14 +159,6 @@ let prepare : bytes -> u32 -> u32 :=
       let _ := template t op;
       prepare t (op + 1)
     )
-
-// An image starts with LB0 and the memory of its program, see memory_mib.
-let count : bytes -> u32 -> u32 :=
-  | image length -> match load_word image 0 % 16777216 with
-      | 3162700 when 0 < memory_mib (get (image, 3)) -> match (length - 4) % 5 with
-        | 0 when 8 < length -> (length - 4) / 5
-        | _                 -> write 256
-      | _                                            -> write 256
 
 let valid : u32 -> u32 -> u32 -> bool :=
   | op arg n -> match op with
@@ -636,3 +628,39 @@ let main : u32 -> u32 :=
     let _       := zeros padding;
     link_edit 0
   )
+
+// What stands behind main is not in the process linker, see .x/boot.sh. This gives the
+// image, its length and its budget. LRF0 and four bytes in front of it are a budget, see
+// process_table.lyr. Without them it follows from the memory. A wrong one leaves no image.
+let read_limited : u32 -> (bytes, u32, u32) :=
+  | _ -> (
+    let first := alloc 327684;
+    let n     := read_start first 4 0;
+    match load_word first 0 with
+      | 809914956 -> (
+        let _     := read_start first 4 0;
+        let limit := load_word first 0;
+        let (image, end) := ingest first 0;
+        match limit with
+          | 4294967295              -> (image, end, 9999)
+          | _ when limit - 1 < 5120 -> (image, end, limit)
+          | _                       -> (image, 0,   1)
+      )
+      | _ -> (
+        let (image, end) := ingest first n;
+        (image, end, 5 * memory_mib (get (image, 3)))
+      )
+  )
+
+let read_start : bytes -> u32 -> u32 -> u32 :=
+  | b n i -> match i with
+    | _ when i = n -> i
+    | _ -> (
+      let x := read 0;
+      match x with
+        | 4294967295 -> i
+        | _ -> (
+          let _ := put (b, i, x);
+          read_start b n (i + 1)
+        )
+    )

@@ -1,0 +1,60 @@
+// env.std.process.signal: waiting for SIGINT and SIGTERM, which a user or a system sends to
+// end a program.
+//
+// While listen runs its body, both signals are events and end nothing. next waits for one
+// as a task waits for anything else, so a race gives up the other work and its cleanup
+// runs. Without listen a signal does what it always does.
+let env.core.(
+  mem.(mut),
+  num.(u32),
+  result.(err, ok, result),
+  task.(async),
+)
+let env.std.host.(io_error, named)
+
+// SIGINT, which Ctrl-C sends, and SIGTERM.
+let {pub} event := (
+  | interrupt
+  | terminate
+)
+
+// Why a program cannot listen: it does already, or the system or whoever started it does
+// not let it.
+let {pub} listen_error := (
+  | busy
+  | unavailable io_error
+)
+
+// What listen lends to its body. Only next has a use for it.
+let {pub} listener := (
+  | listening
+)
+
+// Run the body with both signals as events. On every way out they get back what they did
+// before, and events that nobody took are gone. The error is busy inside of another
+// listen, and denied if the program was started with one of them ignored, as with nohup,
+// or while a task of it runs on another thread.
+let {pub} listen : (mut listener -> a / e) -> result a listen_error / (process, e) :=
+  | body -> match watch_signals 1 with
+    | err 16    -> err busy
+    | err cause -> err (unavailable (named cause))
+    | ok _ -> (
+      let none := u32 0;
+      let _    := with defer
+        watch_signals none;
+      let own    := mut listening;
+      let answer := body own;
+      ok answer
+    )
+
+// Wait for the next event, the oldest first. Another signal of a kind that waits already
+// adds none, and a wait that is given up takes none.
+let {pub} next : mut listener -> result event io_error / async, process :=
+  | _ -> match take_signal () with
+    | err cause -> err (named cause)
+    | ok 2      -> ok interrupt
+    | ok _      -> ok terminate
+
+let watch_signals : u32 -> result () u32 / process
+
+let take_signal : () -> result u32 u32 / async, process

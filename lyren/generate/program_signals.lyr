@@ -1,0 +1,196 @@
+// SIGINT and SIGTERM for env.std.process.signal, see lyren/std/next/signal.md. Only
+// a program that listens has any of this, see emit_signal_driver of the generator.
+//
+// While the program listens, both signals are blocked in all of its threads, so the system
+// keeps one of each kind and no code runs at a signal. Each look of the loop takes what
+// has come, in one batch, and a waiter waits for a descriptor that becomes readable with
+// the next signal. So no signal comes unseen between a look and a wait.
+//
+// Only the first thread listens, and only while it is alone: a thread that runs already
+// would still be ended by a signal. A thread that starts later has both blocked.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
+// 1 while the program listens.
+let signals_on := 176788
+
+// The kinds that came and that no task has taken: the older one in the low byte, by the
+// number of its signal, and the other one behind it.
+let signals_kept := 176792
+
+// 16 says that the program listens already, and 13 that it cannot.
+let host_watch_signals : bytes -> u32 -> (u32, u32) :=
+  | m on -> match true with
+    | _ when on = 0 -> leave_signals m
+    | _ when 0 < word_at m signals_on   -> (1, 16)
+    | _ when 0 < word_at m machine_away -> (1, 13)
+    | _ when has_threads m (word_at m machine_loop_base) -> (1, 13)
+    | _ -> match block_signals 0 with
+      | false -> (1, 13)
+      | true  -> (
+        let _ := set_word m signals_kept 0;
+        let _ := set_word m signals_on   1;
+        (0, 0)
+      )
+
+let has_threads : bytes -> u32 -> bool :=
+  | m request -> match request with
+    | 0 -> false
+    | _ when block_word m request 5 = away_mark -> true
+    | _ -> has_threads m (block_word m request 4)
+
+// The kind of a request for another thread, see program_away.lyr.
+let away_mark := 9
+
+// Both signals must have their usual action and pass, since an ignored one belongs to
+// who started the program. macOS says so itself with 1, or refuses with 4. On Linux the
+// answer is 0, and the list of the system says it.
+let block_signals : u32 -> bool :=
+  | _ -> (
+    let usual  := has_usual_signals 0;
+    let answer := host_signal (3, 0);
+    match answer with
+      | 1            -> true
+      | 4            -> false
+      | _ when usual -> true
+      | _ -> (
+        let _ := host_signal (4, 0);
+        false
+      )
+  )
+
+// The lines SigBlk, SigIgn and SigCgt of the list are numbers in base 16 of 16 digits, with
+// bit n - 1 for signal n. No list means no.
+let has_usual_signals : u32 -> bool :=
+  | _ -> (
+    let list := waiting_records 1024;
+    let file := host_open (0, 0, "/proc/self/status\x00");
+    match host_failed file with
+      | true  -> false
+      | false -> (
+        let n := host_read (file, 0, 8192, list);
+        let _ := host_close file;
+        match host_failed n with
+          | true  -> false
+          | false -> passes_lines list 0 n 0
+      )
+  )
+
+let passes_lines : bytes -> u32 -> u32 -> u32 -> bool :=
+  | list i end found -> match i + 24 < end with
+    | false -> found = 3
+    | true  -> match tells_mask list i with
+      | false -> passes_lines list (line_behind list i end) end found
+      | true  -> match get (list, i + 23) - 48 with
+        | last when hex_bit last 2 -> false
+        | _ when hex_bit (get (list, i + 20) - 48) 4 -> false
+        | _ -> passes_lines list (i + 25) end (found + 1)
+
+// Whether a line starts with SigB, SigI or SigC.
+let tells_mask : bytes -> u32 -> bool :=
+  | list i -> match word_at list i - 1114073427 with
+    | 0         -> true
+    | 117440512 -> true
+    | 16777216  -> true
+    | _         -> false
+
+let line_behind : bytes -> u32 -> u32 -> u32 :=
+  | list i end -> match i < end with
+    | false -> end
+    | true  -> match get (list, i) with
+      | 10 -> i + 1
+      | _  -> line_behind list (i + 1) end
+
+// Whether a digit in base 16, less 48, has the bit.
+let hex_bit : u32 -> u32 -> bool :=
+  | digit bit -> match digit < 10 with
+    | true  -> 0 < digit / bit % 2
+    | false -> 0 < (digit - 39) / bit % 2
+
+// Both signals get their usual action back at once. What came and nobody took is gone then,
+// and what comes from now on ends the program.
+let leave_signals : bytes -> (u32, u32) :=
+  | m -> (
+    let _ := match word_at m signals_on with
+      | 0 -> 0
+      | _ -> (
+        let _ := gather_signals m;
+        let _ := set_word m signals_on   0;
+        let _ := set_word m signals_kept 0;
+        host_signal (4, 0)
+      );
+    (0, 0)
+  )
+
+// A program that starts has the signals as if this one did not listen.
+let pass_signals : bytes -> u32 :=
+  | m -> match word_at m signals_on with
+    | 0 -> 0
+    | _ -> host_signal (4, 0)
+
+// Take one batch. The system keeps one signal of each kind and gives SIGINT first.
+let gather_signals : bytes -> u32 :=
+  | m -> match word_at m signals_on with
+    | 0 -> 0
+    | _ when 0 < word_at m machine_away -> 0
+    | _ -> match keep_signal m (host_signal (5, 0)) with
+      | 0 -> 0
+      | _ -> (
+        let _ := keep_signal m (host_signal (5, 0));
+        wake_listener m (word_at m machine_loop_base)
+      )
+
+// Another signal of a kind that waits already changes nothing.
+let keep_signal : bytes -> u32 -> u32 :=
+  | m signal -> (
+    let kept := word_at m signals_kept;
+    let _    := match true with
+      | _ when signal = 0          -> 0
+      | _ when kept = 0            -> set_word m signals_kept signal
+      | _ when kept % 256 = signal -> 0
+      | _ when 255 < kept          -> 0
+      | _                          -> set_word m signals_kept (kept + 256 * signal);
+    signal
+  )
+
+// The one task that waits for a signal may look again. What it waits for shows nothing any
+// more, since the batch is taken.
+let wake_listener : bytes -> u32 -> u32 :=
+  | m request -> match request with
+    | 0 -> 0
+    | _ -> (
+      let next := block_word m request 4;
+      match block_word m request 5 with
+        | 12 when 0 < block_word m request 6 -> 1 + 0 * end_wait m request
+        | _                                  -> wake_listener m next
+    )
+
+// Whether the request has its answer now. Without one it waits, and a signal that comes
+// before the wait stands is taken at once.
+let signal_ready : bytes -> u32 -> u32 :=
+  | m request -> (
+    let _    := gather_signals m;
+    let kept := word_at m signals_kept;
+    match kept with
+      | _ when word_at m signals_on = 0 -> settle_net m request (0 - 22)
+      | 0 -> wait_signal m request
+      | _ -> (
+        let _ := set_word m signals_kept (kept / 256);
+        settle_net m request (kept % 256)
+      )
+  )
+
+let wait_signal : bytes -> u32 -> u32 :=
+  | m request -> (
+    let file := host_signal (6, 0);
+    match file with
+      | 0 -> settle_net m request (0 - 24)
+      | _ -> (
+        let _ := begin_wait m request file;
+        let _ := gather_signals m;
+        match word_at m signals_kept with
+          | 0 -> 0
+          | _ -> signal_ready m request
+      )
+  )

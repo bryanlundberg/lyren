@@ -1,0 +1,66 @@
+// A wait that loses a race takes nothing. What comes meanwhile stays, once for each kind and
+// the older one first, and a listener inside of another one is refused.
+let env.core.(
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, mut),
+  result.(err, ok, result),
+  task.(async, future, race),
+  text.(str, string),
+)
+let env.std.(
+  host.(io_error, tool, with_argument),
+  process, process.signal,
+  time.(duration),
+)
+
+// This program is the parent of the shell.
+let sent : string -> () / async, process, alloc, fail oom :=
+  | name -> (
+    let shell := tool "sh" |> with_argument "-c";
+    let _     := process.run (shell |> with_argument "kill -${name} $PPID");
+    ()
+  )
+
+let told : result signal.event io_error -> str :=
+  | ok signal.interrupt -> "interrupt"
+  | ok signal.terminate -> "terminate"
+  | err _               -> "failed"
+
+let pause : () -> () / async :=
+  | () -> process.sleep (duration (nanoseconds := 20000000,))
+
+let run :=
+  | (s : mut signal.listener) -> (
+    let first := future (
+      let _ := signal.next s;
+      "signal"
+    );
+    let late := future (
+      pause ();
+      "time"
+    );
+    log (race (first, late)).await;
+    sent "TERM";
+    sent "TERM";
+    pause ();
+    sent "INT";
+    log (told (signal.next s));
+    log (told (signal.next s));
+
+    // Nothing is left of the second SIGTERM.
+    let third := future (told (signal.next s));
+    let other := future (
+      pause ();
+      "no other"
+    );
+    log (race (third, other)).await;
+    match signal.listen (| _ -> log "never") with
+      | err signal.busy -> log "busy"
+      | _               -> log "wrong"
+  )
+
+let main :=
+  | () -> match signal.listen run with
+    | ok _  -> log "returned"
+    | err _ -> log "refused"

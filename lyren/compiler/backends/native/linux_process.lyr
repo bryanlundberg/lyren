@@ -496,7 +496,14 @@ let linux_routines : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when slot = end -> (
       let report := base + end * linux_slot b;
       let _      := elf_pad (code_report b report) (linux_slot b);
-      elf_fail 0
+      match end < 37 with
+        | true  -> elf_fail 0
+        | false -> (
+          // The rest of host_signal goes back as each routine does.
+          let rest := report + linux_slot b;
+          let back := base + 7 * linux_slot b + 96;
+          elf_pad (linux_signal_rest b (back - rest)) (linux_slot b)
+        )
     )
     | 7 -> (
       let at := base + 7 * linux_slot b;
@@ -540,7 +547,11 @@ let linux_routines : bytes -> u32 -> u32 -> u32 -> u32 :=
         | 27             -> linux_identity b
         | 28             -> linux_start    b
         | 29             -> linux_prepare (base + slot * room) (end = 50)
-        | _              -> linux_file_routine b (number - 36);
+        | 48 -> (
+          let rest := base + (end + 1) * room;
+          linux_signal b (base + slot * room + enter) rest
+        )
+        | _  -> linux_file_routine b (number - 36);
       // Restore rsp before the way back.
       let leave   := elf_three 76 137 204;
       let used    := enter + code + leave + 5;
@@ -608,19 +619,26 @@ let linux_places : bytes -> u32 -> u32 -> u32 -> u32 :=
       linux_places b (p + 4) (at + linux_slot b) (left - 1)
     )
 
+// The report follows the routines. From LRP8 on the rest of host_signal comes last.
+let linux_slots : u32 -> u32 :=
+  | routines -> match routines < 37 with
+    | true  -> routines + 1
+    | false -> routines + 2
+
 let linux_program : bytes -> u32 -> u32 -> u32 :=
   | b count routines -> (
     let end    := code_plan b count;
     let blocks := elf_read_word b code_blocks;
     let base   := elf_block blocks;
     let _      := linux_places b (code_places + 4 * count) base routines;
-    let _ := code_header (code_mib b) (blocks + (routines + 1) * linux_slot b / 64);
-    let _ := code_exits b (base + routines * linux_slot b);
-    let _ := code_frame_routines b;
-    let _ := linux_runtime b;
-    let _ := code_begin b;
-    let _ := linux_first b (base + (routines - 1) * linux_slot b);
-    let _ := code_program b count end;
+    let behind := linux_slots routines * linux_slot b / 64;
+    let _      := code_header (code_mib b) (blocks + behind);
+    let _      := code_exits b (base + routines * linux_slot b);
+    let _      := code_frame_routines b;
+    let _      := linux_runtime b;
+    let _      := code_begin b;
+    let _      := linux_first b (base + (routines - 1) * linux_slot b);
+    let _      := code_program b count end;
     linux_routines b 0 base routines
   )
 

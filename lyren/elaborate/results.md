@@ -396,8 +396,8 @@ return can still use a field restored after the pause. See the
 [scoped field](../../tests/soundness/ownership/cancel_scoped_field_twin.lyr)
 and [nested cleanup](../../tests/soundness/ownership/cancel_field_refill_twin.lyr).
 
-There is a simpler case for closing a descriptor. A direct `drop_peer n`
-or `close_file n` on an immutable local `u32` needs only a copy of the
+There is a simpler case for closing a descriptor. A direct `drop_peer n`,
+`close_file n` or `watch_signals n` on an immutable local `u32` needs only a copy of the
 number. The checker resolves the operation, checks the call and charges
 its effect to the enclosing row. The rest keeps its entire row, even when
 only a callback knows which failures it can raise. The host closes

@@ -22,6 +22,7 @@ let lower_operation : bytes -> bytes -> u32 -> (u32, u32) :=
 // Whether the task that calls the operation pauses there, and for what.
 let turn_of : u32 -> (bool, turn_kind) :=
   | code -> match code with
+    | 193 -> (true, waits_signal)
     | 195 -> (true, waits_find)
     | 227 -> (true, waits_turn)
     | 228 -> (true, waits_time)
@@ -42,7 +43,7 @@ let note_host : bytes -> host_operation -> u32 :=
   | g asked -> match asks_rest g with
     | true  -> store_word g generate_asks 1
     | false -> match asked with
-      | op_pair_peers -> (
+      | op_pair_peers    -> (
         // Even a single worker needs the shared store for complete messages.
         let _ := match true with
           | _ when load_word g generate_call_rooms = 0 -> 0
@@ -51,11 +52,15 @@ let note_host : bytes -> host_operation -> u32 :=
           | _                                                 -> 0;
         store_word g generate_asks 1
       )
-      | op_take_text  -> note_poll_import g
-      | op_pour_file  -> note_poll_import g
-      | op_pass_text  -> note_poll_import g
-      | op_pass_file  -> note_poll_import g
-      | _             -> store_word g generate_asks 1
+      | op_watch_signals -> (
+        let _ := note_signals g;
+        store_word g generate_asks 1
+      )
+      | op_take_text     -> note_poll_import g
+      | op_pour_file     -> note_poll_import g
+      | op_pass_text     -> note_poll_import g
+      | op_pass_file     -> note_poll_import g
+      | _                -> store_word g generate_asks 1
 
 let note_poll_import : bytes -> u32 :=
   | g -> match load_word g generate_asks with
@@ -68,8 +73,15 @@ let note_asked : bytes -> u32 -> u32 :=
       | true  -> note_poll_import g
       | false -> store_word g generate_asks 1;
     let _ := note_awaited g;
-    set_pause_register g register 1
+    match pause_register g register with
+      | 0 -> set_pause_register g register 1
+      | _ -> 0
   )
+
+// 2 in the register of connections stands for a program that listens for signals, whose
+// requests go the same way. See emit_signal_driver.
+let note_signals : bytes -> u32 :=
+  | g -> set_pause_register g net_register 2
 
 let lower_asked : bytes -> bytes -> u32 -> host_operation -> u32 -> (u32, u32) :=
   | g b head asked at -> (
@@ -260,6 +272,8 @@ let host_call : host_operation -> (bytes, host_answer) :=
     | op_argument      -> ("host_argument m", returns_argument)
     | op_pour_input    -> ("host_pour_input m", returns_word)
     | op_pour_file     -> ("host_pour_file m",  returns_word)
+    | op_watch_signals -> ("host_watch_signals m", returns_unit)
+    | op_take_signal   -> ("", returns_word)
     | op_take_variable -> ("host_variable m", returns_string)
     | op_find_host     -> ("", returns_string)
     | op_open_file     -> ("host_open_file m", returns_word)
