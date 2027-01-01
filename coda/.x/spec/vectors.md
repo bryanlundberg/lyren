@@ -47,6 +47,7 @@ whose lanes have only ones or only zeros. It has no type of its own.
 | `vselect m, v, w` | `v128` | Each bit from v where m has 1, else from w | |
 | `vbits.L v` | `i32` | Bit i is the highest bit of lane i; all bits above the lane count are 0 | all |
 | `ld128 [a]`, `st128 [a], v` | `v128`, none | 16 bytes of flat memory, at any address | |
+| `sha256_two x, y, k` `sha256_abcd` `sha256_efgh` `sha256_next`, `sha256_mix x, y` | `v128` | A [step of SHA-256](../../graph/vectors.md#steps-of-sha-256). Only in a function that needs `x64.sha` or `aarch64.sha2` | |
 
 - `ld` and `st` of [owned memory](instructions.md#6-owned-memory) take `v128` as their `W` too.
 - The two memory forms are actions. All others move freely.

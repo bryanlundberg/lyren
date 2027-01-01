@@ -1,0 +1,95 @@
+// The steps of SHA-256 that processors have, as FIPS 180-4 defines them. A vector has four
+// words of 32 bits. The state is a to h, and W are the words of the message. Lane 0 stands
+// first here.
+//
+//   sha256_two   (h, g, d, c), (f, e, b, a), k   (f, e, b, a) two rounds later. Lanes 0 and 1
+//                                                of k are W + K
+//   sha256_abcd  (a, b, c, d), (e, f, g, h), k   (a, b, c, d) four rounds later
+//   sha256_efgh  (e, f, g, h), (a, b, c, d), k   (e, f, g, h) four rounds later
+//   sha256_mix   W0 to W3, W4 to W7              W[i] + s0(W[i + 1])
+//   sha256_next  that, W8 to W11, W12 to W15     W16 to W19
+//
+// The first one is how x86-64 computes, and the next two are aarch64. Both have the others.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.number
+
+let env.package.graph.state
+
+// The place of 32 bits of a vector in a frame.
+let {pub} word : u32 -> u32 -> u32 :=
+  | at k -> match k with
+    | _ when k < 2 -> at + 4 * k
+    | _            -> at + 4 * k - 8 + state.above
+
+let of : bytes -> u32 -> u32 -> u32 :=
+  | b at k -> word at k |> cells.load4 b
+
+let {pub} compute : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op x y z to -> match op with
+    | 192 ->
+      rounds b op z to 0 (of b y 3) (of b y 2) (of b x 3) (of b x 2)
+        (of b y 1) (of b y 0) (of b x 1) (of b x 0)
+    | 193 -> four b op z to x y
+    | 194 -> four b op z to y x
+    | 195 -> (
+      give b to
+        (of b x 0 + small (of b x 1) 128 262144 8)
+        (of b x 1 + small (of b x 2) 128 262144 8)
+        (of b x 2 + small (of b x 3) 128 262144 8)
+        (of b x 3 + small (of b y 0) 128 262144 8)
+    )
+    | _   -> (
+      let first  := of b x 0 + of b y 1 + small (of b z 2) 131072 524288 1024;
+      let second := of b x 1 + of b y 2 + small (of b z 3) 131072 524288 1024;
+      let third  := of b x 2 + of b y 3 + small first  131072 524288 1024;
+      let fourth := of b x 3 + of b z 0 + small second 131072 524288 1024;
+      give b to first second third fourth
+    )
+
+let give : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b to p q r s -> (
+    let _ := cells.store4 b (word to 0) p;
+    let _ := cells.store4 b (word to 1) q;
+    let _ := cells.store4 b (word to 2) r;
+    cells.store4 b (word to 3) s
+  )
+
+let four : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op z to x y ->
+    rounds b op z to 0 (of b x 0) (of b x 1) (of b x 2) (of b x 3)
+      (of b y 0) (of b y 1) (of b y 2) (of b y 3)
+
+// Round i and those behind it. The state comes as a to h.
+let rounds :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 -> u32 -> u32 :=
+  | b op z to i p q r s t u v w -> match op with
+    | 192 when i = 2 -> give b to u t q p
+    | 193 when i = 4 -> give b to p q r s
+    | 194 when i = 4 -> give b to t u v w
+    | _ -> (
+      let chosen := number.common t u + number.common (4294967295 - t) v;
+      let both   := number.common p q;
+      let most   := both + number.common (p + q - 2 * both) r;
+      let first  := w + large t 64 2048 33554432 + chosen + of b z i;
+      let second := large p 4 8192 4194304 + most;
+      rounds b op z to (i + 1) (first + second) p q r (s + first) t u v
+    )
+
+// The places go down by the exponents of these powers of two. The first two come back at the
+// top, and so does the third one of `large`.
+let large : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | x i j k -> apart (apart (turn x i) (turn x j)) (turn x k)
+
+let small : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | x i j k -> apart (apart (turn x i) (turn x j)) (x / k)
+
+let turn : u32 -> u32 -> u32 :=
+  | x power -> x / power + x * (2147483648 / power * 2)
+
+// The bits that only one of them has.
+let apart : u32 -> u32 -> u32 :=
+  | x y -> x + y - 2 * number.common x y

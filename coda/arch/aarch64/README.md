@@ -164,6 +164,7 @@ can split one product across two shifted additions or subtractions.
 | Variable shift | `dup` shift count (negated for right shifts) + `ushl`/`sshl` |
 | `vbits` | `ushr`, up to 3 `usra` reductions per half, and sum |
 | `shuffle` | `zip`/`uzp`/`trn`/`ext`/`rev16`/`rev32`/`rev64`/`dup` or `rev64` + `ext` for four reversed words; else 4-byte lane moves from dominant source; else `tbl` ([shuffles.lyr](shuffles.lyr)) |
+| [Steps of SHA-256](../../graph/features.md#steps-of-sha-256) | `sha256h`, `sha256h2`, `sha256su0`, `sha256su1` ([hashing.lyr](hashing.lyr)). Linux answers `mrs x, id_aa64isar0_el1` at the start of a program that asks |
 
 Consecutive variable shifts of the same kind and shape reuse the signed
 counts in `v31` when they read the same SSA count. This includes a wide
@@ -663,7 +664,7 @@ Entry programs live in [targets](../../targets/README.md#programs).
 | [bit_counts.lyr](../../machine/bit_counts.lyr) | [Leading zeros](../../../tests/compiler/coda/graph/modules/leading.coda) of a 64-bit word with `clz`, including 64 for zero, and [trailing zeros](../../../tests/compiler/coda/graph/modules/trailing.coda) of either width with `rbit` and `clz` |
 | [zeros.lyr](zeros.lyr), [scales.lyr](scales.lyr), [population.lyr](population.lyr) | [Bit counts](../../../tests/compiler/coda/graph/modules/populations.coda) with `cnt.8b` and `addv.8b`, `extend_u` elision, shifted ops, signed comparisons, [carries](../../../tests/compiler/coda/graph/modules/carry_words.coda), [rotations](../../machine/rotations.lyr) |
 | [alike.lyr](alike.lyr), [behind.lyr](behind.lyr), [early.lyr](early.lyr) | Literal reuse, post-function 64-bit pools, loop literal hoisting |
-| [modes.lyr](modes.lyr), [wides.lyr](wides.lyr), [packed.lyr](packed.lyr), [floats.lyr](floats.lyr), [ends.lyr](ends.lyr), [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr) | `fpcr` detection, float/vector moves, SIMD and shuffle lowering; a float is not reloaded from the slot just stored |
+| [modes.lyr](modes.lyr), [wides.lyr](wides.lyr), [packed.lyr](packed.lyr), [floats.lyr](floats.lyr), [ends.lyr](ends.lyr), [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr), [hashing.lyr](hashing.lyr), [processor.lyr](processor.lyr) | `fpcr` detection, float/vector moves, SIMD and shuffle lowering; a float is not reloaded from the slot just stored |
 | [atomics.lyr](atomics.lyr), [references.lyr](references.lyr) | [Atomic forms](#atomic-forms), function addresses, indirect calls/tail calls |
 | [access.lyr](access.lyr), [outside.lyr](outside.lyr), [faults.lyr](faults.lyr), [covers.lyr](covers.lyr), [ranges.lyr](ranges.lyr), [few.lyr](few.lyr) | Loads/stores, [out-of-bounds](outside.md) faults, checks that a later access covers, `copy`/`fill` routines, inline copies of a few bytes |
 | [charges.lyr](charges.lyr), [debts.lyr](debts.lyr) | Units/room, deferred debt payments, and trap exit |

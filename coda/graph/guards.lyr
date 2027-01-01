@@ -1,7 +1,8 @@
 // The guard of functions that need a feature of the processor. A block may name one only
 // where each of its features is known: the function at hand needs it too, or a switch on
 // `feature` comes before the block and only its edge for 1 leads there. So nothing runs an
-// instruction that the processor does not have.
+// instruction that the processor does not have. A step of SHA-256 only stands in
+// a function that needs the processor for it, so a pass can move it like any other value.
 //
 // Few functions name such a function. check.lyr notes that one does, and this goes over it
 // once more when all its values have their types.
@@ -37,6 +38,10 @@ let {pub} note : bytes -> u32 -> u32 :=
   | b f -> match names.needs b f with
     | 0 -> 0
     | _ -> put (b, places.guarded, 1)
+
+// The same for an instruction that only some processors have.
+let {pub} note_step : bytes -> u32 :=
+  | b -> put (b, places.guarded, 1)
 
 // Where a function names another one that it has no guard for, or 0 if it does not. The
 // function has so many blocks and values.
@@ -152,8 +157,9 @@ let look : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when n = count -> 0
     | _ -> (
       let from := flow.start b n |> code.after_list b;
-      let set  := names.needs b owner |> features.union (get (b, known + n));
-      let at   := look_from b set from (flow.ending b n);
+      let own  := names.needs b owner;
+      let set  := features.union own (get (b, known + n));
+      let at   := look_from b own set from (flow.ending b n);
       match at with
         | 0 -> look b owner (n + 1) count
         | _ -> (
@@ -162,22 +168,19 @@ let look : bytes -> u32 -> u32 -> u32 -> u32 :=
         )
     )
 
-let look_from : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b set at last -> (
-    let open := code.next_open b at;
-    match open with
-      | _ when is_unguarded b set open -> open
-      | _                              -> go_on b set open last
-  )
+let look_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b own set at last -> match at with
+    | _ when is_unguarded b own set at -> at
+    | _ when at = last                 -> 0
+    | _                                -> look_from b own set (code.after b at) last
 
-let go_on : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b set open last -> match open with
-    | _ when open = last -> 0
-    | _                  -> look_from b set (code.after b open) last
-
-let is_unguarded : bytes -> u32 -> u32 -> bool :=
-  | b set at -> match names_one b at with
-    | false -> false
+let is_unguarded : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b own set at -> match names_one b at with
+    | false -> match code.operation b at with
+      | op when words.is_hashing op -> match features.allow_step own op with
+        | true  -> false
+        | false -> true
+      | _                           -> false
     | true  -> match cells.load b (at + 2) |> names.needs b |> features.covers set with
       | true  -> false
       | false -> true

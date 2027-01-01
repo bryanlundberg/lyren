@@ -1,0 +1,67 @@
+// A shuffle behind others that gives back a vector as it was. A program that hands the two
+// halves of something on in the order of their words, and a processor that wants them in
+// another one, leave such pairs: one that arranges the words and one that undoes it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.lanes
+
+let env.package.graph.stand
+
+// What `vector_of` gives for a shuffle that makes something new.
+let {pub} nothing := 65535
+
+// The value whose sixteen bytes the shuffle at a place gives in their order, or nothing. It
+// looks behind at most two shuffles in front of this one.
+let {pub} vector_of : bytes -> u32 -> u32 :=
+  | b at -> match at_depth b at 0 with
+    | 65535 -> match at_depth b at 1 with
+      | 65535 -> at_depth b at 2
+      | v     -> v
+    | v     -> v
+
+let at_depth : bytes -> u32 -> u32 -> u32 :=
+  | b at depth -> (
+    let (v, _) := origin b at depth 0;
+    match all_from b at depth v 0 with
+      | true  -> v
+      | false -> nothing
+  )
+
+let all_from : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at depth v n -> match n with
+    | 16 -> true
+    | _  -> (
+      let (w, k) := origin b at depth n;
+      match w = v with
+        | false -> false
+        | true  -> match k = n with
+          | true  -> all_from b at depth v (n + 1)
+          | false -> false
+    )
+
+// Where byte n of the shuffle comes from: a value and the number of a byte in it.
+let origin : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at depth n -> (
+    let k    := get (b, at + 2 + n);
+    let from := cells.load b (at + 18 + k / 16 * 2) |> stand.resolve b;
+    match depth with
+      | 0 -> (from, k % 16)
+      | _ -> match maker b from with
+        | 0     -> (from, k % 16)
+        | there -> origin b there (depth - 1) (k % 16)
+  )
+
+// The place of the shuffle that defines a value, or 0.
+let maker : bytes -> u32 -> u32 :=
+  | b v -> match stand.meaning_of v with
+    | stand.known -> 0
+    | stand.other_value -> match stand.definition b v with
+      | 0  -> 0
+      | at -> match code.operation b at with
+        | op when op = lanes.shuffle_word -> at
+        | _                               -> 0

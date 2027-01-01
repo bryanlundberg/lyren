@@ -30,7 +30,7 @@ Names follow Lyren `<processor>_<system>` ([chapter 35][l35t], [`coda/targets`][
 
 ### 1.3 Features of the processor
 
-Unknown or unrequested features are refused. Runtime dispatch uses [`feature`](vectors.md#4-processor-features) (only `x86_64.avx2` exists [so far](../../graph/features.md); no target promises one yet): `sse2` (baseline for section 4), `fma`+`avx` (`vfmadd` for `fma`/`fmuladd`), `sse4.1` (rounding), `bmi2` (non-`cl` shifts), `popcnt`/`lzcnt`/`bmi1` (future [bit-count forms](instructions.md#12-open-points)), `cx16` (unused now, no 16-byte atomic), `sse3`/`ssse3`/`sse4.2`/`avx`/`avx2`/`avx512f`/`avx512bw`/`avx512dq`/`avx512vl` ([vectors](vectors.md#5-lowering)).
+Unknown or unrequested features are refused. Runtime dispatch uses [`feature`](vectors.md#4-processor-features) (`x64.avx2`, `x64.sha` and `aarch64.sha2` exist [so far](../../graph/features.md); no target promises one yet): `sse2` (baseline for section 4), `fma`+`avx` (`vfmadd` for `fma`/`fmuladd`), `sse4.1` (rounding), `bmi2` (non-`cl` shifts), `popcnt`/`lzcnt`/`bmi1` (future [bit-count forms](instructions.md#12-open-points)), `cx16` (unused now, no 16-byte atomic), `sse3`/`ssse3`/`sse4.2`/`avx`/`avx2`/`avx512f`/`avx512bw`/`avx512dq`/`avx512vl` ([vectors](vectors.md#5-lowering)).
 
 ## 2. Internal Coda convention (v1)
 

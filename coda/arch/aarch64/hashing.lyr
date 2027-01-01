@@ -1,0 +1,49 @@
+// The steps of SHA-256 on aarch64. Each is one instruction that changes its first operand, so
+// a result that would take the place of another operand comes about in a spare register.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.arch.encoder
+
+let env.package.arch.packed
+
+let env.package.arch.wides
+
+let first  := wides.first
+
+let second := wides.second
+
+let third  := wides.third
+
+// `sha256h`, `sha256h2`, `sha256su0` and `sha256su1`. The numbers of the operations are
+// those of lanes.lyr.
+let {pub} step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op x y z d to -> match op with
+    | 193 -> three b 1577074688 x y z d to
+    | 194 -> three b 1577078784 x y z d to
+    | 195 -> (
+      let (r, next) := wides.bring b x third to |> wides.in_register b y second;
+      packed.on_one b 1579689984 third r next |> packed.copy b d third
+    )
+    | 196 -> three b 1577082880 x y z d to
+    // That of x86-64 stands in functions that never run here: `brk #0`.
+    | _   -> encoder.word b 3558866944 to
+
+let three : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op x y z d to -> (
+    let (r, then) := wides.in_register b y first  to;
+    let (s, next) := wides.in_register b z second then;
+    match is_apart d r s with
+      | true  -> wides.bring b x d next |> packed.compute b op d r s
+      | false ->
+        wides.bring b x third next
+          |> packed.compute b op third r s
+          |> packed.copy b d third
+  )
+
+// The first spare register is the target of a result without one, and may have an operand.
+let is_apart : u32 -> u32 -> u32 -> bool :=
+  | d r s -> match d with
+    | _ when d = r -> false
+    | _ when d = s -> false
+    | _            -> true

@@ -42,13 +42,31 @@ Shapes `L`: `i8` (16), `i16` (8), `i32` (4) use `i32` scalars (zero-extended on 
 
 Each lane matches [scalar semantics](README.md#instructions) and [canonical NaN](floats.md#instructions). Functions, blocks, and [references](references.md) allow `v128`; exports and [imports](imports.md) forbid it (`T4` invalid shape or vector import; `T5`/`D6` bad lane/byte/shape; `G2` type mismatch; `G13@exports.NAME` vector export).
 
+## Steps of SHA-256
+
+Processors have instructions for parts of [FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final).
+Here they have the same meaning on every machine, and [hashing.lyr](hashing.lyr) computes them. Only a
+function for [such a processor](features.md#steps-of-sha-256) may have one. `a` to `h` are
+the words of the state, `W` those of the message, and lane 0 stands first:
+
+| Instruction | Inputs | Result |
+| --- | --- | --- |
+| `sha256_two x, y, k` | `(h, g, d, c)`, `(f, e, b, a)`, `W + K` of two rounds in lanes 0 and 1 | `(f, e, b, a)` two rounds later. `y` is `(h, g, d, c)` then |
+| `sha256_abcd x, y, k` | `(a, b, c, d)`, `(e, f, g, h)`, `W + K` of four rounds | `(a, b, c, d)` four rounds later |
+| `sha256_efgh x, y, k` | `(e, f, g, h)`, `(a, b, c, d)`, the same | `(e, f, g, h)` four rounds later |
+| `sha256_mix x, y` | `W0` to `W3`, `W4` to `W7` | `W[i] + σ0(W[i + 1])` for `i` from 0 to 3 |
+| `sha256_next x, y, z` | What `sha256_mix` gives, `W8` to `W11`, `W12` to `W15` | `W16` to `W19` |
+
+[sha256.coda](../../tests/compiler/coda/graph/modules/sha256.coda) has a whole block for both kinds of
+processors. It adds no constant and no padding by itself: Coda has the steps and no hash.
+
 ## In the interpreter
 
 Frames allocate 8 bytes/value, storing upper vector halves past frame end—reducing the [pages with storage](README.md#run-a-module) by 6 to 202. [vectors.lyr](vectors.lyr) lowers to [number.lyr](number.lyr) and [floats.lyr](floats.lyr) with step costs: `v128`/`ld128`/`st128` = 1; `splat`/`lane`/`set_lane` = 2; `shuffle` = 5; `vand`/`vor`/`vxor` = 9; `vselect` = 13; `vdiv`/`vsqrt` = `1 + 9×lanes`; others = `1 + 3×lanes`.
 
 ## In the passes
 
-`share` CSEs identical vector ops (including shape/lane/shuffle); `dead` removes unused ones; inlining handles them normally; only [`abreast`](#loops-in-lanes) and [`across`](#loops-around-others) introduce vectors (enabled via `all lanes` or `bare lanes`, not plain `all`).
+`fold` removes a shuffle that [undoes](undone.lyr) one or two others. `share` CSEs identical vector ops (including shape/lane/shuffle); `dead` removes unused ones; inlining handles them normally; only [`abreast`](#loops-in-lanes) and [`across`](#loops-around-others) introduce vectors (enabled via `all lanes` or `bare lanes`, not plain `all`).
 
 ### Straight-line packs
 

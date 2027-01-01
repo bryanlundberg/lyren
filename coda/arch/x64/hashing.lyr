@@ -1,0 +1,109 @@
+// The steps of SHA-256 on x86-64. Only a function that needs `x64.sha` has them, and such a
+// processor has SSSE3 and SSE4.1 too. None of these instructions has the form of AVX, so the
+// whole function keeps to the old one, see lower.lyr.
+//
+// Each changes its first operand. So the result comes about in xmm15, which no value has.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.arch.encoder
+
+let env.package.arch.layout
+
+let env.package.arch.literals
+
+let env.package.arch.packed
+
+let env.package.arch.wides
+
+let first  := wides.first
+
+let second := wides.second
+
+// The opcodes in the list behind 0f 38, where the first two have no byte 102 in front.
+let two_rounds := 203
+
+let mix        := 204
+
+let next_words := 205
+
+let choose     := 0
+
+// The numbers of the operations are those of lanes.lyr.
+let {pub} step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op x y z d to -> match op with
+    | 192 -> rounds b x y z d to
+    | 195 -> (
+      let (r, next) := wides.bring b x second to |> wides.in_register b y first;
+      listed b mix second r next |> packed.copy b d second
+    )
+    | 196 -> (
+      let (r, next) := wides.bring b z second to |> wides.in_register b y first;
+      let (s, more) := aligned b second r 4 next |> wides.in_register b x first;
+      let (q, last) := added b second s more |> wides.in_register b z first;
+      listed b next_words second q last |> packed.copy b d second
+    )
+    // The steps of aarch64 stand in functions that never run here: `ud2`.
+    | _   -> encoder.byte b 15 to |> encoder.byte b 11
+
+// `sha256rnds2 x, y` reads the words of the message in xmm0. A value that lives there goes
+// aside meanwhile, unless it is those words.
+let rounds : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y z d to -> (
+    let (r, next) := wides.bring b x second to |> wides.in_register b y first;
+    match wides.register b z with
+      | 0 -> listed b two_rounds second r next |> packed.copy b d second
+      | _ -> match r with
+        | 14 ->
+          packed.set_out b 0 layout.made_lanes next
+            |> wides.bring b z 0
+            |> listed b two_rounds second first
+            |> packed.take_in b 0 layout.made_lanes
+            |> packed.copy b d second
+        | 0  ->
+          packed.copy b first 0 next
+            |> wides.bring b z 0
+            |> listed b two_rounds second first
+            |> packed.copy b 0 first
+            |> packed.copy b d second
+        | _  ->
+          packed.copy b first 0 next
+            |> wides.bring b z 0
+            |> listed b two_rounds second r
+            |> packed.copy b 0 first
+            |> packed.copy b d second
+  )
+
+// Bring bytes of x into any order with `pshufb`. The list has sixteen bytes at a place of the
+// graph, of which the lowest four bits count.
+let {pub} arrange : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at x d to ->
+    wides.bring b x first to
+      |> literals.bring b at second
+      |> encoder.byte b 102
+      |> listed b choose first second
+      |> packed.copy b d first
+
+// `paddd x, y`.
+let added : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x y to -> encoder.packed b (packed.add + 2) x (encoder.register y) to
+
+// `palignr x, y, n`: the sixteen bytes from byte n of y on, with x above them.
+let aligned : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y n to ->
+    encoder.byte b 102 to |> between b 997903 x y |> encoder.byte b n
+
+let listed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op x y to -> between b (14351 + 65536 * op) x y to
+
+// An instruction on two registers whose opcode takes three bytes, the first one lowest.
+let between : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op x y to -> (
+    let high := x / 8 * 4 + y / 8;
+    let from := match high with
+      | 0 -> to
+      | _ -> encoder.byte b (64 + high) to;
+    encoder.byte b (op % 256) from
+      |> encoder.byte b (op / 256 % 256)
+      |> encoder.byte b (op / 65536)
+      |> encoder.byte b (192 + x % 8 * 8 + y % 8)
+  )

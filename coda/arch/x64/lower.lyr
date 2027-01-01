@@ -1,7 +1,7 @@
 // Lower one function to x86-64.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get)
+let env.s0.mem.(bytes, get, put)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -9,6 +9,8 @@ let env.package.graph.cells
 let env.package.graph.words
 
 let env.package.graph.names
+
+let env.package.graph.features
 
 let env.package.graph.code
 
@@ -170,19 +172,33 @@ let {pub} prepare : bytes -> u32 -> u32 -> needs.outcome :=
       | false -> 0
       | true  -> chains.mark b reached;
     let _ := zeros.function b reached;
-    let _ := match cells.load b at |> names.needs b with
-      | 0 -> pairs.none b
-      | _ -> joins.function b reached;
+    let _ := match is_wide b at with
+      | false -> pairs.none b
+      | true  -> joins.function b reached;
     carried.prepare b at reached wides
+  )
+
+// Whether a function uses AVX2. One that also has the steps of SHA-256 does not, since those
+// only have the old form and a change between the two costs more than it gives.
+let is_wide : bytes -> u32 -> bool :=
+  | b at -> (
+    let set := cells.load b at |> names.needs b;
+    match features.has set features.x64_sha with
+      | true  -> false
+      | false -> features.has set features.x64_avx2
   )
 
 // Write the function at this place, of which so many blocks are reached, and return the
 // place after its code.
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at reached to -> (
-    let _ := match cells.load b at |> names.needs b with
-      | 0 -> encoder.set_coding b 0
-      | _ -> encoder.set_coding b 1;
+    let _ := match is_wide b at with
+      | false -> encoder.set_coding b 0
+      | true  -> encoder.set_coding b 1;
+    let set := cells.load b at |> names.needs b;
+    let _   := match features.has set features.x64_sha with
+      | false -> put (b, tables.hashes, 0)
+      | true  -> put (b, tables.hashes, 1);
     let _    := spots.function b at reached;
     let _    := witness.function b at reached;
     let room := frame.plan b;

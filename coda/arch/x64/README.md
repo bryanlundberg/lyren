@@ -170,9 +170,13 @@ and `pshufd` on every turn. Now `pcmpeqb xmm0, [rip + x]` reads it where it is n
 The literals stay in the loop instead of moving to registers in front of it. A short string
 leaves after one turn and would pay for all of them.
 
+### SHA-256
+
+A function that needs [`x64.sha`](../../graph/features.md#steps-of-sha-256) keeps to the old form, as `sha256rnds2` and the two others have no other one. [hashing.lyr](hashing.lyr) writes them. `sha256rnds2` reads `xmm0`, so what lives there goes to `xmm14` meanwhile. Such a processor has `pshufb`, which then does each shuffle of single bytes of one vector, as for a message in the order of the network.
+
 ### AVX2
 
-Functions requiring [`x86_64.avx2`](../../graph/features.md) emit AVX; others stay SSE2. Modules using `feature` probe once at [startup](cpu.lyr) (`cpuid` leaf 7 + `xgetbv` OS YMM support) and cache the flag (`linked` does too; C libraries return 0).
+Functions requiring [`x86_64.avx2`](../../graph/features.md) emit AVX; others stay SSE2. Modules using `feature` probe once at [startup](cpu.lyr) (`cpuid` leaf 7 + `xgetbv` OS YMM support) and cache the flag (`linked` does too; C libraries return 0). The same start asks for `x64.sha` (leaf 7 bit 29 of `ebx`, and SSSE3 and SSE4.1 of leaf 1).
 
 - **3-operand VEX ([vex.lyr](vex.lyr)):** Eliminates most operand copies and relaxes memory alignment.
 - **256-bit `ymm` pairs ([joins.lyr](joins.lyr), [pairs.lyr](../../machine/pairs.lyr)):** Adjacent vector ops (as from Lyren `simd f32 8`) fuse into one `ymm` op and one register-allocation pair, starting from two loads (even non-adjacent) through all ops except `i8`/`i64` `vmul`, `i64` `vlt_u`, and byte `shuffle`. Operands from literals, `splat`, or loads fill both halves natively; other halves assemble inline only when paired inputs equal or exceed assemblies (except `vsqrt`/`vdiv`). Values crossing edges, calls, or references stay split (e.g., 8-lane loop sums stay 2 `xmm`s). Loads and stores 16 bytes apart are one access, also with the address of the upper half or up to four other word operations between them ([pairs_beside](../../../tests/compiler/coda/graph/modules/pairs_beside.coda)); adjacent 16-byte stores of adjacent loads or of one broadcast/literal also pair directly into 256-bit copies and fills. A loaded pair that only one bitwise operation reads is its operand in the memory ([wide_folds.lyr](wide_folds.lyr)); spilled pairs use adjacent slots written by one 256-bit store (split stores hurt store-forwarding and slowed the plane engine 11–15%).
@@ -444,7 +448,7 @@ Variant lists: [x64_linux.files](../../targets/x64_linux.files), [x64_windows.fi
 | [forms.lyr](forms.lyr), [compute.lyr](compute.lyr), [conditions.lyr](conditions.lyr), [quotients.lyr](quotients.lyr), [products.lyr](products.lyr), [zeros.lyr](zeros.lyr) | Power-of-two rewrites, ALU/cmp, magic division, `rax`/`rcx`/`rdx` + `mul` fusion, `extend_u` elision |
 | [distances.lyr](distances.lyr), [scales.lyr](scales.lyr), [chains.lyr](chains.lyr), [covers.lyr](covers.lyr), [fused.lyr](fused.lyr), [wide_folds.lyr](wide_folds.lyr) | [Addressing distances](#distances), [scaled sums](#scaled-sums)/rotations, [sums with a carry](#sums-of-long-numbers), [access-covered checks](#checks-that-an-access-makes), load fusion |
 | [behind.lyr](behind.lyr), [literals.lyr](literals.lyr), [early.lyr](early.lyr) | [Large literals](#large-literals)/NaN repairs/jump tables behind functions; vector literals; loop float literal hoisting (`flt`/`fle`) |
-| [cpu.lyr](cpu.lyr), [joins.lyr](joins.lyr), [vex.lyr](vex.lyr), [wides.lyr](wides.lyr), [packed.lyr](packed.lyr), [floats.lyr](floats.lyr), [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr) | [AVX2](#avx2) detection, `ymm` pairing, VEX, SSE2/float/vector/shuffle lowering |
+| [cpu.lyr](cpu.lyr), [joins.lyr](joins.lyr), [vex.lyr](vex.lyr), [wides.lyr](wides.lyr), [packed.lyr](packed.lyr), [floats.lyr](floats.lyr), [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr), [hashing.lyr](hashing.lyr) | [AVX2](#avx2) detection, `ymm` pairing, VEX, SSE2/float/vector/shuffle lowering |
 | [references.lyr](references.lyr), [atomics.lyr](atomics.lyr), [actions.lyr](actions.lyr), [ranges.lyr](ranges.lyr) | Indirect calls, [atomics](#atomic-forms), memory/I/O/check/charge actions, `copy`/`fill` |
 | [trail.lyr](trail.lyr), [trail.kept.lyr](trail.kept.lyr) | [Which bytes an instruction became](../../targets/origins.md), for a lowerer that says so |
 | [debts.lyr](debts.lyr), [rooms.lyr](rooms.lyr), [streaks.lyr](streaks.lyr), [bursts.lyr](bursts.lyr), [streams.lyr](streams.lyr) | Deferred units/room, byte streaks, I/O buffers and `send`/`stop` |

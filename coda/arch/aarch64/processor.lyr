@@ -1,0 +1,56 @@
+// What a program finds out about its processor. SHA-256 is the only feature that the code here
+// can use. Each processor of a Mac has it, so a program for macOS does not ask.
+//
+// Linux answers `mrs` for the registers that describe a processor, although only the system
+// could read them itself. That takes a trap, so a program asks once at the start and keeps
+// the answer in a word of its entry frame.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.features
+
+let env.package.machine.bring
+
+let env.package.machine.tables
+
+let env.package.arch.bank
+
+let env.package.arch.encoder
+
+let env.package.system.processors
+
+// The word where a program for macOS has the count of its arguments, see frame.lyr.
+let kept := 12
+
+// Bits 12 to 15 of ID_AA64ISAR0_EL1 are 1 or more if SHA-256 is there:
+//
+//   mrs x, id_aa64isar0_el1 / ubfx w, w, #12, #4 / cmp w, #0 / cset w, ne
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b to -> match get (b, places.needy) with
+    | 0 -> to
+    | _ -> (
+      let x := bank.spare;
+      encoder.word b (3577218560 + x) to
+        |> encoder.word b (1393310720 + 33 * x)
+        |> encoder.word b (1895825439 + 32 * x)
+        |> encoder.word b (446629856  + x)
+        |> encoder.store b x 29 kept
+    )
+
+// The answer for a feature.
+let {pub} feature : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v to -> match tables.spot b v with
+    | 0 -> to
+    | _ -> (
+      let d    := bring.target b v;
+      let next := match cells.load b (at + 2) = features.aarch64_sha2 with
+        | false -> encoder.literal b d 0 0 to
+        | true  -> match processors.have_sha256 with
+          | true  -> encoder.literal b d 1  0    to
+          | false -> encoder.load    b d 29 kept to;
+      bring.keep b v d next
+    )

@@ -3,7 +3,7 @@
 // `FUEL+x86_64.avx2 NAME ARG...`. The line is read before the module, so its parts wait in
 // the tool's own room until the name can be found. The check of the module leaves that part
 // of the room alone.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read)
 let env.s0.mem.(bytes, get, put, size)
@@ -12,6 +12,8 @@ let env.package.graph.places
 let env.package.graph.cells
 
 let env.package.graph.words
+
+let env.package.graph.features
 
 let env.package.graph.text
 
@@ -46,8 +48,9 @@ let {pub} take : bytes -> (u32, u32, u32) :=
       | _  -> (4294967295, after);
     let end := match behind with
       | 43 -> (
-        let _ := put (b, places.features, 1);
-        feature (read 0) 0
+        let k := feature b (read 0) 0;
+        let _ := put (b, places.features, features.add 0 k);
+        32
       )
       | _  -> behind;
     let _ := match end with
@@ -68,15 +71,48 @@ let first : bytes -> u32 :=
       | _  -> malformed 0
     | x  -> x
 
-// The name of the only feature there is, the first one of words.lyr. Return what is behind it.
-let offered := "x86_64.avx2"
+// The names of the features, in the order of words.lyr.
+let offered := "x86_64.avx2 x86_64.sha aarch64.sha2 "
 
-let feature : u32 -> u32 -> u32 :=
-  | x i -> match size offered - i with
-    | 0 -> x
-    | _ -> match get (offered, i) with
-      | _ when x = get (offered, i) -> feature (read 0) (i + 1)
-      | _                           -> malformed 0
+// Read the name of a feature, which waits where that of the function comes later, up to a
+// space. Leave zeros there, which end that one, and return the number of the feature.
+let feature : bytes -> u32 -> u32 -> u32 :=
+  | b x n -> match x with
+    | 32 -> (
+      let k := which b n 0 0;
+      let _ := cells.clear b name (name + n + n % 2);
+      k
+    )
+    | 10 -> malformed 0
+    | _ when n = 96 -> malformed 0
+    | _ -> (
+      let _ := put (b, name + n, x);
+      feature b (read 0) (n + 1)
+    )
+
+let which : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n from k -> match size offered - from with
+    | 0 -> malformed 0
+    | _ -> (
+      let end := behind from;
+      match end - from - 1 = n with
+        | true  -> match is_name b from n with
+          | true  -> k
+          | false -> which b n end (k + 1)
+        | false -> which b n end (k + 1)
+    )
+
+let behind : u32 -> u32 :=
+  | i -> match get (offered, i) with
+    | 32 -> i + 1
+    | _  -> behind (i + 1)
+
+let is_name : bytes -> u32 -> u32 -> bool :=
+  | b from left -> match left with
+    | 0 -> true
+    | _ -> match get (b, name + left - 1) = get (offered, from + left - 1) with
+      | true  -> is_name b from (left - 1)
+      | false -> false
 
 // Digits from x up to a slash, an at sign, a plus, a space or the end of the line, which is returned with
 // their number.

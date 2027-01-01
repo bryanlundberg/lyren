@@ -19,31 +19,52 @@ let env.package.arch.copies
 let env.package.arch.values
 
 // Ask once, before anything else runs, if the module has a function for a feature. All
-// registers but the stack pointer are free then.
+// registers but the stack pointer are free then. A processor whose highest question is below
+// `cpuid` 7 has none of them.
+//
+// SHA-256 is there if `cpuid` 7 has bit 29 of ebx. Such a function also has instructions of
+// SSSE3 and SSE4.1, which are bits 9 and 19 of ecx from `cpuid` 1.
 //
 // AVX2 is there if `cpuid` 7 has bit 5 of ebx. The system also has to keep the upper
 // halves of the registers, which it says in xcr0, and `cpuid` 1 says whether a program can
-// read that: bits 27 and 28 of ecx. A processor before `cpuid` 7 gives no more than 1 for
-// its highest question.
+// read that: bits 27 and 28 of ecx.
 //
 //   xor eax, eax / cpuid / cmp eax, 7 / jb end
-//   mov eax, 1 / cpuid / and ecx, 0x18000000 / cmp ecx, 0x18000000 / jne end
+//   mov eax, 7 / xor ecx, ecx / cpuid / mov r8d, ebx / mov eax, 1 / cpuid
+//   mov eax, ecx / and eax, 0x80200 / cmp eax, 0x80200 / jne next
+//   mov eax, r8d / shr eax, 29 / and eax, 1 / mov [features + 4], eax / next:
+//   and ecx, 0x18000000 / cmp ecx, 0x18000000 / jne end
 //   xor ecx, ecx / xgetbv / and eax, 6 / cmp eax, 6 / jne end
-//   mov eax, 7 / xor ecx, ecx / cpuid / shr ebx, 5 / and ebx, 1
-//   mov [features], ebx / end:
+//   mov eax, r8d / shr eax, 5 / and eax, 1 / mov [features], eax / end:
 let {pub} begin : bytes -> u32 -> u32 :=
   | b to -> match get (b, places.needy) with
     | 0 -> to
-    | _ ->
-      texts.raw b "\x31\xc0\x0f\xa2\x83\xf8\x07\x72\x38" to
-        |> texts.raw b "\xb8\x01\x00\x00\x00\x0f\xa2\x81\xe1\x00\x00\x00\x18"
-        |> texts.raw b "\x81\xf9\x00\x00\x00\x18\x75\x23"
-        |> texts.raw b "\x31\xc9\x0f\x01\xd0\x83\xe0\x06\x83\xf8\x06\x75\x16"
-        |> texts.raw b "\xb8\x07\x00\x00\x00\x31\xc9\x0f\xa2"
-        |> texts.raw b "\xc1\xeb\x05\x83\xe3\x01"
-        |> copies.near b
-        |> encoder.store b 0 3 (encoder.fixed layout.features)
-        |> copies.far b
+    | _ -> (
+      let short := texts.raw b "\x31\xc0\x0f\xa2\x83\xf8\x07" to
+        |> encoder.skip_if b encoder.below;
+      let other := texts.raw b "\xb8\x07\x00\x00\x00\x31\xc9\x0f\xa2\x41\x89\xd8" short
+        |> texts.raw b "\xb8\x01\x00\x00\x00\x0f\xa2\x89\xc8"
+        |> texts.raw b "\x25\x00\x02\x08\x00\x3d\x00\x02\x08\x00"
+        |> encoder.skip_if b encoder.different;
+      let old := texts.raw b "\x44\x89\xc0\xc1\xe8\x1d\x83\xe0\x01" other
+        |> answer b 1
+        |> encoder.land b other
+        |> texts.raw b "\x81\xe1\x00\x00\x00\x18\x81\xf9\x00\x00\x00\x18"
+        |> encoder.skip_if b encoder.different;
+      let kept := texts.raw b "\x31\xc9\x0f\x01\xd0\x83\xe0\x06\x83\xf8\x06" old
+        |> encoder.skip_if b encoder.different;
+      texts.raw b "\x44\x89\xc0\xc1\xe8\x05\x83\xe0\x01" kept
+        |> answer b 0
+        |> encoder.land b kept
+        |> encoder.land b old
+        |> encoder.land b short
+    )
+
+let answer : bytes -> u32 -> u32 -> u32 :=
+  | b k to ->
+    copies.near b to
+      |> encoder.store b 0 encoder.rax (encoder.fixed (layout.features + 4 * k))
+      |> copies.far b
 
 // The answer for a feature.
 let {pub} feature : bytes -> u32 -> u32 -> u32 -> u32 :=

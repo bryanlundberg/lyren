@@ -212,7 +212,9 @@ Every other opcode and subopcode is reserved.
 15 vselect     V V V             16 vbits      L V
 17 load128     V                 18 store128   V V
 19 feature     S                 1A vfmin      L V V
-1B vfmax       L V V
+1B vfmax       L V V             1C sha256_two   V V V
+1D sha256_abcd V V V             1E sha256_efgh  V V V
+1F sha256_mix  V V               20 sha256_next  V V V
 ~~~
 
 The S of `feature` and of needs is a canonical Lyren name as in the
