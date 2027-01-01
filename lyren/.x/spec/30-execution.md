@@ -45,6 +45,50 @@ results, declared failures, cleanup and host observations under matching
 inputs. A limit in an execution tool cannot turn into a source-level
 failure caught by `attempt`.
 
+## Native programs and fuel
+
+Ordinary native programs have **no implicit step limit**. This holds for
+`main`, every worker and cleanup, with or without `diverge`. Emit no fuel
+debits, tests or replenishment on their execution paths. Never derive a
+step allowance from memory size, stack capacity, worker placement or
+the choice of lowering. Keep [resource contracts](31-cost.md),
+cancellation points and host deadlines in force. The absence of a limit
+establishes no progress or termination guarantee.
+
+A tool may bound its own work, including evaluation, replay and an
+explicitly metered test. Keep its accounting unit and bound with the
+request. [Coda interpreter fuel](../../../coda/.x/spec/semantics.md#fuel)
+and an explicit Coda `spend` have separate contracts. Never insert a
+`spend` to carry a compiler limit into a native program.
+
+If any participant exhausts the fuel of a measured execution, stop the
+entire run and report one resource limit. The result is inconclusive.
+No program status, typed failure, cancellation handler or cleanup
+guarantee follows from that stop. Preserve the record of effects already
+committed. Never restart the program. Reclaim all workers before reporting
+completion, even if the caller or a worker is blocked in a channel
+operation. Teardown must require no further guest steps. Use an isolated
+process if needed.
+Refuse a metered run before entry if the host cannot ensure this.
+Ordinary scope exits still follow [structured concurrency](29-concurrency.md).
+
+### Distinguishing runs
+
+* [RUN.PROG.884](../tests/evaluation/programs/effects.lyr) logs `start`
+  once, counts down and catches a declared failure. On a fixed tool trace
+  give it exactly enough fuel to finish, then one unit less. Only the
+  former completes. Stop separately during the countdown. The log then
+  contains only `start`, even under `attempt`.
+* Run a finite countdown past the old linker allowance through each native
+  route with two sufficient memory sizes. Require `start`, `caught` and
+  normal exit once per run. Inspect the loop for fuel accounting. A timeout
+  alone cannot establish its absence.
+* With a [full channel](51-channels.md), exhaust the measured caller while
+  a worker waits to send. Reverse their roles. Require one limit and zero
+  surviving workers in both runs. Without the limit, let the receiver
+  drain the channel and require normal completion. A watchdog firing
+  fails the teardown check.
+
 ## Program entry
 
 A program starts at `main : () -> t / e` of its root module. What `main` still

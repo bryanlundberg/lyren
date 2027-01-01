@@ -520,12 +520,33 @@ compares bytes (objects on macOS; exit `0` if identical, else sizes + exit `1`),
 zero-cost abstractions (e.g. [R122](../../tests/next/rules/evaluation/dictionary.lyr),
 [R177](../../tests/next/rules/products/forwarded.lyr)).
 
-Runtime exits: explicit [exit](../.x/spec/30-execution.md#program-entry) controls status;
-uncaught `main` failure exits `1` (`main failed with oom`); full generator text/call stack
-(~`1,900` small non-tail calls; tail self-calls loop) exits `3`; process-linker fallback
-loops time out at `1,280` billion B0 instructions (exit `1`, `Out of fuel`); direct Coda
-stack overflow exits `2` (`Out of stack`, or `3` past `130,000` calls beside `vec`/array;
-see [Coda system](../../coda/system/README.md#how-a-program-ends)). Generator reports `N38`
+The [full language](../.x/spec/30-execution.md#native-programs-and-fuel)
+requires ordinary native programs to run without fuel checks. This stage
+still differs. Direct Coda and [lifted programs](../generate/program.md#through-coda)
+run without a step limit. The generator's `link` fallback still charges
+[five billion B0 instructions per MiB](../compiler/backends/native/README.md#exhausted-fuel)
+on each thread. At 256 MiB that gives 1,280 billion steps. The caller
+can report `Out of fuel` and then [wait for a worker](../compiler/backends/native/workers.md)
+that needs the caller to read. A diagnostic alone does not establish exit.
+Track [the limit](https://github.com/lyren-lang/lyren/issues/9833)
+and [the blocked join](https://github.com/lyren-lang/lyren/issues/7740)
+separately. Bound reproductions with an external watchdog.
+
+On Linux x86-64, take the source of
+[RUN.PROG.884](../.x/tests/evaluation/programs/effects.lyr) as `unit.lyr`.
+Replace `count 64` with `count 200000000`. Use the [process linker
+recipe](../generate/program.md#packaged-tools) with `printf 'P\030'`
+(16 MiB) and `printf 'P\032'` (64 MiB). The former currently prints
+`start` and runs out of fuel. The latter prints `start`, `caught` and
+`value ()`. The target requires that second result in both runs.
+
+An explicit [exit](../.x/spec/30-execution.md#program-entry) controls status.
+Uncaught `main` failure exits `1` (`main failed with oom`). Process-linker fuel
+exhaustion exits `1` if the caller finishes its joins. A full generator text
+or call stack exits `3` (about `1,900` small non-tail calls, tail self-calls
+loop). Direct Coda stack overflow exits `2` (`Out of stack`) or `3` past
+`130,000` calls beside `vec` or array. See the [Coda system](../../coda/system/README.md#how-a-program-ends).
+The generator reports `N38`
 ([not yet](../generate/README.md#not-yet)) and `N39` ([limits](../generate/limits.md));
 see [hello.lyr](../../tests/next/hello.lyr), [cli/program.lyr](../cli/program.lyr), and
 [generator speed](../generate/program.md#speed).

@@ -153,6 +153,15 @@ host effect, publish an unchecked product or silently interpret a failed
 native build. An optional optimization may retain its last verified input
 under the [optimization contract](32-toolchain.md#optimization-budgets).
 
+Apply the [native fuel rule](30-execution.md#native-programs-and-fuel)
+to full-dialect products from `build`, `run` and `exec` in every profile.
+Direct compilation, generation followed by lifting, and generation
+followed by linking must all preserve it. A route that can only emit
+a metered program is unsupported. Resolve that before publication or
+launch. Never switch routes after entry. Separate instrumented products
+from ordinary ones in [cache identity](34-artifacts.md#query-identity),
+including any accounting policy or bound embedded in the product.
+
 ## Bootstrap exit criteria
 
 Keep the [seed and C0 handoff](32-toolchain.md#distribution-and-trust)
