@@ -1,0 +1,124 @@
+// A pair of vectors that one access loads and one joined bitwise operation reads can be the
+// operand of that operation in the memory:
+//
+//   v = load128 a   w = load128 (a + 16)   x = or u v   y = or t w    ->   vorps ymm, ymm, [a]
+//
+// Only operations on words may stand between them. The operation takes the place of the
+// load, so the address is still there and a fault stays in front of what it was in front
+// of. Its result can have only a register that is free there, too: no vector ends its life
+// between the two but its operands.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.lanes
+
+let env.package.machine.lasts
+
+let env.package.machine.pairs
+
+let env.package.machine.widths.(sixteen)
+
+let env.package.arch.actions
+
+let env.package.arch.compute
+
+let env.package.arch.encoder
+
+let env.package.arch.packed
+
+let env.package.arch.wides
+
+// Return what follows the operation, how many instructions that are and the end of the
+// code. A count of zero leaves the load to the ordinary lowerer.
+let {pub} group : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at stop v i to -> match actions.loads_both b at v with
+    | false -> (at, 0, to)
+    | true  -> (
+      let w := pairs.mate b v;
+      let (high, _) := actions.past_words b (code.after b at) (v + 1) 4;
+      let (use, x)  := actions.past_words b (code.after b high) (w + 1) 4;
+      let op := match use < stop with
+        | true  -> code_of b use
+        | false -> 0;
+      let other := match op with
+        | 0 -> v
+        | _ -> other_of b use v w;
+      let steps := x - v;
+      // lasts.lyr counts from 1, and i instructions stand in front of the load.
+      let place := i + 1 + steps;
+      match true with
+        | _ when other = v               -> (at, 0, to)
+        | _ when opposite_last b v place -> (at, 0, to)
+        | _ when opposite_last b w (place + behind b use) -> (at, 0, to)
+        | _ when opposite_lower b x       -> (at, 0, to)
+        | _ when 15 < wides.above b other -> (at, 0, to)
+        | _ when 15 < wides.above b x     -> (at, 0, to)
+        | _ -> (
+          let ready := wides.before b use x to
+            |> wides.before b (pairs.second b use) (pairs.mate b x);
+          let (from, next) := actions.reach_at b at sixteen ready;
+          let done := encoder.across b 1 op (wides.above b x) (wides.above b other) from next;
+          (code.after b use, steps + 1, words_between b (code.after b at) use (v + 1) w done)
+        )
+    )
+
+// The opcode of a bitwise operation, or 0 for any other.
+let code_of : bytes -> u32 -> u32 :=
+  | b at -> match pairs.is_for_two b at with
+    | false -> 0
+    | true  -> match code.operation b at |> lanes.operation_of with
+      | lanes.vand -> packed.and
+      | lanes.vor  -> packed.or
+      | lanes.vxor -> packed.xor
+      | _          -> 0
+
+// The lower half of the operand beside the loaded pair, or v if the two halves do not stand
+// on one side of both operations.
+let other_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v w -> (
+    let one := code.first_vector b at;
+    let two := pairs.second b at |> code.first_vector b;
+    let (p, q) := match cells.load b one with
+      | x when x = v -> (one + 2, two)
+      | _            -> (one, two + 2);
+    let loaded := one + one + 2 - p;
+    let beside := two + two + 2 - q;
+    let x      := cells.load b p;
+    match true with
+      | _ when 0 < cells.load b loaded - v -> v
+      | _ when 0 < cells.load b q - w      -> v
+      | _ when pairs.is_whole b x (cells.load b beside) -> x
+      | _                                               -> v
+  )
+
+// How many instructions the second of two joined operations stands behind the first one.
+let behind : bytes -> u32 -> u32 :=
+  | b use -> (
+    let (_, count) := pairs.past_literals b (code.after b use) 1;
+    count
+  )
+
+let opposite_last : bytes -> u32 -> u32 -> bool :=
+  | b v i -> match lasts.of b v with
+    | last when last = i -> false
+    | _                  -> true
+
+let opposite_lower : bytes -> u32 -> bool :=
+  | b v -> match pairs.part_of b v with
+    | pairs.lower -> false
+    | _           -> true
+
+// What stands between is for words only, except for the load of the upper half.
+let words_between : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v w to -> match at with
+    | _ when at = stop -> to
+    | _ -> (
+      let next := match v with
+        | _ when v = w -> to
+        | _            -> compute.instruction b at v to;
+      words_between b (code.after b at) stop (v + 1) w next
+    )

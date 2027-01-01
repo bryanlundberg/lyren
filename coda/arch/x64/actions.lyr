@@ -250,10 +250,40 @@ let store_half : bytes -> u32 -> u32 -> u32 -> encoder.place -> u32 -> u32 :=
       | false -> encoder.store_lower b (wides.above b y) target to
       | true  -> encoder.across b 1 packed.store_to (wides.above b y) 0 target to
 
+// Whether a load brings both halves of a register from two places side by side.
+let {pub} loads_both : bytes -> u32 -> u32 -> bool :=
+  | b at v -> match pairs.part_of b v with
+    | pairs.lower -> match wides.above b v < 16 with
+      | true  -> comes_with b at v (distances.of b at)
+      | false -> false
+    | _           -> false
+
 let comes_with : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b at v more -> match pairs.mate b v = v + 1 with
-    | true  -> is_followed b at more
-    | false -> false
+  | b at v more -> (
+    let (next, w) := past_words b (code.after b at) (v + 1) most_between;
+    match pairs.mate b v = w with
+      | true  -> is_followed b at next more
+      | false -> false
+  )
+
+// Most often the address of the upper half is computed between the two accesses. Nothing that
+// only computes a word changes the memory, and the other half has its register already.
+let most_between := 4
+
+let {pub} past_words : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at w left -> match left with
+    | 0 -> (at, w)
+    | _ -> match computes_word b at with
+      | false -> (at, w)
+      | true  -> past_words b (code.after b at) (w + 1) (left - 1)
+
+// A literal, or an operation of i32 or i64 that cannot trap and takes no fixed register.
+let computes_word : bytes -> u32 -> bool :=
+  | b at -> match code.operation b at with
+    | op when op < 4     -> true
+    | op when op - 8 < 3 -> true
+    | 11                 -> cells.load b (at + 4) |> constants.is_known b
+    | _                  -> false
 
 // Whether a value shares its register with another one.
 let is_in_half : bytes -> u32 -> bool :=
@@ -262,17 +292,19 @@ let is_in_half : bytes -> u32 -> bool :=
     | _                         -> wides.above b v < 16
 
 let goes_with : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b at y more -> match cells.load b (code.after b at + 4) = pairs.mate b y with
-      | true  -> is_followed b at more
+  | b at y more -> (
+    let (next, _) := past_words b (code.after b at) 0 most_between;
+    match cells.load b (next + 4) = pairs.mate b y with
+      | true  -> is_followed b at next more
       | false -> false
+  )
 
-// Whether the same access to the sixteen bytes behind these comes next. Then this one does
-// both. The operand is the same with another distance, or a sum that has no distance.
-let is_followed : bytes -> u32 -> u32 -> bool :=
-  | b at more -> (
-    let next := code.after b at;
-    let x    := cells.load b (at   + 2);
-    let y    := cells.load b (next + 2);
+// Whether the access at `next` is the same one to the sixteen bytes behind these. Then this
+// one does both. The operand is the same with another distance, or a sum that has no distance.
+let is_followed : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at next more -> (
+    let x := cells.load b (at   + 2);
+    let y := cells.load b (next + 2);
     match code.operation b next with
       | _ when code.operation b next = code.operation b at -> match x with
         | _ when constants.is_known b x -> false
