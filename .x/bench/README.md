@@ -47,6 +47,8 @@ bottom of 0 to 64 calls, with states of the compiler and with WebAssembly stack 
 small functions of Coda keep their meaning on AArch64.
 [Promise callbacks and Worker startup](wasm_async.md) compares poll, JSPI
 and Workers on the same Lyren programs in Node.
+[Branches that follow a training run](training/README.md) compares the guesses of the lowerer
+with counts, also on inputs of another kind.
 What changed for [containers in place](containers.md) and for programs with
 [other workers](workers.md) stands on pages of their own.
 

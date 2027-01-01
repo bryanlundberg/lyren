@@ -1,0 +1,118 @@
+// lyr build --train and --trained, see coda/machine/training.md. In one of four turns
+// the program takes the arm that stands first. The lowerer guesses nothing there, so the
+// counts give another order of the same code.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+let other_target : bytes := "--trained\tother.counts\t"
+
+let of_run : bytes := "--trained\trun.counts\t"
+
+let training_checks : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let _      := save (join dir (literal "skewed.lyr")) (skewed_program "7");
+    let usual  := trained_build dir driver "" "usual" "";
+    let wanted := command dir (join dir (literal "usual"));
+    // The program says the same and ends in the same way. Its counts are on stderr.
+    let counts := trained_build dir driver "--train\t" "counts" "";
+    let _      := ensure (other_program usual counts) "--train changed nothing.\n";
+    let status := capture_in (join dir (literal "counts")) 0 dir;
+    let _      := ensure (status = 0) "A program that counts has another status.\n";
+    let _      := ensure (same (stream 1) wanted) "Counting changed the output.\n";
+    let told   := stream 2;
+    let _      := ensure (is (slice told 0 16) "coda edges 1\n\x00\x00\x00")
+      "A program that counts wrote no counts.\n";
+    // Anything may stand in front of them.
+    let _ := save (join dir (literal "run.counts")) (append (literal "a line\n") told);
+    let laid  := trained_build dir driver of_run "laid" "";
+    let _     := ensure (other_program usual laid) "The counts changed nothing.\n";
+    let shown := command dir (join dir (literal "laid"));
+    let _     := ensure (same shown wanted)
+      "The counts changed what a program says.\n";
+    let _ := counts_of_others dir driver usual told;
+    broken_files dir driver told
+  )
+
+// A branch on two bits of the turn, and a number that makes another module of it.
+let skewed_program : bytes -> u32 :=
+  | factor -> (
+    let head := literal "let env.core.(bool.(false, true), num.(u32))\n\n";
+    let from := literal "let run : u32 -> u32 -> u32 :=\n  | 0 s -> s\n";
+    let arms := literal "  | n s -> match n & 3 < 1 with\n    | true  -> ";
+    let rest := literal "run (n - 1) (s + n * 5)\n    | false -> run (n - 1) (s * ";
+    let end  := literal " + n)\n\nlet main := | () -> run 1000 0\n";
+    cat (append head from) (append arms rest) (append (literal factor) end)
+  )
+
+// The bytes of the program, built with these options. `said` has to stand on stderr.
+let trained_build : u32 -> u32 -> bytes -> bytes -> bytes -> u32 :=
+  | dir driver options name said -> (
+    let args   := cat (literal options) (literal "skewed.lyr\t--out\t") (literal name);
+    let build  := literal "\tbuild\t--dialect\tfull\t";
+    let status := capture_in (cat driver build args) 0 dir;
+    let _      := ensure (status = 0) "A build with or for counts failed.\n";
+    let errors := buffer (stream 2);
+    let _      := match size said with
+      | 0 -> match contains errors 0 "counts of" with
+        | true  -> fail "A build with counts has a warning.\n"
+        | false -> 0
+      | _ -> ensure (contains errors 0 said) "No word on counts.\n";
+    file (join dir (literal name))
+  )
+
+let other_program : u32 -> u32 -> bool :=
+  | a b -> match same a b with
+    | true  -> false
+    | false -> true
+
+// The same counts for another module or another target are left out, with a word.
+let counts_of_others : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | dir driver usual told -> (
+    let other := record_bytes (changed_byte told 16) 0 (length told);
+    let _     := save (join dir (literal "other.counts")) other;
+    let kept  := trained_build dir driver other_target "kept" "another target";
+    let _     := ensure (same usual kept) "The counts of another target were used.\n";
+    let _     := save (join dir (literal "skewed.lyr")) (skewed_program "9");
+    let plain := trained_build dir driver ""     "plain" "";
+    let stale := trained_build dir driver of_run "stale" "another module";
+    let _     := ensure (same plain stale) "The counts of another module were used.\n";
+    save (join dir (literal "skewed.lyr")) (skewed_program "7")
+  )
+
+let changed_byte : u32 -> u32 -> bytes :=
+  | text at -> (
+    let old := buffer text;
+    let new := alloc (length text);
+    let _   := copied_bytes old new (length text) 0;
+    let _   := put (new, at, 255 - get (old, at));
+    new
+  )
+
+let copied_bytes : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | old new stop i -> match i with
+    | _ when i = stop -> 0
+    | _ -> (
+      let _ := put (new, i, get (old, i));
+      copied_bytes old new stop (i + 1)
+    )
+
+// A part of a file, a text and no file at all end the build.
+let broken_files : u32 -> u32 -> u32 -> u32 :=
+  | dir driver told -> (
+    let _ := save (join dir (literal "cut.counts")) (slice told 0 (length told - 1));
+    let _ := save (join dir (literal "text.counts")) (literal "no counts at all\n");
+    let _ := refuses_counts dir driver "cut.counts";
+    let _ := refuses_counts dir driver "text.counts";
+    refuses_counts dir driver "missing.counts"
+  )
+
+let refuses_counts : u32 -> u32 -> bytes -> u32 :=
+  | dir driver name -> (
+    let build  := literal "\tbuild\t--dialect\tfull\t--trained\t";
+    let args   := cat build (literal name) (literal "\tskewed.lyr");
+    let status := capture_in (append driver args) 0 dir;
+    let _      := ensure (status = 1) "A build took broken counts.\n";
+    ensure (contains (buffer (stream 2)) 0 "has no whole counts of a run")
+      "A build does not say that counts are broken.\n"
+  )

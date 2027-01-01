@@ -456,7 +456,7 @@ program contract](../.x/spec/33-build.md#one-checked-program) governs
 which refusals may switch lowerings. The [retirement checks](../.x/spec/32-toolchain.md#retiring-s0)
 also cover builds that still invoke the generator.
 
-`lyr build [--memory MIB|--generator MIB|--frame-room KIB] [--stack KIB] [--steps N] [--target NAME|--origins] FILE... [--out PROGRAM]`
+`lyr build [--train|--trained COUNTS] [--memory MIB|--generator MIB|--frame-room KIB] [--stack KIB] [--steps N] [--target NAME|--origins] FILE... [--out PROGRAM]`
 compiles
 units in the [direct Coda fragment](../coda/README.md) via `next_coda` -> `coda_lower` ->
 `coda_close` -> `coda_finish` -> `optimize` -> host target (`x64_linux` ELF / `aarch64_macos` Mach-O + SDK `ld`), reporting `through Coda`.
@@ -482,6 +482,8 @@ unit and takes neither `--frame-room` nor `--origins`. Use `--memory` to
 size the generated program. The cache key includes the target and writer.
 The default name for Windows ends in `.exe`. Run the result on the target system.
 
+`--train` makes a program that counts its branches, and `--trained COUNTS` [follows such
+counts](../../coda/machine/training.md). Each comes first among the options.
 `--origins` also writes [where each instruction comes from](../coda/origins.md#beside-a-program)
 to `PROGRAM.origins`. Default output is `.work/next/<last-file>` (`--out` refuses `.lyr` or unit sources).
 `.work/next/.cache` reuses builds when exact source (guarding

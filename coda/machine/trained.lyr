@@ -1,0 +1,228 @@
+// What a training run has counted about the two-way switches of this very module, and
+// where the lowerer finds it. Behind the module and in front of what rest.lyr reads stand
+//
+//   {0}T,A,B,C,D;               count: the program writes down how often each way goes, and
+//                               these five numbers in front, see counting.lyr
+//   {N}SITE,YES,OTHER;...       N rows that an earlier program has counted
+//
+// A site is the number of a two-way switch in the order of the module, from 0 on. YES is
+// how often its case was taken and OTHER how often the other edge. The rows go up by
+// their sites, and a site without a row was not counted.
+//
+// The rows only choose which arm of a switch stands out of line, see rare.lyr. A wrong
+// number gives a slower program and nothing else. Who passes them has to see to it that
+// they are of the same module, see ../../lyren/cli/trained.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.imports
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.machine.tables
+
+// A row has the place of its function, the number of its block and the two numbers. The
+// cells of a function can move while it is lowered, but it starts at the same place.
+let row_size        := 16
+
+let {pub} most_rows := 32768
+
+let {pub} space     := row_size * most_rows
+
+let {pub} request := (
+  | nothing
+  | counts
+  | knows
+)
+
+// The five numbers of a request to count. They stand behind what counting.lyr needs.
+let first_stated := tables.trained + 327680
+
+// What the rows say of the edge from the switch of block `over` to block n.
+let {pub} way := (
+  | unknown
+  | usual
+  | rare
+)
+
+let {pub} open : bytes -> request :=
+  | b -> match text.peek b with
+    | 123 -> (
+      let _    := text.take b 123;
+      let rows := text.amount b;
+      let _    := text.take b 125;
+      match rows with
+        | 0 -> (
+          let _ := take_stated b 0;
+          counts
+        )
+        | _ -> (
+          let _ := must_be (rows < most_rows + 1);
+          let _ := take_rows b rows 0 0;
+          let _ := cells.store4 b tables.trained_rows rows;
+          knows
+        )
+    )
+    | _   -> nothing
+
+let take_stated : bytes -> u32 -> u32 :=
+  | b i -> (
+    let _ := text.amount b |> cells.store4 b (first_stated + 4 * i);
+    match i with
+      | 4 -> text.take b 59
+      | _ -> (
+        let _ := text.take b 44;
+        take_stated b (i + 1)
+      )
+  )
+
+let must_be : bool -> u32 :=
+  | right -> match right with
+    | true  -> 0
+    | false -> text.stop "unsupported profile"
+
+// The sites go up, so each is at least as large as its row and the one before it.
+let take_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b rows i least -> match i with
+    | _ when i = rows -> 0
+    | _ -> (
+      let site := text.amount b;
+      let _    := must_be (least < site + 1);
+      let _    := cells.store4 b (row i) site;
+      let _    := text.take b 44;
+      let _    := text.amount b |> cells.store4 b (row i + 8);
+      let _    := text.take b 44;
+      let _    := text.amount b |> cells.store4 b (row i + 12);
+      let _    := text.take b 59;
+      take_rows b rows (i + 1) (site + 1)
+    )
+
+let row : u32 -> u32 :=
+  | i -> tables.trained + row_size * i
+
+let {pub} stated : bytes -> u32 -> u32 :=
+  | b i -> cells.load4 b (first_stated + 4 * i)
+
+// Put the place of its switch into each row, once the module is known to be right.
+let {pub} find_places : bytes -> u32 :=
+  | b -> match cells.load4 b tables.trained_rows with
+    | 0    -> 0
+    | rows -> in_functions b rows (imports.stop b) 0 0
+
+let in_functions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b rows at site i -> match at with
+    | _ when at = cells.load4 b places.code_end -> must_be (i = rows)
+    | _ -> (
+      let list  := code.blocks b at;
+      let whole := (at, cells.load b list);
+      let (next, after, later) := in_blocks b rows whole (list + 2) 0 (site, i);
+      in_functions b rows next after later
+    )
+
+let in_blocks :
+  bytes -> u32 -> (u32, u32) -> u32 -> u32 -> (u32, u32) -> (u32, u32, u32) :=
+  | b rows (function, count) at n (site, i) -> match n with
+    | _ when n = count -> (at, site, i)
+    | _ -> (
+      let last := code.after_list b at |> code.ending b;
+      let next := code.after_ending b last;
+      let then := match is_site b last with
+        | false -> (site, i)
+        | true  -> (site + 1, here b rows (function, n) site i);
+      in_blocks b rows (function, count) next (n + 1) then
+    )
+
+// Whether an ending is a switch with one case whose edges lead to different blocks.
+let {pub} is_site : bytes -> u32 -> bool :=
+  | b last -> match code.operation b last with
+    | 24 -> match cells.load b (last + 4) with
+      | 1 -> (
+        let other := code.after_edge b (last + 10);
+        match cells.load b (last + 10) = cells.load b other with
+          | true  -> false
+          | false -> true
+      )
+      | _ -> false
+    | _  -> false
+
+let here : bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b rows (function, n) site i -> match i with
+    | _ when i = rows -> i
+    | _ when cells.load4 b (row i) = site -> (
+      let _ := cells.store4 b (row i) function;
+      let _ := cells.store4 b (row i + 4) n;
+      i + 1
+    )
+    | _                                   -> i
+
+// The function that is lowered next.
+let {pub} enter : bytes -> u32 -> u32 :=
+  | b at -> cells.store4 b tables.trained_here at
+
+// Whether the function has a switch with a row.
+let {pub} counted : bytes -> bool :=
+  | b -> match cells.load4 b tables.trained_rows with
+    | 0    -> false
+    | rows -> match found b 0 0 rows with
+      | i when i = rows -> false
+      | i               -> cells.load4 b (row i) = cells.load4 b tables.trained_here
+
+// The first row from `from` on that is not in front of block n of this function.
+let found : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n from stop -> match from < stop with
+    | false -> from
+    | true  -> (
+      let middle := (from + stop) / 2;
+      match in_front b middle n with
+        | true  -> found b n (middle + 1) stop
+        | false -> found b n from middle
+    )
+
+let in_front : bytes -> u32 -> u32 -> bool :=
+  | b i n -> (
+    let function := cells.load4 b (row i);
+    let here     := cells.load4 b tables.trained_here;
+    match function = here with
+      | true  -> cells.load4 b (row i + 4) < n
+      | false -> function < here
+  )
+
+// An arm out of line takes two jumps, one to it and one back, and saves the other way the
+// one around it. So it has to be taken less than half as often as the other way.
+let {pub} ask : bytes -> u32 -> u32 -> way :=
+  | b over n -> match cells.load4 b tables.trained_rows with
+    | 0    -> unknown
+    | rows -> match found b over 0 rows with
+      | i when i = rows -> unknown
+      | i               -> said_by b i over n
+
+let said_by : bytes -> u32 -> u32 -> u32 -> way :=
+  | b i over n -> match is_of b i over with
+    | false -> unknown
+    | true  -> (
+      let yes   := cells.load4 b (row i + 8);
+      let other := cells.load4 b (row i + 12);
+      match cells.load b (flow.ending b over + 10) = n with
+        | true  -> weigh yes   other
+        | false -> weigh other yes
+    )
+
+let is_of : bytes -> u32 -> u32 -> bool :=
+  | b i n -> match cells.load4 b (row i) = cells.load4 b tables.trained_here with
+    | true  -> cells.load4 b (row i + 4) = n
+    | false -> false
+
+let weigh : u32 -> u32 -> way :=
+  | mine others -> match mine + others with
+    | 0 -> unknown
+    | _ -> match mine < (others + 1) / 2 with
+      | true  -> rare
+      | false -> usual

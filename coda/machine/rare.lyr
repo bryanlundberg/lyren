@@ -34,6 +34,8 @@ let env.package.machine.edges
 
 let env.package.machine.tables
 
+let env.package.machine.trained
+
 let {pub} no_block := 65535
 
 // The block that is written after this one, or no_block. The entry is the first one.
@@ -165,15 +167,32 @@ let arm : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 0    -> 0
     | stop -> (
       let last  := flow.nth b reached (k - 1) |> flow.ending b;
-      let moves := match exits b reached n c k stop joins with
-        | strays  -> diamond_first b reached last n c k stop
-        | traps   -> true
-        | joins   -> moves_join   b reached last n c k stop
-        | returns -> moves_return b reached last n c k stop;
+      let moves := match trained.ask b (flow.nth b reached (k - 1)) n with
+        | trained.unknown -> looks_rare b reached last n c k stop
+        | trained.usual   -> false
+        | trained.rare    -> can_move b reached last n c k stop;
       match moves with
         | true  -> stop - k
         | false -> 0
     )
+
+// Without a count of the arm its shape says whether it is rare.
+let looks_rare : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached last n c k stop -> match exits b reached n c k stop joins with
+    | strays  -> diamond_first b reached last n c k stop
+    | traps   -> true
+    | joins   -> moves_join   b reached last n c k stop
+    | returns -> moves_return b reached last n c k stop
+
+// An arm that a training run has found rare moves if that saves the other way a jump.
+let can_move : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached last n c k stop -> match clears_the_way b reached last n c stop with
+    | true  -> true
+    | false -> match exits b reached n c k stop joins with
+      | traps   -> true
+      | joins   -> false
+      | returns -> false
+      | strays  -> false
 
 // The second arm of a diamond: the other arm c is the immediately preceding single
 // simple block (`last = c`) jumping to merge block m right after this arm. Moving
@@ -183,8 +202,30 @@ let diamond_second : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let c := other_way b (flow.ending b dom) n;
     match c with
       | _ when c = no_block -> 0
-      | _ when c = last     -> second_jump b reached k dom n c
-      | _                   -> 0
+      | _ -> match trained.ask b dom n with
+        | trained.usual   -> 0
+        | trained.rare    -> frees_jump b reached k last n
+        | trained.unknown -> match c = last with
+          | true  -> second_jump b reached k dom n c
+          | false -> 0
+  )
+
+// The blocks of a rare arm if the block in front of it jumps to the one behind it.
+let frees_jump : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k last n -> match extent b reached n (k + 1) (k + longest) with
+    | 0    -> 0
+    | stop -> match stop < reached with
+      | false -> 0
+      | true  -> match jumps_to b last (flow.nth b reached stop) with
+        | true  -> stop - k
+        | false -> 0
+
+let jumps_to : bytes -> u32 -> u32 -> bool :=
+  | b from m -> (
+    let last := flow.ending b from;
+    match code.finish b last with
+      | words.jump -> cells.load b (last + 2) = m
+      | _          -> false
   )
 
 let second_jump : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=

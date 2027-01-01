@@ -1,0 +1,234 @@
+// A build that counts the branches of a program, and one that follows such counts, see
+// ../../coda/machine/training.md.
+//
+//   lyr build --train FILE            the program writes its counts to stderr as it ends
+//   lyr build --trained COUNTS FILE   the same program laid out for these counts
+//
+// COUNTS may have anything in front of the counts, as the stderr of the run has. They hold
+// for the module that they come from and for its target. With any other module the build
+// says so and goes on without them. They choose the order of the code and nothing else.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+let training := (
+  | not_trained
+  | counts_branches
+  | follows_counts u32
+)
+
+// The lowerer takes 32768 rows. The sites with the smallest counts go without one. Return
+// the least sum that gets a row, or 0 if there is no count at all.
+let most_counted := 32768
+
+// The module with what the lowerer has to know behind it, see trained.lyr of the machine.
+let with_training : bytes -> u32 -> u32 :=
+  | target module -> match asked_training 0 with
+    | not_trained     -> module
+    | counts_branches ->
+      append module (cat (literal "{0}") (identity target module) (literal ";"))
+    | follows_counts path -> append module (counts_for target module path)
+
+// What the command line asks for, for the code behind it. No other command has the option.
+let asked_training : u32 -> training :=
+  | _ -> match option 1 with
+    | word when matches word "build" -> match option 2 with
+      | next when matches next "--dialect" -> training_of (training_option 4)
+      | _                                  -> training_of (training_option 2)
+    | _                              -> not_trained
+
+let training_of : (training, u32) -> training :=
+  | (asked, _) -> asked
+
+// The option stands first. Return where the others start.
+let training_option : u32 -> (training, u32) :=
+  | at -> match option at with
+    | word when matches word "--train"   -> (counts_branches, at + 1)
+    | word when matches word "--trained" -> match option (at + 1) with
+      | 0    -> (
+        let _ := misused (literal "Expected a file of counts after --trained");
+        (not_trained, at)
+      )
+      | path -> (follows_counts path, at + 2)
+    | _                                  -> (not_trained, at)
+
+// Five numbers that say which module the counts are of: one for the target and four for
+// the module.
+let identity : bytes -> u32 -> u32 :=
+  | target module -> (
+    let place := target_number target |> digits;
+    let key   := buffer (cache_key module 0 0);
+    let front := cat place (key_part key 0) (key_part key 4);
+    cat front (key_part key 8) (key_part key 12)
+  )
+
+let target_number : bytes -> u32 :=
+  | target -> hex_number (buffer (cache_key (literal target) 0 0)) 0 4 0
+
+let hex_number : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i stop sum -> match i with
+    | _ when i = stop -> sum
+    | _ -> (
+      let x := get (b, i);
+      let n := match x with
+        | _ when x < 58 -> x - 48
+        | _             -> x - 87;
+      hex_number b (i + 1) stop (sum * 16 + n)
+    )
+
+let key_part : bytes -> u32 -> u32 :=
+  | key at -> append (literal ",") (hex_number key at (at + 4) 0 |> digits)
+
+// The rows of a file for this module, or nothing if they are of another one. A file without
+// whole counts ends the build.
+let counts_for : bytes -> u32 -> u32 -> u32 :=
+  | target module path -> (
+    let text  := counts_file path;
+    let b     := buffer text;
+    let from  := last_title b (length text);
+    let sites := match from with
+      | 0 -> broken_counts path
+      | _ -> load_word b (from + 20);
+    let _ := match length text - from = 32 + sites * 16 with
+      | true  -> 0
+      | false -> broken_counts path;
+    match same_target b from target with
+      | false -> unused path " are of another target."
+      | true  -> match same_module b from module with
+        | false -> unused path " are of another module. Train this one again."
+        | true  -> match fitting b (from + 32) sites 1 with
+          | 0    -> unused path " say nothing: no branch was counted."
+          | most -> training_rows b (from + 32) sites most
+  )
+
+let counts_file : u32 -> u32 :=
+  | path -> match optional path with
+    | 0    -> broken_counts path
+    | text -> text
+
+let broken_counts : u32 -> u32 :=
+  | path -> (
+    let why := literal " has no whole counts of a run.\n";
+    let _   := log (cat (literal "lyr: ") path why);
+    process_exit 1
+  )
+
+// The place behind the last title, or 0.
+let last_title : bytes -> u32 -> u32 :=
+  | b end -> match end < 48 with
+    | true  -> 0
+    | false -> title_from b (end - 48)
+
+let title_from : bytes -> u32 -> u32 :=
+  | b i -> match is_title b i with
+    | true  -> i + 16
+    | false -> match i with
+      | 0 -> 0
+      | _ -> title_from b (i - 1)
+
+let is_title : bytes -> u32 -> bool :=
+  | b i -> match load_word b i = 1633972067 with
+    | false -> false
+    | true  -> match load_word b (i + 4) = 1734632736 with
+      | false -> false
+      | true  -> match load_word b (i + 8) = 824210277 with
+        | false -> false
+        | true  -> load_word b (i + 12) = 10
+
+let same_target : bytes -> u32 -> bytes -> bool :=
+  | b from target -> load_word b from = target_number target
+
+let unused : u32 -> bytes -> u32 :=
+  | path why -> (
+    let front := cat (literal "lyr: The counts of ") path (literal why);
+    let _     := log (append front (literal " The build goes on without them.\n"));
+    literal ""
+  )
+
+let same_module : bytes -> u32 -> u32 -> bool :=
+  | b from module -> same_parts b from (buffer (cache_key module 0 0)) 0
+
+let same_parts : bytes -> u32 -> bytes -> u32 -> bool :=
+  | b from key i -> match i with
+    | 4 -> true
+    | _ -> (
+      let mine := hex_number key (4 * i) (4 * i + 4) 0;
+      match load_word b (from + 4 + 4 * i) = mine with
+        | true  -> same_parts b from key (i + 1)
+        | false -> false
+    )
+
+let fitting : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at sites least -> match tally_rows b at sites least 0 with
+    | 0 -> 0
+    | n when n < most_counted + 1 -> least
+    | _                           -> fitting b at sites (least * 2)
+
+let tally_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at left least found -> match left with
+    | 0 -> found
+    | _ -> (
+      let (yes, other) := counted_pair b at;
+      let more := match yes + other < least with
+        | true  -> found
+        | false -> found + 1;
+      tally_rows b (at + 16) (left - 1) least more
+    )
+
+// Two counts of 64 bits, both halved until they have less than 30. Only their ratio counts.
+let counted_pair : bytes -> u32 -> (u32, u32) :=
+  | b at -> halved (load_word b at) (load_word b (at + 4))
+    (load_word b (at + 8)) (load_word b (at + 12))
+
+let halved : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | low high low2 high2 -> match high + high2 + (low + low2 / 2) / 1073741824 with
+    | 0 -> (low, low2)
+    | _ -> halved (low / 2 + high % 2 * 2147483648) (high / 2)
+      (low2 / 2 + high2 % 2 * 2147483648) (high2 / 2)
+
+// {N} and a row SITE,YES,OTHER; for each site that has one.
+let training_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at sites least -> (
+    let count := tally_rows b at sites least 0;
+    let out   := alloc (count * 34);
+    let end   := put_training_rows b at sites least 0 out 0;
+    cat (append (literal "{") (digits count)) (literal "}") (record_bytes out 0 end)
+  )
+
+let put_training_rows : bytes -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | b at sites least site out to -> match site with
+    | _ when site = sites -> to
+    | _ -> (
+      let (yes, other) := counted_pair b at;
+      let next := match yes + other < least with
+        | true  -> to
+        | false -> (
+          let one := write_count out to  site 44;
+          let two := write_count out one yes  44;
+          write_count out two other 59
+        );
+      put_training_rows b (at + 16) sites least (site + 1) out next
+    )
+
+let write_count : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | out to n sign -> (
+    let end := write_digits out to n;
+    let _   := put (out, end, sign);
+    end + 1
+  )
+
+let write_digits : bytes -> u32 -> u32 -> u32 :=
+  | out to n -> (
+    let next := match n < 10 with
+      | true  -> to
+      | false -> write_digits out to (n / 10);
+    let _ := put (out, next, 48 + n % 10);
+    next + 1
+  )
+
+// The part of the key of a program. Other counts make another program.
+let training_text : u32 -> u32 :=
+  | _ -> match asked_training 0 with
+    | not_trained         -> literal ""
+    | counts_branches     -> literal "T"
+    | follows_counts path -> append (literal "C") (cache_key (counts_file path) 0 0)

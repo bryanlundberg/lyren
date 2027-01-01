@@ -85,8 +85,10 @@ has at most 32 blocks and leaves only to the other way of its switch. It is rare
 A returning arm moves only where that saves the common way a jump: the other way has to
 come next in the order, and the edge to the arm needs no moves. With moves the common way
 would jump around those instead. An equality of two values, or a comparison such as
-`0 < n`, says nothing about a return outside of a loop, so those arms stay in line. No
-profile takes part in this.
+`0 < n`, says nothing about a return outside of a loop, so those arms stay in line.
+
+All of this is a guess. A build with the [counts of a training run](training.md) follows
+those wherever it has one.
 
 In `search` of [cold_returns.coda](../../tests/compiler/coda/graph/modules/cold_returns.coda)
 the return for a match stood between the test and the next step of the loop. Each turn
