@@ -106,9 +106,7 @@ The single forms that are not built stand [at the end](#what-a-program-is-still-
 | Subject | What is missing | Issue |
 | --- | --- | --- |
 | Registers of devices | A mapping and volatile access | [#3537](https://github.com/lyren-lang/lyren/issues/3537) |
-| A callback from C, handlers of interrupts | The address of an export, and lowerers that take `"all"` ([gap 1](../../coda/.x/spec/overview.md#10-what-is-missing-for-all-of-lyren)) | [#10016](https://github.com/lyren-lang/lyren/issues/10016) |
 | Inputs of the lowering for partial moves and bounds of loops | What `lsp_settle` hands over | [#8665](https://github.com/lyren-lang/lyren/issues/8665) |
-| Two libraries in one memory. Until then each has its own, and they meet at exports | What they share: data that moves, one heap, numbers of failures and functions, and the version of the convention | [#10256](https://github.com/lyren-lang/lyren/issues/10256) |
 
 ### Decided, awaiting implementation
 
@@ -130,6 +128,10 @@ See the [decision and case index](../.x/spec/39-open.md#implementation-questions
 | Tasks on workers that log or ask the host | Publish ordered output and terminal reports | [#9277](https://github.com/lyren-lang/lyren/issues/9277) |
 | Providers of a program | Dispatch the original provider dictionary on release | [#10015](https://github.com/lyren-lang/lyren/issues/10015) |
 | A recursion without a bound, memory for work behind `k`, a place of run-time size | Carry logical charges and catchable refusal through lowering | [#10014](https://github.com/lyren-lang/lyren/issues/10014) |
+| A callback from C, handlers of interrupts | Add [`addr_of`](../../coda/.x/spec/host.md#32-exports-with-a-signature) to Coda and let the lowerers take `"all"` | [#10016](https://github.com/lyren-lang/lyren/issues/10016) |
+| Two libraries in one memory. Until then each has its own, and they meet at exports | Let `coda_link` join the exports of several roots of [one build](../.x/spec/32-toolchain.md#abi-and-storage-formats) | [#10256](https://github.com/lyren-lang/lyren/issues/10256) |
+| A raw pointer that C gives | Read [`extent`](../.x/spec/35-abi.md#raw-pointer-results) and check each derivation by it | [#10270](https://github.com/lyren-lang/lyren/issues/10270) |
+| Live tasks through calls | Infer the two counts of [task slots](../.x/spec/29-concurrency.md#task-slots) and compare them at each call | [#10249](https://github.com/lyren-lang/lyren/issues/10249) |
 
 Room for text is decided and built: `oom` for a full text space on both paths
 ([#3566](https://github.com/lyren-lang/lyren/issues/3566)). A text from the host and the

@@ -14,9 +14,8 @@ work in the open issues. See the [cases](../tests/README.md).
 ## Decisions still needed
 
 Start with an issue and the smallest pair of programs that distinguishes
-the choices. For example, the remaining [Coda questions](../../coda/coverage.md#what-has-to-be-decided-first)
-include [addresses of exports](https://github.com/lyren-lang/lyren/issues/10016)
-and [libraries in one memory](https://github.com/lyren-lang/lyren/issues/10256).
+the choices. Two [Coda questions](../../coda/coverage.md#what-has-to-be-decided-first)
+remain.
 
 [NaN bits in fast arithmetic](15-numeric.md#floating-semantics) belong to the `fast`
 types alone ([#6408](https://github.com/lyren-lang/lyren/issues/6408)). Measure
