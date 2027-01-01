@@ -61,17 +61,53 @@ let bytes_of : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
       | 0 -> nothing
       | _ when constants.is_known b v -> nothing
       | _ when at < start             -> (v + 1, unchanged type, left)
-      | _ when code.type b at % 2 = type -> match code.operation b at with
-        | 8  -> masked b start type at (left - 1)
-        | 9  -> match code.type b at / 2 with
-          | 0    -> merged b start type at (left - 1)
-          | turn -> rotated b start type at turn (left - 1)
-        | 10 -> merged b start type at (left - 1)
-        | 11 -> shifted b start type at true  (left - 1)
-        | 12 -> shifted b start type at false (left - 1)
-        | _  -> (v + 1, unchanged type, left)
-      | _                                -> (v + 1, unchanged type, left)
+      | _ -> match code.type b at with
+        | t when t = type -> plain b start type v at left
+        | t -> match t with
+          | _ when code.operation b at < 9 -> (v + 1, unchanged type, left)
+          | _ when 9 < code.operation b at -> (v + 1, unchanged type, left)
+          | _ when mark * 2 - 1 < t        -> (v + 1, unchanged type, left)
+          | _ when t % 2 = type ->
+            rotated b start type at (t / 2) (left - 1)
+          | _                   -> (v + 1, unchanged type, left)
   )
+
+// An operation that no pass has marked. A module from S0 spells shifts and masks with
+// products, quotients and remainders.
+let plain : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b start type v at left -> (
+    let y    := cells.load b (at + 4);
+    let bits := match code.operation b at with
+      | 3  -> exponent_of b y
+      | 4  -> exponent_of b y
+      | 5  -> exponent_of b y
+      | 11 -> count_of b at y
+      | 12 -> count_of b at y
+      | _  -> 0;
+    match code.operation b at with
+      | 8  -> masked b start type at (left - 1)
+      | 9  -> merged b start type at (left - 1)
+      | 10 -> merged b start type at (left - 1)
+      | 3  -> shifted b start type at bits true  (left - 1)
+      | 11 -> shifted b start type at bits true  (left - 1)
+      | 4  -> shifted b start type at bits false (left - 1)
+      | 12 -> shifted b start type at bits false (left - 1)
+      | 5  -> lowest b start type at bits (left - 1)
+      | _  -> (v + 1, unchanged type, left)
+  )
+
+// How far a literal shifts, or 1 where that is no number of bytes.
+let count_of : bytes -> u32 -> u32 -> u32 :=
+  | b at y -> match constants.is_known b y with
+    | true  -> constants.count b at y
+    | false -> 1
+
+let exponent_of : bytes -> u32 -> u32 :=
+  | b y -> match constants.is_known b y with
+    | true  -> match constants.exponent b y with
+      | constants.exactly k -> k
+      | constants.other     -> 1
+    | false -> 1
 
 // Two values of the same word that have no byte of the result in common.
 let merged : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
@@ -132,22 +168,26 @@ let kept : u32 -> u32 -> u32 :=
 // A byte that lost some of its bits. No swap has one, and nothing can join it.
 let torn := 15
 
-let shifted : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32, u32) :=
-  | b start type at is_left left -> (
-    let y := cells.load b (at + 4);
-    match constants.is_known b y with
-      | false -> nothing
-      | true  -> match constants.count b at y with
-        | bits when bits % 8 = 0 -> (
-          let step := number.power (bits / 2);
-          let (word, order, rest) := bytes_of b start type (cells.load b (at + 2)) left;
-          let moved := match is_left with
-            | true  -> cut type (order * step)
-            | false -> order / step;
-          (word, moved, rest)
-        )
-        | _                      -> nothing
-  )
+let shifted : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32, u32) :=
+  | b start type at bits is_left left -> match bits % 8 with
+    | 0 -> (
+      let step := number.power (bits / 2);
+      let (word, order, rest) := bytes_of b start type (cells.load b (at + 2)) left;
+      let moved := match is_left with
+        | true  -> cut type (order * step)
+        | false -> order / step;
+      (word, moved, rest)
+    )
+    | _ -> nothing
+
+// So many of the lowest bits stay.
+let lowest : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b start type at bits left -> match bits % 8 with
+    | 0 -> (
+      let (word, order, rest) := bytes_of b start type (cells.load b (at + 2)) left;
+      (word, order % number.power (bits / 2), rest)
+    )
+    | _ -> nothing
 
 let cut : u32 -> u32 -> u32 :=
   | type order -> match type with
