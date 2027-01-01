@@ -388,3 +388,137 @@ let main :=
     let (a, _) := (join (future (other ()), future (give_turn ()))).await;
     a
   )
+
+=== asked_of_lists
+// The handler of env.std.http.exchange: its clauses give k new inputs, and its own row
+// has the failure that the attempt around it takes.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(attempt, fail), failure.(oom), mem.(alloc, ref), num.(u32),
+  option.(none, option, some), result.(err, ok), text.(str, string),
+)
+let list :=
+  | a -> (
+    | nil
+    | cons (a, list a)
+  )
+
+let query : string -> option string / query
+
+let field : string -> option string / field
+
+let telling :
+  list (string, string) -> list (string, string) -> bool ->
+    (() -> a / (query, field, e)) -> a / e, alloc, fail oom :=
+  | asked fields lost (query name k) -> (
+    match with attempt (value_of (string.view name) (ref asked)) with
+      | ok found -> k asked fields lost found
+      | err _    -> k asked fields true none
+  )
+  | asked fields lost (field name k) -> (
+    match with attempt (value_of (string.view name) (ref fields)) with
+      | ok found -> k asked fields lost found
+      | err _    -> k asked fields true none
+  )
+  | _ _ true _     -> fail (oom ())
+  | _ _ false said -> said
+
+let value_of :
+  str -> ref (list (string, string)) -> option string / alloc, fail oom :=
+  | _ nil -> none
+  | name (cons ((known, value), _)) when string.view known = name -> some "${value}"
+  | name (cons (_, rest)) -> value_of name rest
+
+let app : u32 -> string / query, field, alloc, fail oom :=
+  | n -> match (query "a", field "b") with
+    | (some a, some b) -> "${a} ${b} ${n}"
+    | (some a, none)   -> "only ${a}"
+    | _                -> "nothing"
+
+let answered :
+  u32 -> list (string, string) -> list (string, string) -> string / alloc :=
+  | n asked fields ->
+    match with (attempt oom) (with (telling asked fields false) (app n)) with
+      | ok text -> text
+      | err _   -> ""
+
+let main :=
+  | () -> (
+    answered 1 (cons (("a", "one"), nil)) (cons (("b", "two"), nil)),
+    answered 2 (cons (("a", "one"), nil)) nil,
+    answered 3 nil nil,
+  )
+
+=== asked_of_a_router
+// The same around a program that is a value and reads a state, as exchange.answered
+// calls it.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(attempt, fail), failure.(oom), mem.(alloc, ref), num.(u32),
+  option.(none, option, some), result.(err, ok), text.(str, string),
+)
+let list :=
+  | a -> (
+    | nil
+    | cons (a, list a)
+  )
+
+let query : string -> option string / query
+
+let field : string -> option string / field
+
+let telling :
+  list (string, string) -> list (string, string) -> bool ->
+    (() -> a / (query, field, e)) -> a / e, alloc, fail oom :=
+  | asked fields lost (query name k) -> (
+    match with attempt (value_of (string.view name) (ref asked)) with
+      | ok found -> k asked fields lost found
+      | err _    -> k asked fields true none
+  )
+  | asked fields lost (field name k) -> (
+    match with attempt (value_of (string.view name) (ref fields)) with
+      | ok found -> k asked fields lost found
+      | err _    -> k asked fields true none
+  )
+  | _ _ true _     -> fail (oom ())
+  | _ _ false said -> said
+
+let value_of :
+  str -> ref (list (string, string)) -> option string / alloc, fail oom :=
+  | _ nil -> none
+  | name (cons ((known, value), _)) when string.view known = name -> some "${value}"
+  | name (cons (_, rest)) -> value_of name rest
+
+let app : u32 -> ref u32 -> option string / query, field, alloc, fail oom :=
+  | n s -> match (query "a", field "b") with
+    | (some a, some b) -> some "${a} ${b} ${n}"
+    | (some a, none)   -> some "only ${a} ${s}"
+    | _                -> none
+
+let routed :
+  (u32 -> ref s -> option string / (query, field, alloc, fail oom)) -> ref s -> u32 ->
+    (string, option s) / query, field, alloc, fail oom :=
+  | app state n -> match app n state with
+    | none      -> (also app state n "x", none)
+    | some said -> (said, none)
+
+let also :
+  (u32 -> ref s -> option string / (query, field, alloc, fail oom)) -> ref s -> u32 ->
+    string -> string / query, field, alloc, fail oom :=
+  | app state n known -> match app (n + 1) state with
+    | none   -> known
+    | some _ -> "${known}, ${n}"
+
+let answered :
+  (u32 -> ref s -> option string / (query, field, alloc, fail oom)) -> ref s -> u32 ->
+    list (string, string) -> (string, option s) / alloc :=
+  | app state n asked ->
+    match with (attempt oom) (with (telling asked nil false) (routed app state n)) with
+      | ok found -> found
+      | err _    -> ("", none)
+
+let main :=
+  | () -> (
+    let s := u32 7;
+    (answered app (ref s) 1 (cons (("a", "one"), nil)), answered app (ref s) 3 nil)
+  )
