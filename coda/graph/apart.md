@@ -85,3 +85,25 @@ at this distance and 466 million with 64 bytes more between them, so the process
 stores whose addresses have the same low 12 bits. With `ldr x, [base, index, lsl #3]` in the
 place of a sum in 32 bits, that loop took between 260 and 290 million at either distance. The lowerer does not
 know that the sum cannot wrap, which is left to do. Nothing was measured on x86-64.
+
+### Short loops
+
+What the tests cost shows in loops with few turns. Here the first loop of the table above ran
+with `n` items in each vec, on an Apple M3 Pro with and without `apart` in the order of the
+passes. Each number is for one run of the loop, as the median of five runs of the program.
+
+| Items | Instructions | Cycles |
+| ---: | ---: | ---: |
+| 0 | 6 → 36 | 1.2 → 5.4 |
+| 1 | 28 → 53 | 4.2 → 7.8 |
+| 2 | 50 → 65 | 9.3 → 8.4 |
+| 4 | 95 → 87 | 15.5 → 11.3 |
+| 8 | 183 → 131 | 27.8 → 17.1 |
+| 16 | 359 → 163 | 52.4 → 21.3 |
+| 1,000 | 22,045 → 6,591 | 3,118 → 974 |
+| 20,000 | 441,015 → 130,780 | 64,899 → 22,118 |
+
+So the copy pays from the second item on, and a loop that never turns loses about 30
+instructions. A run where the bytes meet pays these tests once and then turns in the loop as
+it was. The pass takes about 17 ms for the verifier of Coda, and its limits above bound the
+size of a copy.
