@@ -1,12 +1,12 @@
 // env.std.zstd.codes: the numbers that RFC 8878 fixes for the sequences, chapter 3.1.1.3.
 // A length is a code for a range and the place in the range.
 let env.core.(
-  array.(array),
+  array.(array, slice),
   effect.(state),
   mem.(mut),
   num.(u32),
 )
-let env.std.(zstd.bits.(width), zstd.fse, zstd.fse.(table))
+let env.std.(slice, zstd.bits.(width), zstd.fse.(table))
 
 // How many literals stand before a copy. An entry is (base << 5) | extra_bits.
 let {pub} runs : array u32 36 := [
@@ -21,6 +21,20 @@ let {pub} copies : array u32 53 := [
   640, 672, 704, 736, 768, 800, 832, 864, 896, 928, 960, 992, 1024, 1056, 1088, 1121,
   1185, 1249, 1313, 1378, 1506, 1635, 1891, 2148, 2660, 3173, 4199, 8296, 16489, 32874,
   65643, 131180, 262253, 524398, 1048687, 2097264,
+]
+
+// The bases alone. No table has the symbols behind the last one, and six bits need no check.
+let {pub} run_bases : array u32 64 := [
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 40,
+  48, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
+
+let {pub} copy_bases : array u32 64 := [
+  3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+  26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 37, 39, 41, 43, 47, 51, 59, 67, 83, 99, 131,
+  259, 515, 1027, 2051, 4099, 8195, 16387, 32771, 65539, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0,
 ]
 
 // The code for a number of literals. The ranges double, so behind the first ones the width
@@ -48,28 +62,55 @@ let {pub} copy_of : u32 -> u32 :=
 let {pub} place_of : u32 -> u32 :=
   | far -> width far - 1
 
-// The shares of the codes if a block brings none. 1000 is fse.rare.
-let run_shares : array u32 36 := [
-  4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1,
-  1, 1, 1, 1000, 1000, 1000, 1000,
+// The tables of the codes if a block brings none, chapter 3.1.1.3.2.2. Cells are those of
+// fse.lyr, with the notes of the runs and the copies. The suite makes them from the shares
+// that the RFC lists.
+let run_cells : array u32 64 := [
+  1024, 2098176, 4195585, 1283, 1284, 1286, 1287, 1289, 1290, 1292, 1550, 5392, 5394,
+  5395, 9493, 13590, 17688, 4220185, 29978, 34331, 42525, 50719, 4195328, 1025, 1282,
+  4195588, 1285, 4195591, 1288, 4195594, 1291, 1549, 4199696, 5393, 4199699, 9492,
+  4207894, 13591, 25625, 2122777, 4224282, 38428, 46622, 6292480, 2098177, 4195586,
+  4195587, 4195589, 4195590, 4195592, 4195593, 4195595, 4195596, 1551, 4199697, 4199698,
+  4203796, 4203797, 4207895, 4211992, 67107, 63010, 58913, 54816,
 ]
 
-let copy_shares : array u32 53 := [
-  1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1000, 1000, 1000, 1000, 1000, 1000,
-  1000,
+let copy_cells : array u32 64 := [
+  1536, 1025, 4195586, 1283, 1285, 1286, 1288, 1546, 1549, 1552, 1555, 1558, 1561, 1564,
+  1567, 5665, 5667, 9765, 13863, 17961, 30251, 38445, 2098177, 1026, 4195587, 1284,
+  4195590, 1287, 1545, 1548, 1551, 1554, 1557, 1560, 1563, 1566, 5664, 5666, 9764,
+  13862, 17960, 22058, 34348, 4195329, 6292481, 2098178, 4195588, 4195589, 4195591,
+  4195592, 1547, 1550, 1553, 1556, 1559, 1562, 1565, 67124, 63027, 58930, 54833, 50736,
+  46639, 42542,
 ]
 
-let place_shares : array u32 29 := [
-  1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1000, 1000,
-  1000, 1000, 1000,
+let place_cells : array u32 32 := [
+  1280, 1030, 1289, 1295, 1301, 1283, 1031, 1292, 1298, 1303, 1285, 1032, 1294, 1300,
+  1282, 2098183, 1291, 1297, 1302, 1284, 2098184, 1293, 1299, 1281, 2098182, 1290, 1296,
+  1308, 1307, 1306, 1305, 1304,
 ]
 
 let {pub} usual_runs : mut {s} table -> () / state s :=
-  | t -> fse.build 6 run_shares[0..36] t
+  | t -> (
+    t.log := 6;
+    filled 64 run_cells[0..64] t
+  )
 
 let {pub} usual_copies : mut {s} table -> () / state s :=
-  | t -> fse.build 6 copy_shares[0..53] t
+  | t -> (
+    t.log := 6;
+    filled 64 copy_cells[0..64] t
+  )
 
 let {pub} usual_places : mut {s} table -> () / state s :=
-  | t -> fse.build 5 place_shares[0..29] t
+  | t -> (
+    t.log := 5;
+    filled 32 place_cells[0..32] t
+  )
+
+// Put the first n cells into a table.
+let filled : u32 -> slice u32 -> mut {s} table -> () / state s :=
+  | n cells t when 0 < n ∧ n ≤ slice.len cells ∧ n ≤ 512 -> (
+    t.cells[n - 1] := cells[n - 1];
+    filled (n - 1) cells t
+  )
+  | _ _ _ -> ()

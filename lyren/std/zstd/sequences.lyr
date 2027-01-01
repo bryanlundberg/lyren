@@ -95,10 +95,13 @@ let tabled : u32 -> bytes -> u32 -> mut {s} tables -> u32 / fail flaw, state s :
         third
       )
       | mode -> brought mode 9 53 third part known at t.copies;
+    // The usual tables have their notes, and so has the one of the block before.
     match modes >> 6 with
+      | 0 -> ()
       | 3 -> ()
       | _ -> fse.note (u32 1 << (t.runs.log & 15)) codes.runs[0..36] t.runs;
     match modes >> 2 & 3 with
+      | 0 -> ()
       | 3 -> ()
       | _ -> fse.note (u32 1 << (t.copies.log & 15)) codes.copies[0..53] t.copies;
     t.known := true;
@@ -149,28 +152,35 @@ let brought :
   | 3 _ _ from _ true _ _ -> from
   | _ _ _ _ _ _ at _      -> fail (damaged at)
 
-// The bits start with one state for each table.
+// The bits start with one state for each table: the highest bits of a block are the first
+// states of the three. A cursor that a function returns would be copied, so it is made here.
 let begun :
   u32 -> u32 -> bytes -> bytes -> room -> mut {s} tables -> mut {r} (vec u8) ->
     () / alloc, fail oom, fail flaw, state r, state s :=
   | count at stream literals room t xs -> (
-    let now := mut (opened at stream t);
-    rounds (count + 63 >> 6) count now 0 (vec.len xs) at stream literals room t xs
-  )
-
-// The highest bits of a block are the first states of the three tables.
-let opened : u32 -> bytes -> ref tables -> cursor / fail flaw :=
-  | at stream t -> (
     let bit    := top stream;
     let first  := t.runs.log;
     let second := first + t.places.log;
     let third  := second + t.copies.log;
     match bit with
       | n when (n = nowhere) ∨ n < third -> fail (damaged at)
-      | _ ->
-        unread (bit - third) (below t.runs.log bit stream) (
-          below t.places.log (bit - first) stream
-        ) (below t.copies.log (bit - second) stream)
+      | _                                -> ();
+    let fars   := stack.array u32 64;
+    let counts := stack.array u32 64;
+    let plains := stack.array u32 64;
+    let now    := mut (
+      cursor (
+        bit    := bit - third,
+        run    := below t.runs.log bit stream,
+        place  := below t.places.log (bit - first)  stream,
+        copy   := below t.copies.log (bit - second) stream,
+        whole  := true,
+        fars   := fars,
+        counts := counts,
+        plains := plains,
+      )
+    );
+    rounds (count + 63 >> 6) count now 0 (vec.len xs) at stream literals room t xs
   )
 
 // Where the bits of a block go on, whether all sequences so far had theirs, and the last
@@ -185,23 +195,6 @@ let cursor := (
   counts : array u32 64,
   plains : array u32 64,
 )
-
-let unread : u32 -> u32 -> u32 -> u32 -> cursor :=
-  | bit run place copy -> (
-    let fars   := stack.array u32 64;
-    let counts := stack.array u32 64;
-    let plains := stack.array u32 64;
-    cursor (
-      bit    := bit,
-      run    := run,
-      place  := place,
-      copy   := copy,
-      whole  := true,
-      fars   := fars,
-      counts := counts,
-      plains := plains,
-    )
-  )
 
 // Read up to 64 sequences, then put their bytes, n times. Each of the two loops has few
 // enough values to keep them in registers. The bytes go to the index to, and the vec may
@@ -259,29 +252,39 @@ let quick :
     let b     := fse.cell copy  t.copies;
     let c     := fse.cell place t.places;
     let wide  := fse.symbol c & 31;
-    let extra := wide + fse.noted b + fse.noted a;
-    let next  := bit - extra - fse.bits a - fse.bits b - fse.bits c;
+    // The next states wait for these, so they come first. Each number has at most 31 bits,
+    // so the upper half of a word is enough for it. The three states have 26 together.
+    let middle := wide + fse.noted b;
+    let extra  := middle + fse.noted a;
+    let fourth := upper (front << (extra & 63));
+    let run2   := moved a fourth;
+    let fifth  := fourth << (fse.bits a & 31);
+    let copy2  := moved b fifth;
+    let place2 := moved c (fifth << (fse.bits b & 31));
+    let next   := bit - extra - fse.bits a - fse.bits b - fse.bits c;
     match bit - next ≤ 56 with
       | false -> leave at bit run place copy now
       | true  -> (
-        now.fars[at] := (u32 1 << wide) + high wide front;
-        now.counts[at] := (copy_of (fse.symbol b) >> 5)
-          + high (fse.noted b) (front << (wide & 63));
-        now.plains[at] := (run_of (fse.symbol a) >> 5)
-          + high (fse.noted a) (front << (wide + fse.noted b & 63));
-        let third  := front << (extra & 63);
-        let fourth := third << (fse.bits a & 63);
-        let fifth  := fourth << (fse.bits b & 63);
-        quick (at + 1) stop next (moved a third) (moved c fifth) (
-          moved b fourth
-        ) stream t now
+        now.fars[at] := (u32 1 << wide) + most wide (upper front);
+        let second := upper (front << (wide   & 63));
+        let third  := upper (front << (middle & 63));
+        now.counts[at] := copy_base b + most (fse.noted b) second;
+        now.plains[at] := run_base a + most (fse.noted a) third;
+        quick (at + 1) stop next run2 place2 copy2 stream t now
       )
   )
   | at _ bit run place copy _ _ now -> leave at bit run place copy now
 
 // The next state behind a cell, from the highest bits of a word.
-let moved : u32 -> u64 -> u32 :=
-  | cell word -> fse.base cell + high (fse.bits cell) word
+let moved : u32 -> u32 -> u32 :=
+  | cell word -> fse.base cell + most (fse.bits cell) word
+
+let upper : u64 -> u32 :=
+  | word -> u32 (word >> 32)
+
+// The highest n bits of a word, for n up to 31.
+let most : u32 -> u32 -> u32 :=
+  | n word -> word >> 1 >> (31 - n & 31)
 
 // The bits below a place, which is 64 at least, the last one highest. At least 57 count.
 let before : u32 -> bytes -> u64 :=
@@ -322,9 +325,8 @@ let careful : u32 -> u32 -> bytes -> ref tables -> mut {c} cursor -> bool / stat
         let fourth := third << (fse.bits run_cell & 31);
         let fifth  := fourth << (fse.bits copy_cell & 31);
         now.fars[at & 63] := (u32 1 << wide) + high wide word;
-        now.counts[at & 63] := (copy_of (fse.symbol copy_cell) >> 5)
-          + high copy_bits second;
-        now.plains[at & 63] := (run_of (fse.symbol run_cell) >> 5)
+        now.counts[at & 63] := copy_base copy_cell + high copy_bits second;
+        now.plains[at & 63] := run_base run_cell
           + high run_bits (second << (copy_bits & 31));
         now.bit := bit - extra - more;
         now.run := fse.base run_cell + high (fse.bits run_cell) third;
@@ -392,7 +394,7 @@ let allowed :
       | false -> fail (damaged at)
   )
 
-// The sequences up to the first one that is long, that repeats less than four bytes, that
+// The sequences up to the first one that is long, that repeats less than eight bytes, that
 // has a flaw or that stands near an end. This loop calls nothing either. It puts 16 bytes
 // or 32, since no processor can guess how many there are.
 let short :
@@ -409,7 +411,9 @@ let short :
         | true  -> (
           let old  := t.far;
           let back := distance now.fars[n] plain t;
-          match 3 < back ∧ back ≤ copy - first ∧ twice count (copy - back) copy xs with
+          match 7 < back ∧ back ≤ copy - first ∧ earlier count (
+            copy - back
+          ) copy xs with
             | false -> (
               t.far := old;
               (n, used, to)
@@ -422,145 +426,146 @@ let short :
   )
   | n _ used to _ _ _ _ _ _ -> (n, used, to)
 
-let twice : u32 -> u32 -> u32 -> mut {r} (slice u8) -> bool / state r :=
-  | count from to xs -> match earlier from to xs with
-    | false -> false
-    | true  -> match count ≤ 16 with
-      | true  -> true
-      | false -> earlier (from + 16) (to + 16) xs
-
-// Put 16 bytes of the literals, or of the data itself, four at a time. Coda makes one load
-// and one store of each four, but only if more than those four are read. It is false if
-// the bytes are not there.
+// Put 16 bytes of the literals, or of the data itself, eight at a time. Coda makes one load
+// and one store of each eight. It is false if the bytes are not there.
 let literal : u32 -> u32 -> bytes -> mut {r} (slice u8) -> bool / state r :=
   | from to data xs
     when from < 4294967200
-      ∧ from + 19 < slice.len data
+      ∧ from + 15 < slice.len data
       ∧ to < 4294967200
       ∧ to + 15 < slice.len xs -> (
-        let a    := u64 data[from] | (u64 data[from + 1] << 8);
-        let b    := (u64 data[from + 2] << 16) | (u64 data[from + 3] << 24);
-        let c    := (u64 data[from + 4] << 32) | (u64 data[from + 5] << 40);
-        let d    := (u64 data[from + 6] << 48) | (u64 data[from + 7] << 56);
-        let word := u32 ((a | b | c | d) & 0xffffffff);
-        xs[to] := u8 (word & 255);
-        xs[to + 1] := u8 (word >> 8 & 255);
-        xs[to + 2] := u8 (word >> 16 & 255);
-        xs[to + 3] := u8 (word >> 24 & 255);
-        let a    := u64 data[from + 4] | (u64 data[from + 5] << 8);
-        let b    := (u64 data[from + 6]  << 16) | (u64 data[from + 7]  << 24);
-        let c    := (u64 data[from + 8]  << 32) | (u64 data[from + 9]  << 40);
-        let d    := (u64 data[from + 10] << 48) | (u64 data[from + 11] << 56);
-        let word := u32 ((a | b | c | d) & 0xffffffff);
-        xs[to + 4] := u8 (word & 255);
-        xs[to + 5] := u8 (word >> 8 & 255);
-        xs[to + 6] := u8 (word >> 16 & 255);
-        xs[to + 7] := u8 (word >> 24 & 255);
-        let a    := u64 data[from + 8] | (u64 data[from + 9] << 8);
-        let b    := (u64 data[from + 10] << 16) | (u64 data[from + 11] << 24);
-        let c    := (u64 data[from + 12] << 32) | (u64 data[from + 13] << 40);
-        let d    := (u64 data[from + 14] << 48) | (u64 data[from + 15] << 56);
-        let word := u32 ((a | b | c | d) & 0xffffffff);
-        xs[to + 8] := u8 (word & 255);
-        xs[to + 9] := u8 (word >> 8 & 255);
-        xs[to + 10] := u8 (word >> 16 & 255);
-        xs[to + 11] := u8 (word >> 24 & 255);
-        let a    := u64 data[from + 12] | (u64 data[from + 13] << 8);
-        let b    := (u64 data[from + 14] << 16) | (u64 data[from + 15] << 24);
-        let c    := (u64 data[from + 16] << 32) | (u64 data[from + 17] << 40);
-        let d    := (u64 data[from + 18] << 48) | (u64 data[from + 19] << 56);
-        let word := u32 ((a | b | c | d) & 0xffffffff);
-        xs[to + 12] := u8 (word & 255);
-        xs[to + 13] := u8 (word >> 8 & 255);
-        xs[to + 14] := u8 (word >> 16 & 255);
-        xs[to + 15] := u8 (word >> 24 & 255);
+        let a      := u64 data[from] | (u64 data[from + 1] << 8);
+        let b      := (u64 data[from + 2] << 16) | (u64 data[from + 3] << 24);
+        let c      := (u64 data[from + 4] << 32) | (u64 data[from + 5] << 40);
+        let d      := (u64 data[from + 6] << 48) | (u64 data[from + 7] << 56);
+        let first  := a | b | c | d;
+        let a      := u64 data[from + 8] | (u64 data[from + 9] << 8);
+        let b      := (u64 data[from + 10] << 16) | (u64 data[from + 11] << 24);
+        let c      := (u64 data[from + 12] << 32) | (u64 data[from + 13] << 40);
+        let d      := (u64 data[from + 14] << 48) | (u64 data[from + 15] << 56);
+        let second := a | b | c | d;
+        xs[to] := u8 (first & 255);
+        xs[to + 1] := u8 (first >> 8 & 255);
+        xs[to + 2] := u8 (first >> 16 & 255);
+        xs[to + 3] := u8 (first >> 24 & 255);
+        xs[to + 4] := u8 (first >> 32 & 255);
+        xs[to + 5] := u8 (first >> 40 & 255);
+        xs[to + 6] := u8 (first >> 48 & 255);
+        xs[to + 7] := u8 (first >> 56 & 255);
+        xs[to + 8] := u8 (second & 255);
+        xs[to + 9] := u8 (second >> 8 & 255);
+        xs[to + 10] := u8 (second >> 16 & 255);
+        xs[to + 11] := u8 (second >> 24 & 255);
+        xs[to + 12] := u8 (second >> 32 & 255);
+        xs[to + 13] := u8 (second >> 40 & 255);
+        xs[to + 14] := u8 (second >> 48 & 255);
+        xs[to + 15] := u8 (second >> 56 & 255);
         true
       )
   | _ _ _ _ -> false
 
-let earlier : u32 -> u32 -> mut {r} (slice u8) -> bool / state r :=
-  | from to xs
+// The same for a copy from the data, or 32 bytes for more than 16. Each eight can be part of
+// what the next ones are copied from. This has one caller, so that the loop needs no call.
+let earlier : u32 -> u32 -> u32 -> mut {r} (slice u8) -> bool / state r :=
+  | count from to xs
     when from < 4294967200
-      ∧ from + 19 < slice.len xs
+      ∧ from + 31 < slice.len xs
       ∧ to < 4294967200
-      ∧ to + 15 < slice.len xs -> (
-        let a    := u64 xs[from] | (u64 xs[from + 1] << 8);
-        let b    := (u64 xs[from + 2] << 16) | (u64 xs[from + 3] << 24);
-        let c    := (u64 xs[from + 4] << 32) | (u64 xs[from + 5] << 40);
-        let d    := (u64 xs[from + 6] << 48) | (u64 xs[from + 7] << 56);
-        let word := u32 ((a | b | c | d) & 0xffffffff);
-        xs[to] := u8 (word & 255);
-        xs[to + 1] := u8 (word >> 8 & 255);
-        xs[to + 2] := u8 (word >> 16 & 255);
-        xs[to + 3] := u8 (word >> 24 & 255);
-        let a    := u64 xs[from + 4] | (u64 xs[from + 5] << 8);
-        let b    := (u64 xs[from + 6]  << 16) | (u64 xs[from + 7]  << 24);
-        let c    := (u64 xs[from + 8]  << 32) | (u64 xs[from + 9]  << 40);
-        let d    := (u64 xs[from + 10] << 48) | (u64 xs[from + 11] << 56);
-        let word := u32 ((a | b | c | d) & 0xffffffff);
-        xs[to + 4] := u8 (word & 255);
-        xs[to + 5] := u8 (word >> 8 & 255);
-        xs[to + 6] := u8 (word >> 16 & 255);
-        xs[to + 7] := u8 (word >> 24 & 255);
-        let a    := u64 xs[from + 8] | (u64 xs[from + 9] << 8);
-        let b    := (u64 xs[from + 10] << 16) | (u64 xs[from + 11] << 24);
-        let c    := (u64 xs[from + 12] << 32) | (u64 xs[from + 13] << 40);
-        let d    := (u64 xs[from + 14] << 48) | (u64 xs[from + 15] << 56);
-        let word := u32 ((a | b | c | d) & 0xffffffff);
-        xs[to + 8] := u8 (word & 255);
-        xs[to + 9] := u8 (word >> 8 & 255);
-        xs[to + 10] := u8 (word >> 16 & 255);
-        xs[to + 11] := u8 (word >> 24 & 255);
-        let a    := u64 xs[from + 12] | (u64 xs[from + 13] << 8);
-        let b    := (u64 xs[from + 14] << 16) | (u64 xs[from + 15] << 24);
-        let c    := (u64 xs[from + 16] << 32) | (u64 xs[from + 17] << 40);
-        let d    := (u64 xs[from + 18] << 48) | (u64 xs[from + 19] << 56);
-        let word := u32 ((a | b | c | d) & 0xffffffff);
-        xs[to + 12] := u8 (word & 255);
-        xs[to + 13] := u8 (word >> 8 & 255);
-        xs[to + 14] := u8 (word >> 16 & 255);
-        xs[to + 15] := u8 (word >> 24 & 255);
+      ∧ to + 31 < slice.len xs -> (
+        let a     := u64 xs[from] | (u64 xs[from + 1] << 8);
+        let b     := (u64 xs[from + 2] << 16) | (u64 xs[from + 3] << 24);
+        let c     := (u64 xs[from + 4] << 32) | (u64 xs[from + 5] << 40);
+        let d     := (u64 xs[from + 6] << 48) | (u64 xs[from + 7] << 56);
+        let first := a | b | c | d;
+        xs[to] := u8 (first & 255);
+        xs[to + 1] := u8 (first >> 8 & 255);
+        xs[to + 2] := u8 (first >> 16 & 255);
+        xs[to + 3] := u8 (first >> 24 & 255);
+        xs[to + 4] := u8 (first >> 32 & 255);
+        xs[to + 5] := u8 (first >> 40 & 255);
+        xs[to + 6] := u8 (first >> 48 & 255);
+        xs[to + 7] := u8 (first >> 56 & 255);
+        let a      := u64 xs[from + 8] | (u64 xs[from + 9] << 8);
+        let b      := (u64 xs[from + 10] << 16) | (u64 xs[from + 11] << 24);
+        let c      := (u64 xs[from + 12] << 32) | (u64 xs[from + 13] << 40);
+        let d      := (u64 xs[from + 14] << 48) | (u64 xs[from + 15] << 56);
+        let second := a | b | c | d;
+        xs[to + 8] := u8 (second & 255);
+        xs[to + 9] := u8 (second >> 8 & 255);
+        xs[to + 10] := u8 (second >> 16 & 255);
+        xs[to + 11] := u8 (second >> 24 & 255);
+        xs[to + 12] := u8 (second >> 32 & 255);
+        xs[to + 13] := u8 (second >> 40 & 255);
+        xs[to + 14] := u8 (second >> 48 & 255);
+        xs[to + 15] := u8 (second >> 56 & 255);
+        match count ≤ 16 with
+          | true  -> ()
+          | false -> (
+            let a     := u64 xs[from + 16] | (u64 xs[from + 17] << 8);
+            let b     := (u64 xs[from + 18] << 16) | (u64 xs[from + 19] << 24);
+            let c     := (u64 xs[from + 20] << 32) | (u64 xs[from + 21] << 40);
+            let d     := (u64 xs[from + 22] << 48) | (u64 xs[from + 23] << 56);
+            let third := a | b | c | d;
+            xs[to + 16] := u8 (third & 255);
+            xs[to + 17] := u8 (third >> 8 & 255);
+            xs[to + 18] := u8 (third >> 16 & 255);
+            xs[to + 19] := u8 (third >> 24 & 255);
+            xs[to + 20] := u8 (third >> 32 & 255);
+            xs[to + 21] := u8 (third >> 40 & 255);
+            xs[to + 22] := u8 (third >> 48 & 255);
+            xs[to + 23] := u8 (third >> 56 & 255);
+            let a      := u64 xs[from + 24] | (u64 xs[from + 25] << 8);
+            let b      := (u64 xs[from + 26] << 16) | (u64 xs[from + 27] << 24);
+            let c      := (u64 xs[from + 28] << 32) | (u64 xs[from + 29] << 40);
+            let d      := (u64 xs[from + 30] << 48) | (u64 xs[from + 31] << 56);
+            let fourth := a | b | c | d;
+            xs[to + 24] := u8 (fourth & 255);
+            xs[to + 25] := u8 (fourth >> 8 & 255);
+            xs[to + 26] := u8 (fourth >> 16 & 255);
+            xs[to + 27] := u8 (fourth >> 24 & 255);
+            xs[to + 28] := u8 (fourth >> 32 & 255);
+            xs[to + 29] := u8 (fourth >> 40 & 255);
+            xs[to + 30] := u8 (fourth >> 48 & 255);
+            xs[to + 31] := u8 (fourth >> 56 & 255);
+          );
         true
       )
-  | _ _ _ -> false
+  | _ _ _ _ -> false
 
-let run_of : u32 -> u32 :=
-  | symbol when symbol < 36 -> codes.runs[symbol]
-  | _                       -> 0
+// What the symbol of a cell stands for without its extra bits.
+let run_base : u32 -> u32 :=
+  | cell -> codes.run_bases[cell & 63]
 
-let copy_of : u32 -> u32 :=
-  | symbol when symbol < 53 -> codes.copies[symbol]
-  | _                       -> 0
+let copy_base : u32 -> u32 :=
+  | cell -> codes.copy_bases[cell & 63]
 
 // The numbers up to 3 name one of the last three distances. Without literals before the
 // copy the last one would only make the copy before longer, so they then name the next
 // ones, and 3 the last one less 1. That can give 0, which is no distance.
 // No processor can guess which of these it is, so the numbers are chosen without a branch.
 let distance : u32 -> u32 -> mut {s} tables -> u32 / state s :=
+  | far plain t when 3 < far -> (
+    let (a, b, _) := t.far;
+    t.far := (far - 3, a, b);
+    far - 3
+  )
   | far plain t -> (
     let (a, b, c) := t.far;
-    // 1 to 4 for the last three distances and the last one less 1, 5 for a new one.
-    let named := match far < 4 with
-      | true  -> far + same plain 0
-      | false -> 5;
-    let less := a - same named 4;
-    let one  := match named with
-      | 2 -> b
-      | _ -> less;
-    let two := match named with
-      | 3 -> c
-      | _ -> one;
-    let back := match named with
-      | 5 -> far - 3
-      | _ -> two;
-    let next := match named with
-      | 1 -> b
-      | _ -> a;
-    let last := match named < 3 with
-      | true  -> c
-      | false -> b;
-    t.far := (back, next, last);
-    back
+    // 1 to 4 for the last three distances and the last one less 1.
+    match far + same plain 0 with
+      | 1 -> a
+      | 2 -> (
+        t.far := (b, a, c);
+        b
+      )
+      | 3 -> (
+        t.far := (c, a, b);
+        c
+      )
+      | _ -> (
+        t.far := (a - 1, a, b);
+        a - 1
+      )
   )
 
 let same : u32 -> u32 -> u32 :=

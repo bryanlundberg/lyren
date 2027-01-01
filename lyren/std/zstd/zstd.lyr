@@ -6,8 +6,8 @@ let env.core.(
   bool.(bool, false, true),
   effect.(attempt, fail, state),
   failure.(oom),
-  mem.(alloc, mut, ref),
-  num.(u8, u32, u64),
+  mem.(alloc, mut, ref, stack),
+  num.(u8, u16, u32, u64),
   option.(none, option, some),
   result.(err, ok),
   text.(bytes, str),
@@ -17,9 +17,12 @@ let env.std.(
   encoding.binary.(little),
   zstd.bits.(keep, piece),
   zstd.chains.(effort_of),
-  zstd.dict, zstd.huffman, zstd.literals, zstd.pack, zstd.sequences,
+  zstd.dict, zstd.literals, zstd.pack,
+  zstd.fse.(table),
+  zstd.huffman.(code),
+  zstd.sequences.(tables),
   zstd.moves.(again, stretch),
-  zstd.frames.(blocks, bounds, byte_or, fresh, head, is, largest, past),
+  zstd.frames.(blocks, bounds, byte_or, clear, fresh, head, is, largest, past, work),
   zstd.xxh64,
 )
 let {pub} env.std.zstd.bits.(cut, damaged, dictionary, flaw, too_large)
@@ -38,17 +41,8 @@ let {pub} explain : flaw -> str :=
 let {pub} into :
   u32 -> mut {r} (vec u8) -> bytes -> () / alloc, fail oom, fail flaw, state r :=
   | limit xs packed -> (
-    let first := vec.len xs;
-    match with (
-      attempt flaw
-    ) (
-      frames ((slice.len packed >> 3) + 1) (dict.empty ()) limit first xs 0 packed
-    ) with
-      | ok ()   -> ()
-      | err why -> (
-        vec.truncate first xs;
-        fail why
-      )
+    let _ := started ((slice.len packed >> 3) + 1) limit xs 0 packed;
+    ()
   )
 
 // The same for frames that may need a dictionary.
@@ -59,7 +53,7 @@ let {pub} into_with :
     let first := vec.len xs;
     match with (
       attempt flaw
-    ) (frames ((slice.len packed >> 3) + 1) known limit first xs 0 packed) with
+    ) (frames_with ((slice.len packed >> 3) + 1) known limit first xs 0 packed) with
       | ok ()   -> ()
       | err why -> (
         vec.truncate first xs;
@@ -86,9 +80,14 @@ let {pub} write_with :
 let {pub} frame :
   u32 -> mut {r} (vec u8) -> u32 -> bytes ->
     u32 / alloc, fail oom, fail flaw, state r :=
-  | limit xs start data -> (
+  | limit xs start data -> started 1 limit xs start data
+
+let {pub} frame_with :
+  ref dict -> u32 -> mut {r} (vec u8) -> u32 -> bytes ->
+    u32 / alloc, fail oom, fail flaw, state r :=
+  | known limit xs start data -> (
     let first := vec.len xs;
-    match with (attempt flaw) (either (dict.empty ()) limit xs start data) with
+    match with (attempt flaw) (brought known limit xs start data) with
       | ok stop -> stop
       | err why -> (
         vec.truncate first xs;
@@ -96,12 +95,32 @@ let {pub} frame :
       )
   )
 
-let {pub} frame_with :
-  ref dict -> u32 -> mut {r} (vec u8) -> u32 -> bytes ->
+// Unpack up to so many frames without a dictionary, and give the index behind them. All
+// of them share one state. Its tables take 10 KB, so a new one for each frame, or one that
+// a function returns, would take longer than a short frame.
+let started :
+  u32 -> u32 -> mut {r} (vec u8) -> u32 -> bytes ->
     u32 / alloc, fail oom, fail flaw, state r :=
-  | known limit xs start data -> (
-    let first := vec.len xs;
-    match with (attempt flaw) (either known limit xs start data) with
+  | left limit xs start data -> (
+    let first  := vec.len xs;
+    let codes  := stack.array u16 2048;
+    let runs   := stack.array u32 512;
+    let places := stack.array u32 512;
+    let copies := stack.array u32 512;
+    let far    := (u32 1, u32 4, u32 8);
+    // One expression, since a name for a part would copy its cells.
+    let work : work := mut (
+      code   := code (log := 0, cells := codes),
+      tables := tables (
+        runs   := table (log := 0, cells := runs),
+        places := table (log := 0, cells := places),
+        copies := table (log := 0, cells := copies),
+        known  := false,
+        far    := far,
+      ),
+      literals := vec.empty (),
+    );
+    match with (attempt flaw) (frames left work limit first xs start data) with
       | ok stop -> stop
       | err why -> (
         vec.truncate first xs;
@@ -111,39 +130,55 @@ let {pub} frame_with :
 
 // A frame has eight bytes at least, so an eighth of the bytes bounds their number.
 let frames :
+  u32 -> mut {w} work -> u32 -> u32 -> mut {r} (vec u8) -> u32 -> bytes ->
+    u32 / alloc, fail oom, fail flaw, state r, state w :=
+  | left work limit first xs at packed when 0 < left -> (
+    clear work;
+    let free := limit - (vec.len xs - first);
+    let stop := either 0 (bytes "") work free xs at packed;
+    match 1 < left ∧ stop < slice.len packed with
+      | true  -> frames (left - 1) work limit first xs stop packed
+      | false -> stop
+  )
+  | _ _ _ _ _ at _ -> at
+
+let frames_with :
   u32 -> ref dict -> u32 -> u32 -> mut {r} (vec u8) -> u32 -> bytes ->
     () / alloc, fail oom, fail flaw, state r :=
   | left known limit first xs at packed when 0 < left -> (
-    let stop := either known (limit - (vec.len xs - first)) xs at packed;
+    let stop := brought known (limit - (vec.len xs - first)) xs at packed;
     match stop < slice.len packed with
-      | true  -> frames (left - 1) known limit first xs stop packed
+      | true  -> frames_with (left - 1) known limit first xs stop packed
       | false -> ()
   )
   | _ _ _ _ _ _ _ -> ()
 
-// A frame with data, or one of the sixteen kinds that a reader steps over.
-let either :
+let brought :
   ref dict -> u32 -> mut {r} (vec u8) -> u32 -> bytes ->
     u32 / alloc, fail oom, fail flaw, state r :=
-  | _ _ _ start data when byte_or 0x28 start data >> 4 = 5 -> skipped start data
-  | known limit xs start data when start < 4294967040 -> (
+  | known limit xs start data -> (
+    let work := mut (fresh known.start);
+    either known.id known.data work limit xs start data
+  )
+
+// A frame with data, or one of the sixteen kinds that a reader steps over. id and before
+// are the number and the bytes of the dictionary.
+let either :
+  u32 -> bytes -> mut {w} work -> u32 -> mut {r} (vec u8) -> u32 -> bytes ->
+    u32 / alloc, fail oom, fail flaw, state r, state w :=
+  | _ _ _ _ _ start data when byte_or 0x28 start data >> 4 = 5 -> skipped start data
+  | id before work limit xs start data when start < 4294967040 -> (
     is 0x28 start data;
     is 0xb5 (start + 1) data;
     is 0x2f (start + 2) data;
     is 0xfd (start + 3) data;
-    let (from, summed, window, size) := head known.id (start + 4) data;
+    let (from, summed, window, size) := head id (start + 4) data;
     match size with
       | some n when u64 limit < n -> fail too_large
       | _                         -> ();
     let first := vec.len xs;
-    let work  := mut (fresh known.start);
     let stop  := blocks (slice.len data) (
-      bounds (
-        limit  := limit,
-        first  := first,
-        most   := largest window,
-        before := known.data
-      )
+      bounds (limit := limit, first := first, most := largest window, before := before)
     ) work xs from data;
     let count := u64 (vec.len xs - first);
     match size with
@@ -154,7 +189,7 @@ let either :
       | true  -> sum first xs stop data
       | false -> stop
   )
-  | _ _ _ _ _ -> fail cut
+  | _ _ _ _ _ _ _ -> fail cut
 
 // Four bytes, a size in four more, and as many bytes.
 let skipped : u32 -> bytes -> u32 / fail flaw :=

@@ -31,16 +31,30 @@ let {pub} peek : u32 -> bytes -> u64 :=
   | bit part -> (
     let word := match binary.u64_at little (bit >> 3) part with
       | some word -> word
-      | none      -> last 8 (bit >> 3) part;
+      | none      -> ending (bit >> 3) part;
     word >> (bit & 7)
   )
 
-let last : u32 -> u32 -> bytes -> u64 :=
-  | 0 _ _ -> 0
-  | n at part when at < slice.len part -> (
-    last (n - 1) (at + 1) part << 8 | u64 part[at]
+// The same from an index in the last seven bytes or behind them. Sections that go from
+// their end to the front start there, so this takes the last word and no loop.
+let ending : u32 -> bytes -> u64 :=
+  | at part when slice.len part ≤ at -> 0
+  | at part when 8 ≤ slice.len part  -> (
+    let front := slice.len part - 8;
+    match binary.u64_at little front part with
+      | some word -> word >> ((at - front) << 3 & 63)
+      | none      -> 0
   )
-  | _ _ _ -> 0
+  | at part -> last 8 at part 0
+
+// The n bytes from an index on, the first one lowest, with zeros for those behind the end.
+// It goes from the last one down, so that no call waits for another. A recursion that waits
+// would give every program that reads a frame its frames on a stack with checks.
+let last : u32 -> u32 -> bytes -> u64 -> u64 :=
+  | 0 _ _ sum -> sum
+  | n at part sum when at + n - 1 < slice.len part ->
+    last (n - 1) at part (sum << 8 | u64 part[at + n - 1])
+  | n at part sum -> last (n - 1) at part sum
 
 // The lowest n bits of a word, for n up to 31.
 let {pub} low : u32 -> u64 -> u32 :=

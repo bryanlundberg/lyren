@@ -294,6 +294,25 @@ and the others their fastest one. Go `internal/zstd` and Zig `std` only read.
 - The tables are from before the dictionaries. The room for their tables makes 1,000 bytes
   take about 3 percent longer to read and 7 to write. For megabytes nothing changed.
 
+The reader has become faster since these tables. Megabytes of unpacked data in a second on
+an Apple M2 Max, which had other work to do as well, before and after the change, the best of
+five runs:
+
+| Read | Before | After |
+| --- | --- | --- |
+| Lyren sources, 4,055,010 bytes | 634 | 724 |
+| A program of macOS, 1,357,312 bytes | 409 | 466 |
+| A text in Japanese, 6,378 bytes | 273 | 330 |
+| A part of a source, 1,000 bytes | 140 | 208 |
+| 1,000 bytes that repeat one | 306 | 833 |
+| 1,000 random bytes, which zstd leaves as they are | 588 | 1500 |
+
+For short frames it was work before the first byte. The tables that the format fixes stand
+in [codes.lyr](codes.lyr) as numbers and are not made for each block. Frames without a
+dictionary share one state with 10 KB of tables, which used to be made for each of them
+and copied several times. For long ones the two loops over the sequences have fewer
+operations.
+
 `stream` with parts of 64 KiB took 4 percent longer than `into` for the sources, 8 for the
 program and 20 for the 1,000 bytes, where each frame had a new reader. It unpacked a file
 of 48,000,000 bytes with a window of 1 MiB in 4 MB of memory, and `into` took 93.
