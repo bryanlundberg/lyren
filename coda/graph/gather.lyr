@@ -217,8 +217,29 @@ let written : bytes -> u32 -> u32 -> u32 :=
     match times < 65536 with
       | false -> scatter.forget b
       | true  ->
-        is_inside b n from times there 0
-          |> scatter.store b at (from + 65536 * times) there
+        is_next b (operand b (at + 4))
+          |> scatter.store b at (from + 65536 * times) there (is_inside b n from times there 0)
+  )
+
+// Whether a stored value is a byte load that also went into the word whose bytes the
+// stores before it write, at the next place of that word. `fold` gives this byte for a
+// shift of the word.
+let is_next : bytes -> u32 -> bool :=
+  | b v -> (
+    let (word, n) := scatter.waiting b;
+    let whole := match word with
+      | 65535 -> 0
+      | _     -> record b word;
+    let byte := match mask_of b v with
+      | 1 -> record b v
+      | _ -> 0;
+    match whole with
+      | _ when whole = 0 -> false
+      | _ when byte = 0  -> false
+      | _ when 0 < cells.load b (whole + 10) - cells.load b (byte + 10) -> false
+      | _ when cells.load b (whole + 8) / times_of 1 n % 2 = 0          -> false
+      | _ -> affine.same_address b (cells.load4 b whole) (cells.load4 b (whole + 4) + n)
+        (cells.load4 b byte) (cells.load4 b (byte + 4))
   )
 
 // The half of a word needs no check, see scatter.lyr.
@@ -270,7 +291,8 @@ let mask_of : bytes -> u32 -> u32 :=
     | 0   -> 0
     | row -> cells.load b (row + 8)
 
-// The bytes that the operand at a place holds, if nothing else reads it, or 0.
+// The bytes that the operand at a place holds, or 0. What puts bytes together must have no
+// other reader. A load can have some, and then it stays for them.
 let part : bytes -> u32 -> u32 :=
   | b place -> (
     let v := operand b place;
@@ -278,7 +300,11 @@ let part : bytes -> u32 -> u32 :=
       | 0 -> 0
       | _ -> match regroup.read_count b v = 1 with
         | true  -> v + 1
-        | false -> 0
+        | false -> match stand.definition b v |> code.operation b with
+          | 27 -> v + 1
+          | 28 -> v + 1
+          | 40 -> v + 1
+          | _  -> 0
   )
 
 // Two parts of one word, which have no byte in common.
@@ -594,4 +620,6 @@ let drop : bytes -> u32 -> u32 :=
 let drop_load : bytes -> u32 -> u32 -> u32 :=
   | b at v -> match get (b, record b v + 14) with
     | 0 -> 0
-    | _ -> stand.settle b at
+    | _ -> match regroup.read_count b v with
+      | 1 -> stand.settle b at
+      | _ -> 0

@@ -149,13 +149,13 @@ In one block, `x < L1` followed by `x + d < L2` merges into `x < min(L1, L2 - d)
 ## Bytes that make a word
 
 [`gather.lyr`](gather.lyr) merges little-endian `load8` chains or adjacent `load32` halves (joined by `or`/`add`/`xor`, shifted or multiplied by powers of two, any order; larger whole words replace smaller ones) into unaligned `load16`/`load32`/`load64` at the final combine point:
-- All part loads must dominate the combine with identical [memory state](#what-a-load-knows), single reader each, and `< 65,536` pages (no wrap past `0`).
+- All part loads must dominate the combine with identical [memory state](#what-a-load-knows), and `< 65,536` pages (no wrap past `0`). What combines them has one reader. A load can have others, as where `fold` gives the top byte for `w ≫u 24`, and then it stays for them.
 - A part load is dropped if its full width is proven in-bounds, or if only checks, loads, and pure ops stand between it and the combined load in the same block (preserving trap behavior; checks already removed by `ranges` don't count). All lowerers support unaligned loads (may be slow on [Linux riscv64](../arch/riscv64/README.md)).
 
 ## Words that a program writes byte by byte
 
-[scatter.lyr](scatter.lyr) merges same-block consecutive low-byte stores of a word (via div/shift/mask/rem) into `store32` (4 bytes) or `store16` (first 2 of 2–3 bytes; [store_cells.coda](../../tests/compiler/coda/graph/modules/store_cells.coda)).
-- Runs end at loads, other stores, or calls; skipped in threaded modules; requires `< 65,536` pages. Checks may intervene (trap memory is unobservable), while `spend` allows only already-proven in-bounds bytes to wait. Big-endian, 8-byte, and multi-block byte stores are not yet merged.
+[scatter.lyr](scatter.lyr) merges same-block consecutive low-byte stores of a word (via div/shift/mask/rem) into `store64` (8 bytes of an `i64`), `store32` (the first 4) or `store16` (first 2 of 2–3 bytes; [store_cells.coda](../../tests/compiler/coda/graph/modules/store_cells.coda)). The lower half `wrap w` and `w` itself count as one word, and a shorter store of an `i64` cuts the half off. A byte that was loaded also counts where the same loads made the word, so four bytes copied one by one become one load and one store ([wide_cells.coda](../../tests/compiler/coda/graph/modules/wide_cells.coda): `copied` joins, `beside` has a byte from another address and `changed` one from behind a store).
+- Runs end at loads, other stores, or calls; skipped in threaded modules; requires `< 65,536` pages. Checks may intervene (trap memory is unobservable), while `spend` allows only already-proven in-bounds bytes to wait. Big-endian and multi-block byte stores are not yet merged.
 - Split 64-bit stores `store32 a (wrap x); store32 (a+4) (wrap (x shr_u 32))` merge into `store64 a x` (even unchecked; checks/divs may intervene, `spend` may not per [semantics](../.x/spec/semantics.md); [covered-bytes](../../tests/compiler/coda/graph/runs.md#covered-bytes) checks apply across scales/wraps).
 
 ### Tagged byte addresses
