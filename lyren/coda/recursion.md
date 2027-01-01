@@ -134,6 +134,26 @@ tail call as one that waits if the callee has a loan or a function among its inp
 value is called, or if the program has destructors. A function that asks without need still
 gives its frame back in front of such a call, so a loop stays in constant room.
 
+When the function is finished, its calls are known. If it calls nobody but itself, and only
+at its end, and keeps nothing in memory, it loses the question again, and the frame of 64
+bytes that came with it. `shorter` does in this walk:
+
+```lyren
+let shorter : ref list -> ref list -> bool / diverge :=
+  | x y -> match y with
+    | empty -> false
+    | element (_, ys) -> match x with
+      | empty           -> true
+      | element (_, xs) -> shorter xs ys
+```
+
+A function that hands its call on to another one keeps the question. In `given f x` of
+[`fail_rows_in_copies`](../../tests/compiler/coda/next/deep_programs.txt) the call goes to a
+value, and a function that the lowering puts in front of that value waits for it without a
+question of its own. On 1 January 2027 this rule took 16 % of the instructions from
+[`havlak`](../../.x/bench/awfy/havlak.lyr), 10 % from `json` and 5 % from `cd` and `list`, see
+[the numbers](../../.x/bench/awfy/README.md#walks-along-lists-on-1-january-2027).
+
 Nothing relies on this scan. The graph of the finished functions drops each call of a function
 that asks, and what is left must have no cycle with a call that waits. Otherwise the answer is
 `unsupported memory`.

@@ -29,7 +29,7 @@ This design covers storage, failures, and generic instances in Program mode (see
 | Product, record, `option`, `result`, non-recursive sum | Part words (`<= 16`; larger -> address) | Layout | None |
 | `array t n` / `cell t` | Place address | `n` strided elements / contents | Frame |
 | `vec t` | Place address | Buffer, len, cap, provider | Frame + request for buffer |
-| `box t`, recursive sum | 1-word handle (nullary ctor = odd int) | Handle | Request for payload |
+| `box t`, recursive sum | 1-word handle (nullary ctor = one of the [last numbers](nodes.lyr)) | Handle | Request for payload |
 | Function | Tag + captures | Same | None |
 | `provider` | Counter address | Address | [Arena-ending](../interpret/storage.md) frame, or fixed for const |
 

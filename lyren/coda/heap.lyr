@@ -11,7 +11,7 @@
 //   [4..end)   allocated cells, boxes, and recursive sum nodes (4-byte aligned)
 //
 // Recursive sum representation (1 i32 word):
-//   - nullary constructor with tag k: immediate odd integer `k * 2 + 1` (no alloc)
+//   - nullary constructor with tag k: one of the last numbers, see nodes.lyr (no alloc)
 //   - payload constructor with tag k: 4-byte aligned address `addr >= 4` holding
 //     `[i32 tag, <flattened payload words...>]`
 let env.core.bool.(bool, false, true)
@@ -238,11 +238,11 @@ let lower_cell_write :
       )
   )
 
-// Lower a nullary constructor of a recursive sum as immediate `tag * 2 + 1`.
+// Lower a nullary constructor of a recursive sum as its number.
 let lower_heap_nullary : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | e f ty index at -> (
     let tag := coda_ctor_tag e ty index;
-    ir_vlist_one e f (emit_const32 e f (tag * 2 + 1) at) at
+    ir_vlist_one e f (emit_const32 e f (node_code e ty tag) at) at
   )
 
 // Lower a payload constructor of a recursive sum as `[tag, payload...]` in heap.
@@ -275,7 +275,7 @@ let heap_test_ctor :
     let tag := coda_ctor_tag e t ctor;
     match held with
       | 0 -> (
-        let imm := emit_const32 e f (tag * 2 + 1) at;
+        let imm := emit_const32 e f (node_code e t tag) at;
         (emit_binary e f op_eq v imm at, 1)
       )
       | _ -> (
@@ -308,23 +308,23 @@ let heap_test_ctor :
   )
 
 // Extract the constructor tag of a recursive sum value `v`.
-// If the sum has any nullary constructor, odd `v` decodes as `v >> 1`, while
-// even `v` loads `load32(v)`. Otherwise `v` is always a heap pointer.
+// If the sum has any nullary constructor, a `v` behind all nodes is its number, while any
+// other loads `load32(v)`. Otherwise `v` is always a heap pointer.
 let heap_read_sum_tag : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f t v at -> match coda_sum_has_nullary e t with
     | false -> node_read_tag e f t v at
     | true  -> (
-      let is_imm   := emit_binary e f op_and v (emit_const32 e f 1 at) at;
+      let is_node  := node_is_block e f t v at;
       let j_atype  := load_word f ir_atype_count_off;
       let _        := ir_push_atype e f coda_i32 at;
       let join_blk := ir_new_block e f j_atype 1 at;
       let imm_blk  := ir_new_block e f 0       0 at;
       let ptr_blk  := ir_new_block e f 0       0 at;
       let cstart   := ir_case_start f;
-      let _        := ir_push_case e f 0 ptr_blk 0 0 at;
-      let _        := ir_end_switch f is_imm cstart 1 imm_blk 0 0;
+      let _        := ir_push_case e f 0 imm_blk 0 0 at;
+      let _        := ir_end_switch f is_node cstart 1 ptr_blk 0 0;
       let _        := ir_enter_block f imm_blk;
-      let itag     := emit_binary e f op_shr_u v (emit_const32 e f 1 at) at;
+      let itag     := node_code_tag e f t v at;
       let ivl      := ir_vlist_push e f itag at;
       let _        := ir_end_jump f join_blk ivl 1;
       let _        := ir_enter_block f ptr_blk;

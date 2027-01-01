@@ -2,8 +2,11 @@
 // drop of their owner gives back. In a library they come from the heap of heap.lyr, which
 // never frees.
 //
-// A constructor without a payload is the number `tag * 2 + 1` and needs no block. If only
-// one other is there, its nodes keep no tag.
+// A constructor without a payload is one of the last numbers, `tag * 2 + 1` behind the
+// first of them, and needs no block. No node lies there: a program has at most 2,000 MiB of
+// memory, and the last page of a library is the buffer of its host. So one comparison tells
+// a node from a number, and it also says that the address of a field does not wrap. If only
+// one constructor has a payload, its nodes keep no tag.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -44,10 +47,39 @@ let node_payload_ctor : bytes -> u32 -> u32 -> u32 :=
 let node_is_block : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f t addr at -> match coda_sum_has_nullary e t with
     | false -> emit_const32 e f 1 at
-    | true  -> (
-      let odd := emit_binary e f op_and addr (emit_const32 e f 1 at) at;
-      emit_bool_not e f odd at
-    )
+    | true  -> emit_binary e f op_lt_u addr (emit_const32 e f (node_codes e t) at) at
+
+// The first of the numbers. An instruction of x86-64 holds the usual one in a byte.
+let node_codes : bytes -> u32 -> u32 :=
+  | e t -> match node_constructors e t (first_constructor e (type_second e t)) < 65 with
+    | true  -> 0 - 128
+    | false -> 0 - 65536
+
+let node_constructors : bytes -> u32 -> u32 -> u32 :=
+  | e t ctor -> match ctor with
+    | 0 -> 0
+    | _ -> 1 + node_constructors e t (later_constructor e (type_second e t) ctor)
+
+let node_code : bytes -> u32 -> u32 -> u32 :=
+  | e t tag -> node_codes e t + tag * 2 + 1
+
+// The tag of a number.
+let node_code_tag : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f t code at -> (
+    let first := first_constructor e (type_second e t);
+    match node_constructors e t first - node_payloads e t first with
+      | 1 -> emit_const32 e f (coda_ctor_tag e t (node_plain_ctor e t first)) at
+      | _ -> (
+        let half := emit_binary e f op_shr_u code (emit_const32 e f 1 at) at;
+        let mask := (0 - node_codes e t) / 2 - 1;
+        emit_binary e f op_and half (emit_const32 e f mask at) at
+      )
+  )
+
+let node_plain_ctor : bytes -> u32 -> u32 -> u32 :=
+  | e t ctor -> match node_has_payload e ctor with
+    | false -> ctor
+    | true  -> node_plain_ctor e t (later_constructor e (type_second e t) ctor)
 
 // Ask for a node of a constructor and fill it. The payload is dropped if there is no room.
 let node_make :

@@ -182,6 +182,28 @@ records the move to hardware floating-point arithmetic in `mandelbrot`,
 `nbody` and `cd`. Coda also lowers [square root](../../../lyren/std/next/math.md#cost)
 to a hardware instruction.
 
+### Walks along lists on 1 January 2027
+
+Two changes of the lowering to Coda, before and after on an Apple M2 Max while other builds
+ran, as medians of 15 runs in turn. The other eight programs have the same code in both.
+
+| Program | Instructions (millions) | Cycles (millions) |
+| --- | ---: | ---: |
+| `list` | 373.6 → 352.4 | 71.0 → 68.1 |
+| `json` | 171.6 → 153.3 | 37.0 → 30.7 |
+| `cd` | 365.2 → 345.8 | 102.0 → 95.3 |
+| `havlak` | 679.6 → 567.7 | 133.8 → 100.8 |
+
+- A function that [asks for room](../../../lyren/coda/recursion.md#who-asks) without need no
+  longer does. That gives all of the gain here.
+- An empty list is a [number behind all nodes](../../../lyren/coda/nodes.lyr) instead of 1.
+  So the test for it also says that the address of the tail does not wrap, and x86-64 loads
+  it with `mov esi, [rsi + 0x60041004]` and without an `add` in front. AArch64 has no such
+  address and as many instructions as before.
+
+On x86-64 `list` takes 290.2 instead of 364.4 million instructions with both, as QEMU
+counts them with `-icount shift=0`. Nothing was timed there.
+
 ## Where they differ
 
 The structure of a program and the order of its arithmetic are those of the original. Lyren
