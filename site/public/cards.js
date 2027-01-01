@@ -149,6 +149,11 @@ export function connectCards(signal) {
     if (next && !event.buttons) timer = setTimeout(open, view.card.isConnected ? 40 : 120, next)
     else if (node && !view.card.contains(event.target)) close()
   }, { signal })
+  document.addEventListener('pointerout', event => {
+    if (event.pointerType !== 'mouse' || event.relatedTarget) return
+    if (node?.contains(document.activeElement) || view.card.contains(document.activeElement)) return
+    close()
+  }, { signal })
   document.addEventListener('focusin', event => {
     const next = word(event.target)
     if (next) open(next)
