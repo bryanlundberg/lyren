@@ -4,7 +4,8 @@
 [huffman.lyr](huffman.lyr) · [fse.lyr](fse.lyr) · [codes.lyr](codes.lyr) ·
 [bits.lyr](bits.lyr) · [moves.lyr](moves.lyr) · [xxh64.lyr](xxh64.lyr) ·
 [frames.lyr](frames.lyr) · [stream.lyr](stream.lyr) ·
-[dict.lyr](dict.lyr) · [pack.lyr](pack.lyr) ·
+[dict.lyr](dict.lyr) · [pack.lyr](pack.lyr) · [chains.lyr](chains.lyr) ·
+[alike.lyr](alike.lyr) ·
 [coded.lyr](coded.lyr) · [steps.lyr](steps.lyr) · [fitted.lyr](fitted.lyr) ·
 [turns.lyr](turns.lyr) · [writer.lyr](writer.lyr) ·
 [Suite](spec.lyr) · [Suite of dictionaries](dict_spec.lyr) ·
@@ -71,6 +72,7 @@ value ()
 | `into_with dict limit xs packed` | as `into` | The same as `into` for frames that may need the dictionary |
 | `frame_with dict limit xs start data` | as `frame` | The same as `frame` with a dictionary |
 | `write xs data` | `() / alloc, fail oom, state r` | Puts [one frame](#writing) with `data` behind the bytes of the vec `xs` |
+| `write_level level xs data` | as `write` | The same as `write` with more time for a [smaller frame](#levels) |
 | `write_with dict xs data` | as `write` | The same as `write` for a reader that has the dictionary |
 | `explain flaw` | `str` | A few words for what is wrong |
 
@@ -216,7 +218,36 @@ let blocks : mut reader -> u64 -> u64 / alloc, diverge, fail oom, fail flaw, sta
 | A page in Japanese | 10,050 | 4,582 | 4,383 |
 | `/bin/ls` of macOS | 154,208 | 31,272 | 30,883 |
 
-The writer takes the first copy that it finds, and does not look for a longer one.
+`write` takes the first copy that it finds, and does not look for a longer one.
+
+### Levels
+
+`write_level` takes a level as libzstd does: 1 is what `write` does, and 9 takes the
+longest. 0 is 1, and a number above 9 is 9. The frames differ in the copies alone, so each
+reader takes them.
+
+- From level 2 on each place has a link to the one before it with the same five bytes
+  ([chains.lyr](chains.lyr)). The writer looks at 4 places of such a chain at level 2 and at
+  twice as many for each level more, up to 512, and takes the copy that saves most bits.
+- From level 3 on it waits one place, and from level 6 on two, if the copy there is better.
+- The tables take four bytes for each byte of the data, up to 32 MiB, and up to 256 KiB more.
+  They come from `alloc`, so an arena without that room fails with `oom`.
+- For little data a higher level may cost a few bytes, since it stops at nothing but the
+  copies.
+
+| Level | Sources, 4,055,010 bytes | Seconds | zstd 1.5.7 | Words, 4,000,000 bytes | zstd 1.5.7 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 1,095,876 | 0.03 | 1,090,443 | 1,570,475 | 1,639,904 |
+| 2 | 947,606 | 0.06 | 1,058,772 | 1,443,471 | 1,460,261 |
+| 3 | 873,503 | 0.10 | 987,515 | 1,435,758 | 1,459,680 |
+| 5 | 819,062 | 0.25 | 910,785 | 1,439,771 | 1,461,115 |
+| 7 | 784,692 | 0.65 | 850,121 | 1,437,089 | 1,455,422 |
+| 9 | 766,029 | 1.67 | 833,410 | 1,436,327 | 1,435,311 |
+
+The seconds are those of a program that reads the file, writes the frame and unpacks it
+again, on an Apple M3 Pro. For sources of the same size libzstd
+took a half to a third of this time. These
+sources are parts of the checker of this repository, and not those of [Speed](#speed).
 
 ## How it works
 
@@ -294,6 +325,9 @@ lengths and distances.
 120,000 frames of zstd, cut or changed, stopped no program. Where both read one,
 the data was the same. This module read one that zstd refuses: a changed window size put a
 copy beyond the window, but not beyond the data.
+
+At levels 0 to 10 this writer made 3,000 more frames of eight kinds of data with up to
+300,000 bytes, and zstd 1.5.7 unpacked each of them to the same bytes.
 
 For dictionaries, zstd 1.5.7 wrote 1,200 frames at levels from -5 to 22, with 16
 dictionaries from 1 byte to 400,000. This module read all of them. Of 24,000 changed frames

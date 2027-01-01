@@ -79,6 +79,18 @@ let main :=
     with it "forgets the tables of a block that stays as it is"
       dropped_tables 6 "131604 3403470414"
       dropped_code 7887 "131201 3387617098"
+    with it "writes smaller frames at a higher level"
+      levels 1  5 "181 2819300447"
+      levels 2  5 "182 4256387750"
+      levels 4  5 "175 1598578060"
+      levels 9  5 "175 1598578060"
+      levels 99 5 "175 1598578060"
+    with it "takes the longer copy of the next place"
+      waits 1 "50 3782667908"
+      waits 2 "56 8281776"
+      waits 3 "50 3782667908"
+    with it "goes on in the chains behind a block"
+      levels 3 20000 "330305 750591822"
     with it "writes frames that zstd.into reads one after another"
       expect (twice "a rose" " is a rose") "a rose is a rose"
 
@@ -113,6 +125,49 @@ let ruled : u32 -> u32 -> str -> () / alloc, fail oom, missed :=
     let data := mut (vec.empty ());
     rule count mask 1 data;
     written (vec.view data) wanted
+  )
+
+// So many rows of five words, each with a number of the rule in front.
+let levels : u32 -> u32 -> str -> () / alloc, fail oom, missed :=
+  | level count wanted -> (
+    let data := mut (vec.empty ());
+    rows (count * 8) 1 data;
+    leveled level (vec.view data) wanted
+  )
+
+let rows : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ _     -> ()
+  | left x xs -> (
+    added (48 + mod x 10) xs;
+    added (48 + mod (x >> 4) 10) xs;
+    match x >> 9 & 3 with
+      | 0 -> texts " a rose"       xs
+      | 1 -> texts " a rose is"    xs
+      | 2 -> texts " a tulip is a" xs
+      | _ -> texts " is no rose\n" xs;
+    rows (left - 1) (mod (x * 75 + 74) 65537) xs
+  )
+
+let texts : str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | text xs -> match vec.append (str.bytes text) xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// "abcde" has a copy, and the place behind its first byte has a longer one.
+let waits : u32 -> str -> () / alloc, fail oom, missed :=
+  | level wanted ->
+    leveled level (bytes "abcde-bcdefghijklm-0123456789-abcdefghijklm") wanted
+
+let leveled : u32 -> bytes -> str -> () / alloc, fail oom, missed :=
+  | level data wanted -> (
+    let packed := mut (vec.empty ());
+    let xs     := mut (vec.empty ());
+    zstd.write_level level packed data;
+    match with (attempt flaw) (zstd.into (slice.len data) xs (vec.view packed)) with
+      | ok ()   -> ()
+      | err why -> expect "${zstd.explain why}" "";
+    expect "${crc32.of (vec.view xs)}" "${crc32.of data}";
+    expect "${vec.len packed} ${crc32.of (vec.view packed)}" "${wanted}"
   )
 
 let written : bytes -> str -> () / alloc, fail oom, missed :=

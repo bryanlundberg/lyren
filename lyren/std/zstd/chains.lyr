@@ -1,0 +1,190 @@
+// env.std.zstd.chains: the long search for copies, for the levels above 1. Each place
+// remembers the one before it with the same four bytes, so the places with equal bytes form
+// a chain. The writer takes the best copy of a part of the chain, and waits a place if the
+// next one has a better copy. See README.md.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(i32, u8, u32, u64),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes),
+)
+let env.std.(num.u32.(width), zstd.alike.(same, word))
+
+// What a level looks at: how many places of a chain, how many bytes make a copy good enough
+// to end the search, and how often it waits for the next place.
+let {pub} effort := (
+  places : u32,
+  enough : u32,
+  waits  : u32,
+)
+
+let {pub} effort_of : u32 -> effort :=
+  | 0 -> effort (places := 0,   enough := 0,    waits := 0)
+  | 1 -> effort (places := 0,   enough := 0,    waits := 0)
+  | 2 -> effort (places := 4,   enough := 16,   waits := 0)
+  | 3 -> effort (places := 8,   enough := 24,   waits := 1)
+  | 4 -> effort (places := 16,  enough := 32,   waits := 1)
+  | 5 -> effort (places := 32,  enough := 64,   waits := 1)
+  | 6 -> effort (places := 64,  enough := 128,  waits := 2)
+  | 7 -> effort (places := 128, enough := 256,  waits := 2)
+  | 8 -> effort (places := 256, enough := 512,  waits := 2)
+  | _ -> effort (places := 512, enough := 2048, waits := 2)
+
+// Copies come from up to this many bytes before a place, the window of a frame.
+let window : u32 := 8388608
+
+// Room for the last place of each key and for the links of a chain. Both are a power of
+// two. A place stands at its index in the links, and a later one takes its room after as
+// many bytes as there are links.
+let {pub} heads_for : u32 -> vec u32 / alloc, fail oom :=
+  | size -> zeros (doubled 6 1024 size)
+
+let {pub} links_for : u32 -> vec u32 / alloc, fail oom :=
+  | size -> zeros (doubled 13 1024 size)
+
+// A number doubled until it is not below another one, but only so many times.
+let doubled : u32 -> u32 -> u32 -> u32 :=
+  | left n least when 0 < left ∧ n < least -> doubled (left - 1) (n * 2) least
+  | _ n _ -> n
+
+let zeros : u32 -> vec u32 / alloc, fail oom :=
+  | count -> (
+    let xs := mut (vec.empty ());
+    match vec.repeat (u32 0) count xs with
+      | ok _  -> xs
+      | err _ -> fail (oom ())
+  )
+
+// The next place with a copy of five bytes or more, the length of the copy, where it
+// starts, and the first place that is in no chain yet. The length is 0 if there is none.
+let {pub} next :
+  u32 -> u32 -> u32 -> u32 -> u32 -> effort -> bytes -> mut {h} (slice u32) ->
+    mut {c} (slice u32) -> (u32, u32, u32, u32) / state c, state h :=
+  | left at since one stop how data heads links
+    when 0 < left ∧ at < 4294967200 ∧ at + 9 < stop ∧ at + 9 < slice.len data -> (
+      let (size, before) := best at one stop how data heads links;
+      match size with
+        // It takes longer steps the longer it finds nothing.
+        | 0 ->
+          next (left - 1) (
+            at + 1 + (at - since >> 8)
+          ) since one stop how data heads links
+        | _ -> waited how.waits at size before one stop how data heads links
+    )
+  | _ at _ _ _ _ _ _ _ -> (0, 0, 0, at)
+
+// Whether the place behind this one has a copy that is worth more than one literal more.
+let waited :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> effort -> bytes -> mut {h} (slice u32) ->
+    mut {c} (slice u32) -> (u32, u32, u32, u32) / state c, state h :=
+  | left at size before one stop how data heads links
+    when 0 < left
+      ∧ size < how.enough
+      ∧ at < 4294967200
+      ∧ at + 10 < stop
+      ∧ at + 10 < slice.len data -> (
+        let (more, from) := best (at + 1) one stop how data heads links;
+        match worth size (at - before) one + 4 < worth more (at + 1 - from) one with
+          | true  -> waited (left - 1) (at + 1) more from one stop how data heads links
+          | false -> (at, size, before, at + 2)
+      )
+  | _ at size before _ _ _ _ _ _ -> (at, size, before, at + 1)
+
+// A byte of a copy is worth 4. Its distance costs its bits, but the last one comes free.
+let worth : u32 -> u32 -> u32 -> u32 :=
+  | 0 _ _ -> 0
+  | size back one when back = one -> size * 4 + 32
+  | size back _ -> size * 4 + 32 - (width back & 31)
+
+// The best copy for a place, which enters its chain. The size is 0 if there is none.
+let best :
+  u32 -> u32 -> u32 -> effort -> bytes -> mut {h} (slice u32) -> mut {c} (slice u32) ->
+    (u32, u32) / state c, state h :=
+  | at one stop how data heads links -> (
+    let place := enter at data heads links;
+    let count := slice.len links;
+    let again := match 0 < one ∧ one ≤ at ∧ at < stop with
+      | true  -> same (at - one) at 0 (stop - at) data
+      | false -> 0;
+    match again with
+      | n when 4 < n ->
+        walk how.places place at one stop n (at - one) how data links[0..count]
+      | _            -> walk how.places place at one stop 0 0 how data links[0..count]
+  )
+
+// Go back in the chain of a place, whose number is one more than its index.
+let walk :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> effort -> bytes -> slice u32 ->
+    (u32, u32) :=
+  | left place at one stop size before how data links
+    when 0 < left
+      ∧ size < how.enough
+      ∧ place - 1 < at
+      ∧ at < stop
+      ∧ at - place < window - 2 -> (
+        let from  := place - 1;
+        let found := match ends_alike from at size data with
+          | true  -> same from at 0 (stop - at) data
+          | false -> 0;
+        let later := link from links;
+        let ahead := match later < place with
+          | true  -> later
+          | false -> 0;
+        match 4 < found ∧ worth size (
+          at - before
+        ) one < worth found (at - from) one with
+          | true  -> walk (left - 1) ahead at one stop found from   how data links
+          | false -> walk (left - 1) ahead at one stop size  before how data links
+      )
+  | _ _ _ _ _ size before _ _ _ -> (size, before)
+
+// A longer copy has the byte behind the best one so far. Most places fail this.
+let ends_alike : u32 -> u32 -> u32 -> bytes -> bool :=
+  | from at size data
+    when from < at ∧ at < slice.len data ∧ size < slice.len data - at -> (
+      match data[at + size] with
+        | byte when byte = data[from + size] -> true
+        | _                                  -> false
+    )
+  | _ _ _ _ -> false
+
+let link : u32 -> slice u32 -> u32 :=
+  | at links -> match at & slice.len links - 1 with
+    | i when i < slice.len links -> links[i]
+    | _                          -> 0
+
+// Put the places from one on, up to another one, into their chains.
+let {pub} enter_all :
+  u32 -> u32 -> bytes -> mut {h} (slice u32) -> mut {c} (slice u32) ->
+    () / state c, state h :=
+  | at stop data heads links when at < stop -> (
+    let _ := enter at data heads links;
+    enter_all (at + 1) stop data heads links
+  )
+  | _ _ _ _ _ -> ()
+
+// Put a place into its chain, and give the one that was the last there.
+let enter :
+  u32 -> bytes -> mut {h} (slice u32) -> mut {c} (slice u32) ->
+    u32 / state c, state h :=
+  | at data heads links -> match key_of (word at data) & slice.len heads - 1 with
+    | key when key < slice.len heads -> (
+      let before := heads[key];
+      heads[key] := at + 1;
+      match at & slice.len links - 1 with
+        | i when i < slice.len links -> (
+          links[i] := before;
+        )
+        | _                          -> ();
+      before
+    )
+    | _                              -> 0
+
+// Of five bytes. The highest bits of the product depend on all of them.
+let key_of : u64 -> u32 :=
+  | word -> u32 ((word << 24) * 11400714785074694791 >> 48)
