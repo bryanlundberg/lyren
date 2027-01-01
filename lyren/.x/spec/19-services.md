@@ -124,6 +124,56 @@ that moves nothing though bytes are left is `stopped` with `closed`. A provider 
 reports more bytes than it was offered is `stopped` with `failed`, and the count of
 that step is not trusted.
 
+### Awaited signals
+
+The full dialect exposes two process events through
+`env.std.process.signal` on targets with this service. An import, an
+unpolled future and a program that never calls `listen` leave signal
+handling unchanged.
+
+| Member | Contract |
+| --- | --- |
+| `event` | `interrupt` for SIGINT or `terminate` for SIGTERM |
+| `listen_error` | `busy` or `unavailable io_error` |
+| `listen` | `(mut listener -> a / e) -> result a listen_error / process, e` |
+| `next` | `mut listener -> result event io_error / async, process` |
+
+1. Acquire both signals for the process before calling the body once.
+   A competing or nested call returns `err busy`. Refuse an inherited
+   ignore disposition or foreign handler with `err (unavailable denied)`.
+   Give the same error if the provider cannot cover all threads or
+   guarantee restoration of prior dispositions and masks.
+   Other setup errors carry their `io_error` under `unavailable`.
+   Failed setup leaves no registration, changes no delivery and skips
+   the body. A missing service follows [capability checks](#capability-checks).
+2. Lend the opaque listener exclusively for the body. Its loan may span
+   a local `race` but cannot escape or serve overlapping waits. The
+   listener has neither `send` nor `sync`. The body retains its declared
+   effects, including `async` when it awaits an event. A failure from
+   the body propagates unchanged. Only acquisition errors have type
+   `listen_error`. The provider owns pending events. No user code runs
+   in signal context. Delivery to any thread
+   wakes the owning loop even if it would otherwise sleep indefinitely.
+3. Keep at most one pending event of each kind from acquisition onward,
+   even before the first wait or between waits. Order by first observed
+   batch, with `interrupt` first on a tie. Further deliveries of a pending
+   kind coalesce in place. Count neither raw keystrokes nor signals the
+   host coalesced before delivery.
+4. `next` waits for the oldest event through a
+   [host request](29-concurrency.md#host-requests).
+   Checking for pending events and installing the wake must leave no gap.
+   Only returning `ok` to the waiter removes that event. A cancelled wait
+   or an `err` from the provider consumes nothing. Later cancellation
+   cannot undo a return.
+5. Retain the registration through the body's last cleanup on success,
+   failure or cancellation. Retire its wakes, discard pending events and
+   restore the previous handling exactly once before returning `ok` with
+   the body's answer or propagating its exit. Each delivery belongs to
+   exactly one side of each boundary. No delayed wake can reach a later
+   listener. Other signals and child processes keep their usual behavior.
+
+See the [listener cases](../tests/effects/host/cleanup.lyr).
+
 ### Read-only file views
 
 `env.std.fs.map_read` lends a whole regular file to one callback.

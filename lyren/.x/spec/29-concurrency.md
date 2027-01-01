@@ -270,6 +270,13 @@ performs the operation once it is ready and completes the request then.
    it. The outcome is the same and other tasks wait. Never do so for an operation
    that waits for a peer, since the peer can be a task of the same worker.
 
+An [awaited signal](19-services.md#awaited-signals) makes a waiter ready.
+It has no priority over other children and never cancels the parent.
+Race the wait against the work inside `listen`. If the wait wins, the
+scope cancels the work and runs its cleanup under the ordinary
+[publication rules](#closing-and-publication). Record the observed
+signal kinds and batches separately from parent cancellation for replay.
+
 An operation without `async` in its row [comes back at once](28-computation.md#operations-of-a-program),
 so no handler may turn it into a request.
 

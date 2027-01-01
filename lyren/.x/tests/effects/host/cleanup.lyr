@@ -170,3 +170,170 @@ let updated_inputs := (
     native := pass,
   ),
 )
+
+// Chapter 19, Awaited signals. Inject host deliveries into a fresh process,
+// never answers to next. Check prior dispositions and masks after each run.
+// Deliver SIGINT after work suspends and before it takes its next turn.
+// Deliver another during cleanup. It cannot cut the cleanup short.
+let signal_wins := (
+  id := "EFF.HOST.086",
+  law := "R022",
+  environment := signal_during_work,
+  source := raw """
+    let env.std.process.signal
+
+    let give_turn : () -> () / async
+
+    let work :=
+      | () ->
+        let _ := with defer
+          log "clean"
+        give_turn ()
+        give_turn ()
+        log "finished"
+
+    let run :=
+      | (s : mut signal.listener) -> (
+        let wait := future (
+          match signal.next s with
+            | ok signal.interrupt -> log "interrupt"
+            | _                   -> log "other"
+        );
+        (race (future (work ()), wait)).await
+      )
+
+    let main :=
+      | () -> (
+        let _ := signal.listen run;
+        log "returned"
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    trace := ("interrupt", "clean", "returned"),
+    native := pending,
+  ),
+)
+
+// Once the first wait has suspended, deliver SIGTERM twice in one batch.
+// Let the ready sibling win before the waiter resumes. Deliver SIGINT
+// in the next batch. No further deliveries are needed.
+let signal_retained := (
+  id := "EFF.HOST.087",
+  law := "R022",
+  environment := signal_before_resume,
+  source := raw """
+    let env.std.process.signal
+
+    let run :=
+      | (s : mut signal.listener) -> (
+        let first := future (
+          let _ := signal.next s;
+          false
+        );
+        let won := (race (first, future (true))).await;
+        (won, signal.next s, signal.next s)
+      )
+
+    let main :=
+      | () -> signal.listen run
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    value := "ok (true, ok terminate, ok interrupt)",
+    native := pending,
+  ),
+)
+
+// Two simultaneous waits cannot share the loan that two successive waits use.
+let signal_overlap := (
+  id := "EFF.HOST.088",
+  source := raw """
+    let env.std.process.signal
+
+    let run :=
+      | (s : mut signal.listener) -> (
+        let a := future (signal.next s);
+        let b := future (signal.next s);
+        (join (a, b)).await
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 6, text := "signal.next s"),
+    message := "The first future still has the exclusive loan of s.",
+  ),
+)
+
+// A competing listener cannot disturb the first. Exercise both kinds in
+// the same batch, after the nested refusal and before the first wait.
+let signal_busy := (
+  id := "EFF.HOST.089",
+  environment := signal_together,
+  source := raw """
+    let env.std.process.signal
+
+    let run :=
+      | (s : mut signal.listener) -> (
+        let other := signal.listen (| _ -> ());
+        (other, signal.next s, signal.next s)
+      )
+
+    let main :=
+      | () -> signal.listen run
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    value := "ok (err busy, ok interrupt, ok terminate)",
+    native := pending,
+  ),
+)
+
+// A foreign disposition prevents setup. Remove it before the second
+// call. A failed setup must neither run the body nor retain either signal.
+let signal_setup := (
+  id := "EFF.HOST.090",
+  environment := signal_foreign_handler,
+  source := raw """
+    let env.std.process.signal
+
+    let main :=
+      | () -> (
+        let a := signal.listen (| _ -> u32 1);
+        let b := signal.listen (| _ -> u32 2);
+        (a, b)
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    value := "(err (unavailable denied), ok 2)",
+    native := pending,
+  ),
+)
+
+// Even an already pending signal does not remove async from the signature.
+let signal_without_async := (
+  id := "EFF.HOST.091",
+  source := raw """
+    let env.std.process.signal
+
+    let wait : mut signal.listener -> () / process :=
+      | s -> (
+        let _ := signal.next s;
+        ()
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := effect,
+    at := (line := 3, text := ":"),
+    message := "Waiting for a signal requires async as well as process.",
+  ),
+)

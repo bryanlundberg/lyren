@@ -99,7 +99,7 @@ Operations are called, passed and named like functions; the nearest handler or h
 | --- | --- |
 | `io` | Program arguments or standard stream bytes |
 | `fs.read`, `fs.write` | Reading/inspecting or mutating files, directories and paths |
-| `process` | Running another program |
+| `process` | Running another program, reading the environment or [awaiting signals](19-services.md#awaited-signals) |
 | `clock` | Current time |
 | `random` | Unpredictable bytes |
 | `net` | Network connections or listening ports |
