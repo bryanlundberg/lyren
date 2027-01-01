@@ -240,7 +240,7 @@ cmp "$D/sum.cw" "$D/passed.cw"
 | `retest` | [Specialize a join](thread.md#a-guard-repeated-after-a-join) on a repeated guard or a [known result tag](thread.md#a-known-result-tag) | C5 |
 | `unroll` | [Fully unroll a short search](assured.md#a-short-search) with a call and several latches | [L5](../optimizations/loops.md) |
 | `prune` | [Dead-loop deletion](prune.lyr): delete single-entry pure, non-trapping, non-charging, call-free loops whose exit test proves finite termination when no loop value escapes | [L8](../optimizations/loops.md) |
-| `aside_x64`, `aside_a64` | [Names of their own](tails.md#values-beside-a-rare-call) for the values of a loop in an arm that calls | [G8](../optimizations/machine.md) |
+| `aside_x64`, `aside_a64` | [Names of their own](tails.md#values-beside-a-rare-call) for the values of a loop in an arm that calls. The first one also [asks again](tails.md#a-comparison-for-two-switches) in front of a second switch | [G8](../optimizations/machine.md) |
 | `charges`, `frames`, `once` | Combine `spend`/`enter`/`leave` (≤ 2,147,483,647) per [charge rules](../.x/spec/semantics.md#charges); [defer/cancel room](frames.md); [hoist loop-invariant test](frames.md#a-question-asked-once) | K5, [L7](../optimizations/loops.md) |
 | `loads`, `copies`, `checks`, `gather` | [Forward/kill stores/loads](checks.md#what-a-load-knows) (`ld16`/`ld64` stay); [optimize `mcpy`/`mfill`](checks.md#copies-and-fills); [elide/merge checks & dead loads](checks.md#one-check-for-two); [merge byte/half loads/stores](checks.md#bytes-that-make-a-word) | [M6, M9](../optimizations/memory.md), K1 |
 | `bare` | Replaces [`cpu`](features.md#who-answers) with `0` (alone = `bare` + `all`) | – |

@@ -1,0 +1,194 @@
+// Ask again in front of a switch what an earlier block has asked.
+//
+//   c = x <u 1000                    c = x <u 1000
+//   ? c                              ? c
+//   ...                        ->    ...
+//   ? c                              d = x <u 1000
+//                                    ? d
+//
+// A processor with flags branches right behind a comparison. For a second switch it has to
+// make a 0 or 1 of the answer, keep that in a register, and test it there. To compare again
+// takes no longer than that test, if x is there anyway.
+//
+// So each reader of the answer has to be a switch, and behind each one in another block
+// somebody else still reads x. Then every such switch gets a comparison of its own, and the
+// first one goes to the flags alone. The other operand is a literal.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.stand
+
+let env.package.graph.plain
+
+let env.package.graph.paired
+
+// What stand.ends_as says of a block whose switch gets a comparison. 1 and 2 stand there for
+// one that ends early or with another switch, see stand.cut and stand.end_with.
+let own_test := 3
+
+// How many walks over the function there are at most.
+let most_walks := 64
+
+// Return how many switches get a comparison of their own.
+let {pub} find : bytes -> u32 -> u32 :=
+  | b reached -> each b reached 0 most_walks 0
+
+let each : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k left found -> match k with
+    | _ when k = reached -> found
+    | _ when left = 0    -> found
+    | _ -> (
+      let n := flow.nth b reached k;
+      match asked_before b n with
+        | 0 -> each b reached (k + 1) left found
+        | v -> match all_follow b reached 0 (v - 1) true with
+          | false -> each b reached (k + 1) (left - 1) found
+          | true  -> (
+            let _ := put (b, stand.ends_as n, own_test);
+            each b reached (k + 1) (left - 1) (found + 1)
+          )
+    )
+
+// One more than the key of the switch of a block, if it is such a comparison of another
+// block, or else 0.
+let asked_before : bytes -> u32 -> u32 :=
+  | b n -> (
+    let last := flow.ending b n;
+    match code.operation b last with
+      | 24 -> (
+        let v := cells.load b (last + 2);
+        match homes.block b v = n with
+          | true  -> 0
+          | false -> match stand.definition b v |> compares b with
+            | true  -> v + 1
+            | false -> 0
+      )
+      | _  -> 0
+  )
+
+// Whether an instruction compares a word with a literal.
+let compares : bytes -> u32 -> bool :=
+  | b at -> match at with
+    | 0 -> false
+    | _ -> match code.operation b at - 14 < 4 with
+      | false -> false
+      | true  -> match cells.load b (at + 2) |> is_literal b with
+        | true  -> false
+        | false -> cells.load b (at + 4) |> is_literal b
+
+let is_literal : bytes -> u32 -> bool :=
+  | b v -> match stand.definition b v with
+    | 0  -> false
+    | at -> code.operation b at = 0
+
+// Whether only switches read the answer v, and its first operand lasts at all of them.
+let all_follow : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b reached k v so_far -> match so_far with
+    | false -> false
+    | true  -> match k with
+      | _ when k = reached -> true
+      | _ -> (
+        let n    := flow.nth b reached k;
+        let last := flow.ending b n;
+        let from := flow.start b n |> code.after_list b;
+        let fine := match true with
+          | _ when reads_within b from last v -> false
+          | _ when on_edges b last v          -> false
+          | _ when ends_with b last v         -> follows b reached n last v
+          | _                                 -> true;
+        all_follow b reached (k + 1) v fine
+      )
+
+// An ending that reads v is a switch on it, in the block of v or where x lasts.
+let follows : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached n last v -> match code.operation b last with
+    | 24 -> match homes.block b v = n with
+      | true  -> true
+      | false -> lasts b reached 0 n (cells.load b (stand.definition b v + 2))
+    | _  -> false
+
+// Whether a block that n dominates still reads x, or n itself.
+let lasts : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached k n x -> match k with
+    | _ when k = reached -> false
+    | _ -> (
+      let m    := flow.nth b reached k;
+      let here := match flow.dominates b n m with
+        | false -> false
+        | true  -> (
+          let last := flow.ending b m;
+          let from := flow.start b m |> code.after_list b;
+          match true with
+            | _ when reads_within b from last x -> true
+            | _ when on_edges b last x          -> true
+            | _                                 -> ends_with b last x
+        );
+      match here with
+        | true  -> true
+        | false -> lasts b reached (k + 1) n x
+    )
+
+let reads_within : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at last v -> match at with
+    | _ when at = last -> false
+    | _ -> match reads b at v with
+      | true  -> true
+      | false -> reads_within b (code.after b at) last v
+
+let reads : bytes -> u32 -> u32 -> bool :=
+  | b at v -> code.operands b at |> has b v
+
+let ends_with : bytes -> u32 -> u32 -> bool :=
+  | b last v -> code.last_operands b last |> has b v
+
+// One operand can stand apart from the others.
+let has : bytes -> u32 -> (u32, u32, u32) -> bool :=
+  | b v (one, from, stop) -> match one with
+    | 0 -> is_among b from stop v
+    | _ -> match cells.load b one = v with
+      | true  -> true
+      | false -> is_among b from stop v
+
+let on_edges : bytes -> u32 -> u32 -> bool :=
+  | b last v -> (
+    let (way, left) := code.first_edge b last;
+    some_edge b way left v
+  )
+
+let some_edge : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b way left v -> match left with
+    | 0 -> false
+    | _ -> match is_among b (way + 4) (code.after_edge b way) v with
+      | true  -> true
+      | false -> (
+        let (following, rest) := code.next_edge b way left;
+        some_edge b following rest v
+      )
+
+let is_among : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop v -> match at with
+    | _ when at = stop           -> false
+    | _ when cells.load b at = v -> true
+    | _                          -> is_among b (at + 2) stop v
+
+// Write the comparison in front of the ending of a block, which then reads this one, and
+// what else belongs there.
+let {pub} before_ending : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b n to value -> match get (b, stand.ends_as n) = own_test with
+    | false -> paired.before_ending b n to value
+    | true  -> (
+      let v  := flow.ending b n + 2 |> cells.load b;
+      let at := stand.definition b v;
+      let (next, more) := plain.instruction b at (at + 6) v to value;
+      paired.before_ending b n next more
+    )

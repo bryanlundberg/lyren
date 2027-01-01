@@ -247,3 +247,18 @@ change, and so does `real` with its float in
 each turn, `few` has registers for all, `leaves` reads only two words behind its call,
 `shared` has another way around the block behind the arm, and the arm of `escape` leads out
 of the loop.
+
+## A comparison for two switches
+
+x86-64 branches on the flags right behind a comparison. A second switch on the same answer
+needs it as a number, which takes `setb` and `movzx` there, a register on the way and a
+`test` later. [repeats.lyr](repeats.lyr) puts the comparison in front of that switch again,
+where one `cmp` takes the place of the `test`.
+
+Each reader of the answer has to be a switch, or the number is needed anyway. The second
+operand is a literal, and at each such switch somebody else still reads the first one, so no
+value lasts longer for it. In
+[asked_twice.coda](../../tests/compiler/coda/graph/modules/asked_twice.coda)
+([result](../../tests/compiler/coda/graph/modules/asked_twice_less.coda)) `ended`, `read` and
+`between` each miss one of these. aarch64 makes the number in one instruction and tests it in
+another one, so it gains nothing and keeps the answer.
