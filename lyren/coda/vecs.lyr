@@ -46,6 +46,9 @@ let lower_vec_op :
       | gives_view     -> lower_vec_view b e f arg at
       | pops           -> lower_vec_pop  b e f arg at
       | cuts           -> lower_vec_truncate b e f node arg at
+      | frees_room     -> lower_vec_shrink   b e f node arg at
+      | repeats_item   -> lower_vec_repeat   b e f node arg at
+      | copies_run     -> lower_vec_run      b e f node arg at
       | trades_parts   -> lower_vec_turn     b e f node arg at
       | moves_parts    -> lower_vec_pour     b e f node arg at
       | pushes         -> lower_vec_push     b e f node arg at
@@ -171,15 +174,7 @@ let lower_vec_truncate :
   | b e f node count_arg at -> match second_vec b e count_arg at with
     | no_vec -> (0, 0)
     | vec_of (vec_arg, elem) -> (
-      let (count, vptr) := match node_detail b node = call_piped with
-        | true  -> (
-          let vp := lower_scalar b e f vec_arg at;
-          (lower_scalar b e f count_arg at, vp)
-        )
-        | false -> (
-          let n := lower_scalar b e f count_arg at;
-          (n, lower_scalar b e f vec_arg at)
-        );
+      let (count, vptr) := lower_count_and_vec b e f node count_arg vec_arg at;
       match ir_goes_on e f with
         | false -> (0, 0)
         | true  -> lower_vec_truncate_ir e f vptr count elem at
@@ -207,6 +202,44 @@ let lower_vec_truncate_ir :
     let _ := ir_enter_block f done_blk;
     (0, 0)
   )
+
+// Lower `vec.shrink n xs : ()`, see buffer_emit_shrink. Items without a size have no slots.
+let lower_vec_shrink :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node count_arg at -> match second_vec b e count_arg at with
+    | no_vec -> (0, 0)
+    | vec_of (vec_arg, elem) -> (
+      let (count, vptr) := lower_count_and_vec b e f node count_arg vec_arg at;
+      let stride := heap_type_bytes e f elem at;
+      match true with
+        | _ when opposite (ir_goes_on e f) -> (0, 0)
+        | _ when stride = 0                -> (0, 0)
+        | _ -> (
+          let align := coda_layout_align e elem at;
+          let extra := match 8 < align with
+            | true  -> align
+            | false -> 0;
+          let vl := ir_vlist_push e f vptr  at;
+          let _  := ir_vlist_push e f count at;
+          let _  := ir_vlist_push e f (emit_const32 e f stride at) at;
+          let _  := ir_vlist_push e f (emit_const32 e f extra  at) at;
+          let _  := emit_rt_call_n e f rt_buffer_shrink vl 4 0 at;
+          (0, 0)
+        )
+    )
+
+// A count and the vec behind it, in the order of the source.
+let lower_count_and_vec :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node count_arg vec_arg at -> match node_detail b node = call_piped with
+    | true  -> (
+      let vptr := lower_scalar b e f vec_arg at;
+      (lower_scalar b e f count_arg at, vptr)
+    )
+    | false -> (
+      let count := lower_scalar b e f count_arg at;
+      (count, lower_scalar b e f vec_arg at)
+    )
 
 // The vec of an operation that takes it behind another input, and its element type.
 let second_input := (
@@ -534,15 +567,7 @@ let lower_vec_reserve :
   | b e f node count_arg at -> match second_vec b e count_arg at with
     | no_vec -> (0, 0)
     | vec_of (vec_arg, elem) -> (
-      let (count, vptr) := match node_detail b node = call_piped with
-        | true  -> (
-          let vp := lower_scalar b e f vec_arg at;
-          (lower_scalar b e f count_arg at, vp)
-        )
-        | false -> (
-          let n := lower_scalar b e f count_arg at;
-          (n, lower_scalar b e f vec_arg at)
-        );
+      let (count, vptr) := lower_count_and_vec b e f node count_arg vec_arg at;
       let stride := heap_type_bytes e f elem at;
       match true with
         | _ when opposite (ir_goes_on e f) -> (0, 0)

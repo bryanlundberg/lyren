@@ -1,0 +1,164 @@
+// Copies of items whose bytes say everything about them: one item many times behind those
+// of a vec, and runs of items over others.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Lower `vec.repeat x n xs : result () alloc_error`. One request makes room for all
+// copies. The first one is written here, and rt_buffer_fill makes the others of it.
+let lower_vec_repeat :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node item_arg at -> (
+    let count_arg := vec_argument b item_arg;
+    match second_vec b e count_arg at with
+      | no_vec -> (0, 0)
+      | vec_of (vec_arg, elem) -> (
+        let piped := node_detail b node = call_piped;
+        let first := match piped with
+          | true  -> lower_scalar b e f vec_arg at
+          | false -> 0;
+        let (evs, _) := lower_expr b e f item_arg false;
+        let count := lower_scalar b e f count_arg at;
+        let vptr  := match piped with
+          | true  -> first
+          | false -> lower_scalar b e f vec_arg at;
+        let stride := heap_type_bytes e f elem at;
+        match true with
+          | _ when opposite (ir_goes_on e f) -> (0, 0)
+          | _ when dr_type_owns e f elem at  -> (unsupported e missing_memory at, 0)
+          | _ when stride = 0                -> lower_vec_fit_zst e f vptr count true at
+          | _ when coda_count_values e elem at < 2 ->
+            (unsupported e missing_type_form at, 0)
+          | _ -> lower_vec_repeat_ir e f vptr (elem, evs) count stride
+            (coda_layout_align e elem at) at
+      )
+  )
+
+let lower_vec_repeat_ir :
+  bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f vptr (elem, evs) count stride al at -> (
+    let join_blk := ir_new_i32_block e f 1;
+    let ref_blk  := ir_new_block e f 0 0 at;
+    let grow_blk := ir_new_block e f 0 0 at;
+    let put_blk  := ir_new_i32_block e f 1;
+    let some_blk := ir_new_block e f 0 0 at;
+    let done_blk := ir_new_block e f 0 0 at;
+    let len_p    := heap_addr_at e f vptr 4 at;
+    let len      := emit_load32 e f len_p at;
+    let cap      := emit_load32 e f (heap_addr_at e f vptr 8 at) at;
+    let need     := emit_binary e f op_add  len  count at;
+    let free     := emit_binary e f op_sub  cap  len   at;
+    let full     := emit_binary e f op_lt_u free count at;
+    let old      := ir_vlist_push e f (emit_const32 e f 0 at) at;
+    let _        := ir_end_test e f full grow_blk 0 0 put_blk old 1;
+    let _        := ir_enter_block f grow_blk;
+    let _        := lower_vec_append_grow e f ref_blk vptr len cap need stride al at;
+    let new      := ir_vlist_push e f (emit_const32 e f 1 at) at;
+    let _        := ir_end_jump f put_blk new 1;
+    let _        := ir_enter_block     f put_blk;
+    let fresh    := ir_blk_args_vstart f put_blk;
+    let _        := ir_end_test e f count some_blk 0 0 done_blk 0 0;
+    let _        := ir_enter_block f some_blk;
+    let slot     := coda_elem_addr e f (emit_load32 e f vptr at) len stride at;
+    let _        := heap_store_value e f elem slot 0 evs at;
+    let width    := emit_const32 e f stride at;
+    let args     := ir_vlist_push e f slot  at;
+    let _        := ir_vlist_push e f width at;
+    let _        := ir_vlist_push e f (emit_binary e f op_mul count width at) at;
+    let _        := ir_vlist_push e f fresh at;
+    let _        := emit_rt_call_n e f rt_buffer_fill args 4 0 at;
+    let _        := emit_store32 e f len_p need at;
+    let _        := ir_end_jump f done_blk 0 0;
+    let _        := ir_enter_block f done_blk;
+    let _        := coda_emit_tagged_jump e f 1 0 0 join_blk at;
+    let _        := ir_enter_block f ref_blk;
+    let _        := coda_emit_tagged_jump e f 0 0 0 join_blk at;
+    coda_finish_join e f join_blk 1 at
+  )
+
+// Lower `vec.copy_within from to count xs : ()`. Nothing changes unless both runs are
+// there. They may overlap, since a copy reads all of its bytes first.
+let lower_vec_run :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node from_arg at -> (
+    let to_arg    := vec_argument b from_arg;
+    let count_arg := vec_argument b to_arg;
+    match second_vec b e count_arg at with
+      | no_vec -> (0, 0)
+      | vec_of (vec_arg, elem) -> (
+        let piped := node_detail b node = call_piped;
+        let first := match piped with
+          | true  -> lower_scalar b e f vec_arg at
+          | false -> 0;
+        let from  := lower_scalar b e f from_arg  at;
+        let to    := lower_scalar b e f to_arg    at;
+        let count := lower_scalar b e f count_arg at;
+        let vptr  := match piped with
+          | true  -> first
+          | false -> lower_scalar b e f vec_arg at;
+        let stride := heap_type_bytes e f elem at;
+        match true with
+          | _ when opposite (ir_goes_on e f) -> (0, 0)
+          | _ when dr_type_owns e f elem at  -> (unsupported e missing_memory at, 0)
+          | _ when stride = 0                -> (0, 0)
+          | _ -> lower_vec_run_ir e f vptr (from, to, count) stride at
+      )
+  )
+
+let lower_vec_run_ir :
+  bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 -> (u32, u32) :=
+  | e f vptr (from, to, count) stride at -> (
+    let there := ir_new_block e f 0 0 at;
+    let moves := ir_new_block e f 0 0 at;
+    let done  := ir_new_block e f 0 0 at;
+    let len   := emit_load32 e f (heap_addr_at e f vptr 4 at) at;
+    let _     := ir_end_test e f (emit_binary e f op_lt_u len count at)
+      done 0 0 there 0 0;
+    let _    := ir_enter_block f there;
+    let last := emit_binary e f op_sub len count at;
+    let past := emit_binary e f op_or (emit_binary e f op_lt_u last from at)
+      (emit_binary e f op_lt_u last to at) at;
+    let _     := ir_end_test e f past done 0 0 moves 0 0;
+    let _     := ir_enter_block f moves;
+    let buf   := emit_load32 e f vptr at;
+    let whole := emit_binary e f op_mul count (emit_const32 e f stride at) at;
+    let onto  := coda_elem_addr e f buf to   stride at;
+    let start := coda_elem_addr e f buf from stride at;
+    let _     := emit_copy e f onto start whole at;
+    let _     := ir_end_jump f done 0 0;
+    let _     := ir_enter_block f done;
+    (0, 0)
+  )
+
+// Lower `slice.copy from to : ()`, as many items as both slices have.
+let lower_slice_copy : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f from_arg at -> (
+    let to_arg := vec_argument b from_arg;
+    let ty     := match from_arg with
+      | 0 -> 0
+      | _ -> coda_unloan e (coda_node_type b e from_arg);
+    match true with
+      | _ when to_arg = 0 -> (unsupported e missing_expression at, 0)
+      | _ when opposite (words_are_slice e ty (type_kind e ty)) ->
+        (unsupported e missing_type_form at, 0)
+      | _ -> (
+        let elem := resolve e (type_first e ty);
+        let (fvs, fvc) := lower_lent b e f from_arg false;
+        let (tvs, tvc) := lower_lent b e f to_arg   false;
+        let stride := heap_type_bytes e f elem at;
+        match true with
+          | _ when opposite (ir_goes_on e f) -> (0, 0)
+          | _ when opposite (fvc = 2)        -> (unsupported e missing_type_form at, 0)
+          | _ when opposite (tvc = 2)        -> (unsupported e missing_type_form at, 0)
+          | _ when dr_type_owns e f elem at  -> (unsupported e missing_memory    at, 0)
+          | _ when stride = 0                -> (0, 0)
+          | _ -> (
+            let have := ir_vlist_at f (fvs + 1);
+            let room := ir_vlist_at f (tvs + 1);
+            let count := host_either e f (emit_binary e f op_lt_u have room at) have room;
+            let whole := emit_binary e f op_mul count (emit_const32 e f stride at) at;
+            let _     := emit_copy e f (ir_vlist_at f tvs) (ir_vlist_at f fvs) whole at;
+            (0, 0)
+          )
+      )
+  )

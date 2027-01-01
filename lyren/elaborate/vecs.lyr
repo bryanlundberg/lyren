@@ -7,8 +7,11 @@
 //   len, capacity : ref (vec t) -> u32
 //   push : t -> mut (vec t) -> result () (t, alloc_error) / alloc, state
 //   append : slice t -> mut (vec t) -> result () alloc_error / alloc, state
+//   repeat : t -> u32 -> mut (vec t) -> result () alloc_error / alloc, state
+//   copy_within : u32 -> u32 -> u32 -> mut (vec t) -> () / state
 //   pop : mut (vec t) -> option t / state
 //   truncate : u32 -> mut (vec t) -> () / state
+//   shrink : u32 -> mut (vec t) -> () / state
 //   turn : u32 -> u32 -> u32 -> mut (vec t) -> () / state
 //   pour : u32 -> mut (vec t) -> mut (vec t) -> result () alloc_error / alloc, state
 //   view : ref (vec t) -> slice t
@@ -47,8 +50,9 @@ let vec_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | 0 -> 0
       | _ -> named_vec b e origin;
     let named := match member with
-      | pushes  -> known_vec b e last
-      | appends -> known_vec b e last
+      | pushes       -> known_vec b e last
+      | appends      -> known_vec b e last
+      | repeats_item -> known_vec b e last
       | moves_parts -> match type_kind e source with
         | 89 -> new_type e type_vec (type_first e source) 0 0 at
         | _  -> match known_vec b e origin with
@@ -109,32 +113,23 @@ let member_type : bytes -> vec_member -> u32 -> u32 -> u32 -> u32 :=
         new_type e type_arrow element (new_type e type_arrow lent given writes at) 0 at
       )
       | appends -> (
-        let region := fresh_region e;
-        let part   := slice_of e (type_first e held) 0 at;
-        let cause  := new_type e type_alloc_error 0    0      0 at;
-        let given  := new_type e type_result      unit cause  0 at;
-        let lent   := new_type e type_mut         held region 0 at;
-        let writes := effect_alloc + state_of region;
-        new_type e type_arrow part (new_type e type_arrow lent given writes at) 0 at
+        let part := slice_of e (type_first e held) 0 at;
+        new_type e type_arrow part (growing_type e held at) 0 at
       )
-      | pops    -> (
+      | repeats_item -> (
+        let rest := new_type e type_arrow (prim type_u32) (growing_type e held at) 0 at;
+        new_type e type_arrow (type_first e held) rest 0 at
+      )
+      | copies_run   -> writing_type e held 3 at
+      | pops -> (
         let region := fresh_region e;
         let given  := new_type e type_option (type_first e held) 0 0 at;
         let lent   := new_type e type_mut held region 0 at;
         new_type e type_arrow lent given (state_of region) at
       )
-      | cuts    -> (
-        let region := fresh_region e;
-        let lent   := new_type e type_mut held region 0 at;
-        let rest   := new_type e type_arrow lent unit (state_of region) at;
-        new_type e type_arrow (prim type_u32) rest 0 at
-      )
-      | trades_parts -> (
-        let region := fresh_region e;
-        let lent   := new_type e type_mut held region 0 at;
-        let rest   := new_type e type_arrow lent unit (state_of region) at;
-        inputs_to e (prim type_u32) rest 3 at
-      )
+      | cuts -> writing_type e held 1 at
+      | frees_room   -> writing_type e held 1 at
+      | trades_parts -> writing_type e held 3 at
       | moves_parts  -> (
         let region := fresh_region e;
         let other  := match type_kind e source with
@@ -154,6 +149,25 @@ let member_type : bytes -> vec_member -> u32 -> u32 -> u32 -> u32 :=
         new_type e type_arrow (new_type e type_ref held 0 0 at) part 0 at
       )
       | no_member    -> unsupported e missing_expression at
+  )
+
+// So many u32 and then mut (vec t) -> () / state
+let writing_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e held counts at -> (
+    let region := fresh_region e;
+    let lent   := new_type e type_mut held region 0 at;
+    let rest   := new_type e type_arrow lent (prim type_unit) (state_of region) at;
+    inputs_to e (prim type_u32) rest counts at
+  )
+
+// mut (vec t) -> result () alloc_error / alloc, state
+let growing_type : bytes -> u32 -> u32 -> u32 :=
+  | e held at -> (
+    let region := fresh_region e;
+    let cause  := new_type e type_alloc_error 0 0 0 at;
+    let given  := new_type e type_result (prim type_unit) cause 0 at;
+    let lent   := new_type e type_mut held region 0 at;
+    new_type e type_arrow lent given (effect_alloc + state_of region) at
   )
 
 let measure_type : bytes -> u32 -> u32 -> u32 :=

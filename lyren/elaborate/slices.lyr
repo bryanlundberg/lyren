@@ -24,6 +24,15 @@ let slice_length : bytes -> u32 -> u32 :=
     new_type e type_arrow lent (prim type_u32) 0 at
   )
 
+// A member of slice that no call has in front of it yet.
+let slice_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node how at -> match slice_member_of b (first_child b node) with
+    | counts_elements    -> slice_length e at
+    | finds_element      -> slice_get    e at
+    | lends_element      -> unsupported e missing_expression at
+    | copies_elements    -> unsupported e missing_expression at
+    | no_slice_operation -> read_field b e node how
+
 // slice t or slice t n, where n is an index as in array t n.
 let slice_type : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e element at -> (
@@ -432,18 +441,50 @@ let synth_exclusive : bytes -> bytes -> u32 -> u32 :=
 // tell. No stage has a slice whose length is an input yet, and one that hides its length
 // has no n.
 let lends_at : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match called_slice b e head with
+    | lends_element      -> true
+    | counts_elements    -> false
+    | finds_element      -> false
+    | copies_elements    -> false
+    | no_slice_operation -> false
+
+let copies_slice : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match called_slice b e head with
+    | copies_elements    -> true
+    | lends_element      -> false
+    | counts_elements    -> false
+    | finds_element      -> false
+    | no_slice_operation -> false
+
+let called_slice : bytes -> bytes -> u32 -> slice_member :=
   | b e head -> match node_kind b head = tree_select with
-    | false -> false
-    | true  -> (
-      let atom := first_child b head;
-      match prelude_head b e atom word_slice with
-        | false -> false
-        | true  -> match slice_member_of b atom with
-          | lends_element      -> true
-          | counts_elements    -> false
-          | finds_element      -> false
-          | no_slice_operation -> false
-    )
+    | false -> no_slice_operation
+    | true  -> match prelude_head b e (first_child b head) word_slice with
+      | false -> no_slice_operation
+      | true  -> slice_member_of b (first_child b head)
+
+// slice.copy : slice t -> mut (slice t) -> () / state copies as many elements as both
+// slices have. The loan of the second one is exclusive, so they share none.
+let synth_slice_copy : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let head     := first_child b node;
+    let argument := next_sibling b head;
+    let at       := node_start b head;
+    match count_arguments b argument 0 with
+      | 2 -> (
+        let element := fresh_meta e at;
+        let region  := fresh_region e;
+        let part    := slice_of e element 0 at;
+        let lent    := new_type e type_mut part region 0 at;
+        let writes  := state_of region;
+        let rest    := new_type e type_arrow lent (prim type_unit) writes at;
+        let callee  := new_type e type_arrow part rest 0 at;
+        let result  := apply_call b e head callee argument (earlier_input b e node);
+        let _       := keeps_copies e element (node_start b argument);
+        result
+      )
+      | _ -> unsupported e missing_expression at
+  )
 
 let synth_at : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node expected -> (

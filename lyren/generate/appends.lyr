@@ -97,3 +97,69 @@ let emit_append : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       );
     emit_byte g 59
   )
+
+// vec.repeat x n xs: n copies of an element of at most eight bytes that stands in the
+// buffer itself, see vec_repeat in runtime_repeats.lyr.
+let repeat_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node written counted at -> (
+    let target := lent_input g b (next_sibling b counted);
+    let unused := discarded_node g = node;
+    let known  := named_element g b target;
+    let _      := match known with
+      | 0 -> note_guess g b written
+      | _ -> expect g b written known;
+    let ordered := match runs_in_order g b node written target with
+      | true  -> runs_in_order g b node counted target
+      | false -> false;
+    let (ty, value) := match ordered with
+      | true  -> lower g b written
+      | false -> not_lowered g at;
+    let element := match true with
+      | _ when generation_failed g -> 0
+      | _ when known = 0           -> ty
+      | _ when ty = type_never     -> ty
+      | _                          -> checked_type g b written ty known;
+    let (two, count) := lower_place g b counted;
+    match true with
+      | _ when generation_failed g -> (0, 0)
+      | _ when ty = type_never     -> (type_never, 0)
+      | _ when two = type_never    -> (type_never, 0)
+      | _ when opposite (repeats_words g element) -> not_lowered g (node_start b written)
+      | _ -> (
+        let _ := meet_vec g b target (vec_type g element at);
+        let (found, vec) := lend_changing g b target element;
+        match generation_failed g with
+          | true  -> (0, 0)
+          | false -> (
+            let _   := note_effect g;
+            let _   := note_growth g vec at;
+            let tag := fresh_variable g at;
+            let _   := emit_binding  g tag;
+            let _   := emit_text     g "vec_repeat m ";
+            let _   := emit_variable g vec;
+            let _   := emit_byte     g 32;
+            let _   := emit_decimal g (stored_bytes g element);
+            let _   := emit_byte g 32;
+            let _   := emit_operand g b count;
+            let _   := match stored_words g element with
+              | 1 -> (
+                let _ := emit_byte g 32;
+                let _ := emit_operand g b value;
+                emit_text g " 0"
+              )
+              | _ -> emit_halves g b value;
+            let _ := emit_byte g 59;
+            let _ := end_vec g found vec at;
+            match unused with
+              | true  -> (type_unit, 0)
+              | false -> (outcome_type g type_unit type_oom lacking_expression at, tag)
+          )
+      )
+  )
+
+let repeats_words : bytes -> u32 -> bool :=
+  | g element -> match true with
+    | _ when opposite (plain_storage g element) -> false
+    | _ when stored_words g element = 1         -> true
+    | _ when stored_words g element = 2         -> is_whole g element
+    | _                                         -> false

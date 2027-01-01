@@ -967,3 +967,99 @@ let main :=
         let j := get (ref b);
         next (mutex.new (k + j), mutex.new k, n + 1)
       )
+
+=== parts_repeated
+// Copies of items of one, four and twelve bytes behind
+// none and behind some. Zeros and the other values take two ways.
+let trio := (a : u32, b : u32, c : u8)
+
+let octets : ref (vec u8) -> u32 -> u32 -> u32 / diverge :=
+  | xs i sum -> match i < vec.len xs with
+    | false -> sum
+    | true  -> octets xs (i + 1) (sum * 31 + u32 xs[i])
+
+let trios : ref (vec trio) -> u32 -> u32 -> u32 / diverge :=
+  | xs i sum -> match i < vec.len xs with
+    | false -> sum
+    | true  -> trios xs (i + 1) ((sum * 31 + xs[i].a) * 31 + xs[i].b + u32 xs[i].c)
+
+let many : u32 -> u32 / alloc, state, diverge :=
+  | n -> (
+    let xs : vec u8 := mut (vec.empty ());
+    let ys : vec trio := mut (vec.empty ());
+    let _ := vec.push 9 xs;
+    let _ := vec.repeat 0 n xs;
+    let _ := vec.repeat 200 n xs;
+    let _ := vec.repeat (trio (a := 0, b := 0, c := 0)) n ys;
+    let _ := vec.repeat (trio (a := 7, b := n, c := 3)) n ys;
+    octets xs 0 0 + trios ys 0 0 + vec.len xs + vec.capacity ys
+  )
+
+let main : () -> (u32, u32, u32, u32) / alloc, state, diverge :=
+  | () -> (many 0, many 1, many 7, many 30)
+
+=== parts_moved_within
+// Runs that share items with the place that they go to, a run that is not there and a
+// count that would wrap.
+let filled : mut (vec u32) -> u32 -> () / alloc, state, diverge :=
+  | xs n -> match n with
+    | 0 -> ()
+    | _ -> (
+      let _ := vec.push n xs;
+      filled xs (n - 1)
+    )
+
+let words : ref (vec u32) -> u32 -> u32 -> u32 / diverge :=
+  | xs i sum -> match i < vec.len xs with
+    | false -> sum
+    | true  -> words xs (i + 1) (sum * 31 + xs[i])
+
+let moved : u32 -> u32 -> u32 -> u32 / alloc, state, diverge :=
+  | from to count -> (
+    let xs : vec u32 := mut (vec.empty ());
+    filled xs 9;
+    vec.copy_within from to count xs;
+    words xs 0 0
+  )
+
+let main : () -> (u32, u32, u32, u32, u32) / alloc, state, diverge :=
+  | () -> (
+    moved 0 2 6,
+    moved 2 0 6,
+    moved 5 1 4,
+    moved 5 1 5,
+    moved 4294967290 1 9
+  )
+
+=== parts_shrunk
+// A vec gives back what it does not use, in place. The items stay, later ones find room
+// again, and one page has room for the blocks of all turns.
+let filled : mut (vec u32) -> u32 -> u32 -> () / alloc, state, diverge :=
+  | xs from n -> match n with
+    | 0 -> ()
+    | _ -> (
+      let _ := vec.push (from + n) xs;
+      filled xs from (n - 1)
+    )
+
+let words : ref (vec u32) -> u32 -> u32 -> u32 / diverge :=
+  | xs i sum -> match i < vec.len xs with
+    | false -> sum
+    | true  -> words xs (i + 1) (sum * 31 + xs[i])
+
+let turn : u32 -> u32 -> u32 / alloc, state, diverge :=
+  | n keep -> (
+    let xs : vec u32 := mut (vec.empty ());
+    let ys : vec u32 := mut (vec.empty ());
+    filled xs 1 n;
+    vec.truncate keep xs;
+    vec.shrink (keep + 1) xs;
+    let some := vec.capacity xs;
+    filled ys 5 n;
+    vec.shrink 0 xs;
+    filled xs 9 3;
+    words xs 0 0 * 7 + words ys 0 0 + some * 3 + vec.capacity xs
+  )
+
+let main : () -> (u32, u32, u32, u32) / alloc, state, diverge :=
+  | () -> (turn 20 0, turn 20 1, turn 33 6, turn 64 20)

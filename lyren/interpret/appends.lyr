@@ -4,6 +4,9 @@
 // It runs the slice and then xs, asks for all slots at once and changes nothing where
 // the provider refuses them. The elements copy, so they need no owner of their own, and
 // the slice still lends its own ones.
+//
+// vec.repeat x n xs puts n copies of one element there in the same way, and slice.copy and
+// vec.copy_within write copies over elements that are there.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -34,7 +37,14 @@ let append_argument : bytes -> bytes -> u32 -> u32 -> u32 :=
 // Room for so many more elements, which a vec without enough of it asks for in one
 // request. More than an index can count find none, and nobody is asked.
 let find_slots : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> grant :=
-  | b v vec part count at -> (
+  | b v vec part count at -> match true with
+    | _ when part = 0  -> granted_room b v vec 0 count at
+    | _ when count = 0 -> slot_granted
+    | _ -> granted_room b v vec (value_first v (element_at b v part 0 at)) count at
+
+// The same with one of the elements, or 0 for a reservation that has none.
+let granted_room : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> grant :=
+  | b v vec element count at -> (
     let slots    := value_first  v vec;
     let length   := value_second v slots;
     let capacity := slots_capacity v slots;
@@ -43,15 +53,12 @@ let find_slots : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> grant :=
       | _ when need < length         -> slot_refused
       | _ when need < capacity + 1   -> slot_granted
       | _ when capacity = most_slots -> slot_granted
-      | _ when part = 0              -> reserve_slots b v vec need capacity at
+      | _ when element = 0           -> reserve_slots b v vec need capacity at
       | _ when 0 < capacity -> request_slots v vec (larger_room need capacity) at
-      | _ -> (
-        let element := value_first v (element_at b v part 0 at);
-        match element_footprint b v (slots_type v slots) element at with
-          | takes_bytes   -> request_slots v vec need at
-          | takes_nothing -> grow_to v slots most_slots
-          | takes_unknown -> slot_refused
-      )
+      | _ -> match element_footprint b v (slots_type v slots) element at with
+        | takes_bytes   -> request_slots v vec need at
+        | takes_nothing -> grow_to v slots most_slots
+        | takes_unknown -> slot_refused
   )
 
 let larger_room : u32 -> u32 -> u32 :=
@@ -61,21 +68,134 @@ let larger_room : u32 -> u32 -> u32 :=
 
 let append_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v slots part i count at -> match i = count with
-    | true  -> 0
-    | false -> (
+    | true -> 0
+    | false -> match put_last b v slots (value_first v (element_at b v part i at)) at with
+      | false -> 0
+      | true  -> append_from b v slots part (i + 1) count at
+
+// Put an element into the next slot, which is there. The answer is false once the run
+// has ended.
+let put_last : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v slots element at -> (
+    let _ := take_steps v 1;
+    let _ := match element with
+      | 0 -> lacking v lacking_expression at
+      | _ -> admit_element b v slots element at;
+    let row := match run_halted v with
+      | true  -> 0
+      | false -> next_row v slots at;
+    match run_halted v with
+      | true  -> false
+      | false -> (
+        let _ := store_word v (row + 4) element;
+        let _ := store_word v (slots + 8) (value_second v slots + 1);
+        true
+      )
+  )
+
+let repeat_element : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v first at -> (
+    let second  := next_sibling b first;
+    let element := placed_value v (kept_element b v first) at;
+    let count   := place_given b v second;
+    let (vec, from) := match run_halted v with
+      | true  -> (0, place_lends)
+      | false -> changed_vec b v (next_sibling b second);
+    let found := match run_halted v with
+      | true  -> slot_refused
+      | false -> granted_room b v vec element count at;
+    let _ := match found with
+      | slot_refused -> 0
+      | slot_granted -> repeat_from b v (value_first v vec) element count at;
+    match run_halted v with
+      | true  -> 0
+      | false -> (
+        let _ := end_lent b v vec from at;
+        match found with
+          | slot_granted -> made_result b v word_ok (shared_value shared_unit) at
+          | slot_refused -> made_result b v word_err (plain_value v value_oom 0 at) at
+      )
+  )
+
+let repeat_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v slots element count at -> match count with
+    | 0 -> 0
+    | _ -> match put_last b v slots element at with
+      | false -> 0
+      | true  -> repeat_from b v slots element (count - 1) at
+
+// Both places may share elements, so the copy starts at the end that keeps the source.
+let copy_run : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v first at -> (
+    let second := next_sibling b first;
+    let third  := next_sibling b second;
+    let from   := place_given b v first;
+    let to     := place_given b v second;
+    let count  := place_given b v third;
+    let (vec, lent) := match run_halted v with
+      | true  -> (0, place_lends)
+      | false -> changed_vec b v (next_sibling b third);
+    match run_halted v with
+      | true  -> 0
+      | false -> (
+        let slots  := value_first  v vec;
+        let length := value_second v slots;
+        let _      := match true with
+          | _ when length < count        -> 0
+          | _ when length - count < from -> 0
+          | _ when length - count < to   -> 0
+          | _ -> copy_slots v (slots, from) (slots, to) count (from < to) at;
+        let _ := end_lent b v vec lent at;
+        shared_value shared_unit
+      )
+  )
+
+let copy_slots : bytes -> (u32, u32) -> (u32, u32) -> u32 -> bool -> u32 -> u32 :=
+  | v (source, first) (target, start) count back at -> match count with
+    | 0 -> 0
+    | _ when run_halted v -> 0
+    | _ -> (
+      let _ := take_steps v 1;
+      let k := match back with
+        | true  -> count - 1
+        | false -> 0;
+      let element := value_first v (element_place v source (first + k) at);
+      let _       := store_word v (element_place v target (start + k) at + 4) element;
+      let more    := 1 - bit_of back;
+      copy_slots v (source, first + more) (target, start + more) (count - 1) back at
+    )
+
+// 1 for true.
+let bit_of : bool -> u32 :=
+  | yes -> match yes with
+    | true  -> 1
+    | false -> 0
+
+let copy_elements : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v first at -> (
+    let source := lent_value v (evaluate b v first take_loan);
+    let target := match run_halted v with
+      | true  -> 0
+      | false -> lent_value v (evaluate b v (next_sibling b first) take_loan);
+    let have  := element_count b v source (node_start b first);
+    let room  := element_count b v target (node_start b first);
+    let count := match have < room with
+      | true  -> have
+      | false -> room;
+    let _ := copy_each b v source target 0 count at;
+    match run_halted v with
+      | true  -> 0
+      | false -> shared_value shared_unit
+  )
+
+// An octet of bytes has no place of its own, so this asks for each as a reader does.
+let copy_each : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v source target i count at -> match true with
+    | _ when run_halted v         -> 0
+    | _ when opposite (i < count) -> 0
+    | _ -> (
       let _       := take_steps v 1;
-      let element := value_first v (element_at b v part i at);
-      let _       := match element with
-        | 0 -> lacking v lacking_expression at
-        | _ -> admit_element b v slots element at;
-      let row := match run_halted v with
-        | true  -> 0
-        | false -> next_row v slots at;
-      match run_halted v with
-        | true  -> 0
-        | false -> (
-          let _ := store_word v (row + 4) element;
-          let _ := store_word v (slots + 8) (value_second v slots + 1);
-          append_from b v slots part (i + 1) count at
-        )
+      let element := value_first v (element_at b v source i at);
+      let _       := store_word v (element_place v target i at + 4) element;
+      copy_each b v source target (i + 1) count at
     )

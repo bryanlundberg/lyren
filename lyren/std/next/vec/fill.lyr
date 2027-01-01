@@ -1,139 +1,131 @@
-// env.std.vec.fill: n copies of one item behind those of a vec, which
-// env.std.vec gives under its own name, see vec.md.
+// env.std.vec.fill: n copies of one item behind those of a vec, and a vec of a stated
+// length, which env.std.vec gives under their own names, see vec.md.
 //
-// Each clause first asks for all slots at once, so a refusal changes nothing and the
-// loops behind it never ask. They answer oom only because an append may.
-//
-// Most fills of 16 items or more append an array of 16 copies. A clause builds the
-// array only then, since appending a slice costs more than pushing a few items does. The
-// shared loop takes the array by value, for native code takes no slice of a type
-// parameter and no loan of such an array. The array has 16 items because lyr fmt gives
-// each item of a longer one a line of its own. The item stands first, since the type of
-// the first input selects the clause of a call.
+// vec.repeat does the work. A clause only says what a refusal is, and the type of the
+// item selects it. So the item stands in front of the vec.
 let env.core.(
-  array.(array, slice, vec),
-  bool.(bool),
-  effect.(diverge, fail, state),
+  array.(vec),
+  bool.(bool, true),
+  effect.(fail, state),
   failure.(oom),
-  mem.(alloc, mut, stack),
+  mem.(alloc, mut),
   num.(f64, i16, i32, i64, i8, u16, u32, u64, u8),
   result.(err, ok),
 )
-let env.alloc.vec.(reserve)
 
 let {pub} fill :=
-  | (x : u8) (n : u32) (xs : mut (vec u8)) : () / alloc, fail oom, state, diverge   -> (
-    match reserve n xs with
-      | err _            -> fail (oom ())
-      | ok _ when n < 16 -> pushed n x xs
-      | ok _             -> tiled n [x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x] xs
-  )
-  | (x : u16) (n : u32) (xs : mut (vec u16)) : () / alloc, fail oom, state, diverge -> (
-    match reserve n xs with
-      | err _            -> fail (oom ())
-      | ok _ when n < 16 -> pushed n x xs
-      | ok _             -> tiled n [x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x] xs
-  )
-  | (x : u32) (n : u32) (xs : mut (vec u32)) : () / alloc, fail oom, state, diverge -> (
-    match reserve n xs with
-      | err _            -> fail (oom ())
-      | ok _ when n < 16 -> pushed n x xs
-      | ok _             -> tiled n [x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x] xs
-  )
-  | (x : u64) (n : u32) (xs : mut (vec u64)) : () / alloc, fail oom, state, diverge -> (
-    match reserve n xs with
-      | err _             -> fail (oom ())
-      | ok _ when n < 16  -> pushed n x xs
-      | ok _ when 128 ≤ n -> wide_fill n x xs
-      | ok _              -> tiled n [x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x] xs
-  )
-  | (x : i8) (n : u32) (xs : mut (vec i8)) : () / alloc, fail oom, state, diverge   -> (
-    match reserve n xs with
-      | err _            -> fail (oom ())
-      | ok _ when n < 16 -> pushed n x xs
-      | ok _             -> tiled n [x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x] xs
-  )
-  | (x : i16) (n : u32) (xs : mut (vec i16)) : () / alloc, fail oom, state, diverge -> (
-    match reserve n xs with
-      | err _            -> fail (oom ())
-      | ok _ when n < 16 -> pushed n x xs
-      | ok _             -> tiled n [x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x] xs
-  )
-  | (x : i32) (n : u32) (xs : mut (vec i32)) : () / alloc, fail oom, state, diverge -> (
-    match reserve n xs with
-      | err _            -> fail (oom ())
-      | ok _ when n < 16 -> pushed n x xs
-      | ok _             -> tiled n [x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x] xs
-  )
-  | (x : i64) (n : u32) (xs : mut (vec i64)) : () / alloc, fail oom, state, diverge -> (
-    match reserve n xs with
-      | err _            -> fail (oom ())
-      | ok _ when n < 16 -> pushed n x xs
-      | ok _             -> tiled n [x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x] xs
-  )
-  | (x : f64) (n : u32) (xs : mut (vec f64)) : () / alloc, fail oom, state, diverge -> (
-    match reserve n xs with
-      | err _            -> fail (oom ())
-      | ok _ when n < 16 -> pushed n x xs
-      | ok _             -> tiled n [x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x] xs
-  )
-  | (x : bool) (n : u32) (xs : mut (vec bool))
-    : () / alloc, fail oom, state, diverge -> (
-      match reserve n xs with
-        | err _            -> fail (oom ())
-        | ok _ when n < 16 -> pushed n x xs
-        | ok _ -> tiled n [x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x] xs
-    )
-
-// For at least two full batches, lend the same 64 words to every append.
-// stack.array starts at zero and asks nothing of the vec's provider.
-let wide_fill : u32 -> u64 -> mut (vec u64) -> () / alloc, fail oom, state, diverge :=
-  | n x xs -> (
-    let tile := mut (stack.array u64 64);
-    match x with
-      | 0 -> ()
-      | _ -> seed_words 0 x tile[0..64];
-    append_words n tile[0..64] xs
-  )
-
-let seed_words : u32 -> u64 -> mut (slice u64) -> () / state, diverge :=
-  | i x tile when i < slice.len tile -> (
-    tile[i] := x;
-    seed_words (i + 1) x tile
-  )
-  | _ _ _ -> ()
-
-let append_words :
-  u32 -> slice u64 -> mut (vec u64) -> () / alloc, fail oom, state, diverge :=
-  | n tile xs when n ≤ slice.len tile -> (
-    match vec.append tile[0..n] xs with
+  | (x : u8) (n : u32) (xs : mut (vec u8)) : () / alloc, fail oom, state     -> (
+    match vec.repeat x n xs with
       | ok _  -> ()
       | err _ -> fail (oom ())
   )
-  | n tile xs -> (
-    match vec.append tile xs with
-      | ok _  -> append_words (n - slice.len tile) tile xs
-      | err _ -> fail (oom ())
-  )
-
-let tiled : u32 -> array a 16 -> mut (vec a) -> () / alloc, fail oom, state, diverge :=
-  | n tile xs when n ≤ 16 -> (
-    match vec.append tile[0..n] xs with
+  | (x : u16) (n : u32) (xs : mut (vec u16)) : () / alloc, fail oom, state   -> (
+    match vec.repeat x n xs with
       | ok _  -> ()
       | err _ -> fail (oom ())
   )
-  | n tile xs -> (
-    match vec.append tile[0..16] xs with
-      | ok _  -> tiled (n - 16) tile xs
+  | (x : u32) (n : u32) (xs : mut (vec u32)) : () / alloc, fail oom, state   -> (
+    match vec.repeat x n xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+  | (x : u64) (n : u32) (xs : mut (vec u64)) : () / alloc, fail oom, state   -> (
+    match vec.repeat x n xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+  | (x : i8) (n : u32) (xs : mut (vec i8)) : () / alloc, fail oom, state     -> (
+    match vec.repeat x n xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+  | (x : i16) (n : u32) (xs : mut (vec i16)) : () / alloc, fail oom, state   -> (
+    match vec.repeat x n xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+  | (x : i32) (n : u32) (xs : mut (vec i32)) : () / alloc, fail oom, state   -> (
+    match vec.repeat x n xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+  | (x : i64) (n : u32) (xs : mut (vec i64)) : () / alloc, fail oom, state   -> (
+    match vec.repeat x n xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+  | (x : f64) (n : u32) (xs : mut (vec f64)) : () / alloc, fail oom, state   -> (
+    match vec.repeat x n xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+  | (x : bool) (n : u32) (xs : mut (vec bool)) : () / alloc, fail oom, state -> (
+    match vec.repeat x n xs with
+      | ok _  -> ()
       | err _ -> fail (oom ())
   )
 
-let pushed : u32 -> a -> mut (vec a) -> () / alloc, fail oom, state, diverge :=
-  | 0 _ _  -> ()
-  | n x xs -> (
-    match vec.push x xs with
-      | ok _  -> pushed (n - 1) x xs
-      | err _ -> fail (oom ())
+// Drop the items behind the first n, or fill the vec up to n.
+let {pub} resize :=
+  | (x : u8) (n : u32) (xs : mut (vec u8)) : () / alloc, fail oom, state     -> (
+    let length := vec.len xs;
+    match true with
+      | _ when length < n -> fill x (n - length) xs
+      | _                 -> vec.truncate n xs
+  )
+  | (x : u16) (n : u32) (xs : mut (vec u16)) : () / alloc, fail oom, state   -> (
+    let length := vec.len xs;
+    match true with
+      | _ when length < n -> fill x (n - length) xs
+      | _                 -> vec.truncate n xs
+  )
+  | (x : u32) (n : u32) (xs : mut (vec u32)) : () / alloc, fail oom, state   -> (
+    let length := vec.len xs;
+    match true with
+      | _ when length < n -> fill x (n - length) xs
+      | _                 -> vec.truncate n xs
+  )
+  | (x : u64) (n : u32) (xs : mut (vec u64)) : () / alloc, fail oom, state   -> (
+    let length := vec.len xs;
+    match true with
+      | _ when length < n -> fill x (n - length) xs
+      | _                 -> vec.truncate n xs
+  )
+  | (x : i8) (n : u32) (xs : mut (vec i8)) : () / alloc, fail oom, state     -> (
+    let length := vec.len xs;
+    match true with
+      | _ when length < n -> fill x (n - length) xs
+      | _                 -> vec.truncate n xs
+  )
+  | (x : i16) (n : u32) (xs : mut (vec i16)) : () / alloc, fail oom, state   -> (
+    let length := vec.len xs;
+    match true with
+      | _ when length < n -> fill x (n - length) xs
+      | _                 -> vec.truncate n xs
+  )
+  | (x : i32) (n : u32) (xs : mut (vec i32)) : () / alloc, fail oom, state   -> (
+    let length := vec.len xs;
+    match true with
+      | _ when length < n -> fill x (n - length) xs
+      | _                 -> vec.truncate n xs
+  )
+  | (x : i64) (n : u32) (xs : mut (vec i64)) : () / alloc, fail oom, state   -> (
+    let length := vec.len xs;
+    match true with
+      | _ when length < n -> fill x (n - length) xs
+      | _                 -> vec.truncate n xs
+  )
+  | (x : f64) (n : u32) (xs : mut (vec f64)) : () / alloc, fail oom, state   -> (
+    let length := vec.len xs;
+    match true with
+      | _ when length < n -> fill x (n - length) xs
+      | _                 -> vec.truncate n xs
+  )
+  | (x : bool) (n : u32) (xs : mut (vec bool)) : () / alloc, fail oom, state -> (
+    let length := vec.len xs;
+    match true with
+      | _ when length < n -> fill x (n - length) xs
+      | _                 -> vec.truncate n xs
   )
 
 let env.module := env.std.vec.fill

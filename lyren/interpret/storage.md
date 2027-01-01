@@ -127,6 +127,8 @@ A box is a level of a value, and a value has at most 16, as
   element that it was given. Length, capacity and elements stay as they were,
   nothing raises `fail`, and the heap never serves the request.
 - **Removal.** `vec.pop xs` moves the last element out as `some x`, or gives `none`.
+  `vec.repeat`, `vec.copy_within` and `slice.copy` are in [appends.lyr](appends.lyr).
+  `vec.shrink n xs` only lowers the capacity, see [vec_turns.lyr](vec_turns.lyr).
   `vec.truncate n xs` runs n first and drops the elements behind the first n, the last
   one first. The capacity stays, so the next push asks `r` for nothing.
 - **Moving.** `vec.turn from middle to xs` and `vec.pour n ys xs`, in

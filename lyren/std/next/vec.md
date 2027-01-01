@@ -4,7 +4,7 @@
 
 `env.std.vec` works on a [vec](../../elaborate/vecs.md) in place: it searches
 one, brings its items in order and throws some of them out. The operations of the
-prelude, `vec.push`, `vec.append`, `vec.pop`, `vec.truncate`, `vec.len`,
+prelude, `vec.push`, `vec.append`, `vec.repeat`, `vec.copy_within`, `vec.pop`, `vec.truncate`, `vec.shrink`, `vec.len`,
 `vec.view`, `vec.empty` and `vec.empty_in`, keep their names once a program imports
 the module.
 
@@ -101,10 +101,14 @@ value ()
 | `reverse xs` | The last item is the first one |
 | `rotate n xs` | The first `n` items go behind the others |
 | `truncate n xs` | The first `n` items stay, and the last one goes first. This is the operation of the prelude |
+| `shrink n xs` | The items stay, and room for `n` of them if that is more. This is the operation of the prelude |
+| `release xs` | All items go, and their room too |
 | `retain test xs` | The items that pass stay |
 | `dedup same xs` | Of neighbors that are the same, the first one stays |
 | `grow n make xs` | Adds `n` items. `make i` gives the one that stands at `i` |
 | `fill x n xs` | Adds `n` copies of `x`, a number or a `bool` |
+| `resize x n xs` | The vec has `n` items, the new ones of which are copies of `x` |
+| `copy_within from to count xs` | Copies so many items to [another place](#runs-of-items). This is an operation of the prelude |
 | `insert n x xs` | Puts `x` behind the first `n` items, or behind all of fewer, and gives `ok ()`. Without room it gives `err x` |
 | `remove n xs` | Gives the item behind the first `n`, and the others move up |
 | `swap_remove n xs` | Gives that item, and the last one takes its place |
@@ -116,9 +120,10 @@ value ()
 - The vec is the last input, so `xs |> vec.sort order` reads as the call does. A
   function of the first table takes a loan, and one of the second table changes the
   vec of its caller, which has the effect `state` where the caller can see it.
-- Only `grow`, `fill`, `insert`, `split_off` and `extend` take storage, and nothing
-  here gives any back. Items move, so no item is copied but the one of `fill`, and one
-  that a function throws out is dropped at once. A vec keeps its capacity. Where the
+- Only `grow`, `fill`, `resize`, `insert`, `split_off` and `extend` take storage, and only `shrink`
+  and `release` give some back. Those two need no `alloc`, as they ask no provider, and
+  the vec keeps the one that it has. To give back all free slots write `vec.shrink 0 xs`. Items move, so no item is copied but the one of `fill`, and one
+  that a function throws out is dropped at once. Otherwise a vec keeps its capacity. Where the
   provider refuses, all but `insert` fail with `oom`, and each
   [vec has what it had](../../../tests/next/vecs/moves.lyr). If `make` fails, the
   items that it gave before stay. In [grow.lyr](../../../tests/next/vecs/grow.lyr)
@@ -306,63 +311,81 @@ replace the expression for `x` in both copies.
 
 ## Copies of one item
 
-`fill x n xs` leaves `xs` as `grow n (| _ -> x) xs` does, with the same effects, and
-where the provider refuses, `xs` has what it had. An `n` that would pass the greatest
-length fails with `oom` as an append does, and `fill x 0` asks for nothing.
+`fill x n xs` leaves `xs` as `grow n (| _ -> x) xs` does, and where the provider refuses,
+`xs` has what it had. An `n` that would pass the greatest length fails with `oom` as an
+append does, and `fill x 0` asks for nothing. `resize x n xs` gives a vec the length `n`. It
+drops the items behind the first `n`, or fills the vec up with copies of `x`.
 
-`fill` is one [overload set](../../.x/spec/04-typed-clauses.md#one-lexical-overload-set)
+Both are [overload sets](../../.x/spec/04-typed-clauses.md#one-lexical-overload-set)
 in [fill.lyr](vec/fill.lyr), with a clause for `u8`, `u16`, `u32`, `u64`, `i8`, `i16`,
 `i32`, `i64`, `f64` and `bool`. The type of the item selects the clause, so the item
-stands first. A tuple, a record or a type of a program goes through `grow`.
+stands first. For any other item that copies, such as a tuple or a record of a program, call
+`vec.repeat x n xs`, which does the work here and answers a result as `vec.append` does.
 
 - A numeral does not say which number type it has, so `fill 0 n xs` is an error, as
   [numeral.lyr](../../../tests/next/vecs/numeral.lyr) shows. Write `fill (u8 0) n xs`.
-  `true` and `false` need nothing.
+  `true` and `false` need nothing. `vec.repeat 0 n xs` takes the type from the vec.
 - Native code selects a clause where the item is a literal of one clause, a conversion as
   `u8 0`, a local or a field of a local product. Bind any other item with `let` first, or
   it stops at `unsupported input`, as for `fill xs[0] n ys`.
 - `xs |> vec.fill x n` is not checked yet where `xs` and `n` are both locals. Write
   `vec.fill x n xs`.
 
-A fill asks the provider once, before it adds an item: `vec.reserve n xs` finds the room
-for all of them or fails with `oom` and leaves the length and the capacity as they were.
-As an [append](../../generate/vecs.md) does, it asks for `max(m + n, 2c)` slots behind
+A fill asks the provider once, before it adds an item. As an
+[append](../../generate/vecs.md) does, it asks for `max(m + n, 2c)` slots behind
 `m` items, where `c` is the capacity, and for none if the vec has the room. So fills in a
 loop still double the buffer, and a fill of an empty vec takes exactly `n` slots. `grow`
 pushes and asks at each doubling. An arena of 200 slots grants `fill x 100` behind one
 item and refuses `grow 100`, which asks for 2, 4, 8 and so on up to 128 slots.
 
-With room reserved, a fill of fewer than 16 items pushes them one by one.
-Most longer fills append slices of a 16-item array. The concrete type of
-each clause gives the reservation and the array their element type.
+### Tables full of zeros
 
-At 128 or more `u64` items, [the loop](vec/fill.lyr) borrows a single array of
-64 words. Its 512 bytes of [local storage](../../.x/spec/21-resources.md)
-start at zero. For any other value the loop fills that array once before
-the first append. A shorter final slice handles the remainder. Filling
-8,192 items takes 128 appends instead of 512. The [comparison with
-`grow`](../../../tests/next/vecs/fill.lyr) covers 127, 128 and 129 items,
-including a zero fill over previously nonzero storage.
+To make a large table of zeros fill an empty vec with zeros. Native code through Coda writes
+the first copy and then copies what is there, twice as much each time. If all bits of the
+item are 0, it clears the bytes instead. From 128 KiB on in slots that the vec has just got,
+and from 1 MiB on in others, the system gives [new pages](../../coda/programs.md#large-blocks)
+for them. So a page that the program never touches takes no memory. That holds for any item
+without bits, as `0.0`, `false` or a record of zeros. A float `-0.0` has one.
 
-On an M2 Max, a Full release program kept one item, truncated to that
-prefix before each fill and summed the last item. For 1,000 fills of
-8,192 zeros the process median fell from 10.45 to 7.20 ms. With 73 as
-the item it fell from 10.78 to 7.38 ms. All 31 alternating pairs improved
-in each case. At 16 items the median paired time rose 1.58%, with the
-middle half spanning −4.00% to +3.84%. See the measurements for
+A table of 8,000,000 `u64` of which a program uses 1,000 took 62.4 MiB at most before and
+takes 17.2, which is a page of 16 KiB for each of them. Filling one vec of 8,192 zeros
+200,000 times took 0.32 s and takes 0.19, and `std::vector` of Apple clang 21 at `-O3` takes 0.17.
+These are user times on an M2 Max with macOS, for the program of
 [#9933](https://github.com/lyren-lang/lyren/issues/9933).
 
-The following measurements precede the wider `u64` batches. The table
-counts the instructions of a whole native program on x86-64 Linux with
-`valgrind --tool=callgrind`, for one fill of an empty vec. An empty program takes 109.
+## Runs of items
 
-| Items | `grow u8` | `fill u8` | `grow u64` | `fill u64` |
-| ---: | ---: | ---: | ---: | ---: |
-| 16 | 756 | 321 | 853 | 507 |
-| 32 | 1,083 | 399 | 1,175 | 827 |
-| 64 | 1,662 | 543 | 1,701 | 1,457 |
-| 1,000 | 16,268 | 4,535 | 13,671 | 19,768 |
-| 8,000,001 | 120.0 M | 33.0 M | 96.0 M | 154.5 M |
+`vec.copy_within from to count xs` copies `count` items from the place `from` on over those
+from `to` on. Both runs may share items, in either direction. If one of them is not there
+nothing changes. `slice.copy from to` copies from one slice to another, as many items as
+both have. Its second input is an exclusive loan, so the two never overlap. Both take
+only items that copy and ask no provider.
 
-A long `fill u64` counts more than `grow` does there and is no slower: 31.4 ms against
-34.7 ms for the last row, medians of 31 runs of the whole program.
+```lyren
+let env.core.(
+  array.(slice, vec),
+  effect.(state),
+  mem.(mut),
+  num.(u32, u8),
+)
+
+// Drop the first n bytes. The others move to the front.
+let forget : u32 -> mut (vec u8) -> () / state :=
+  | n xs when n ≤ vec.len xs -> (
+    let rest := vec.len xs - n;
+    vec.copy_within n 0 rest xs;
+    vec.truncate rest xs
+  )
+  | _ _ -> ()
+
+// Write some bytes over the first ones.
+let patch : slice u8 -> mut (vec u8) -> () / state :=
+  | new xs when slice.len new ≤ vec.len xs -> slice.copy new xs[0..slice.len new]
+  | _ _                                    -> ()
+```
+
+Each is one copy of all bytes. The loop over blocks of 24 words of
+[#9981](https://github.com/lyren-lang/lyren/issues/9981) took 0.37 s for 1,000,000 copies of
+1,845 words, `vec.copy_within` takes 0.35 and `memcpy` 0.37, on the same Mac.
+[runs.lyr](../../../tests/next/vecs/runs.lyr) has the cases, whose lines come from a model in
+Python.

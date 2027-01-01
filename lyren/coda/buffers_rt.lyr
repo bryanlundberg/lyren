@@ -358,3 +358,92 @@ let buffer_emit_pieces : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let next  := file_plus e f k 1;
     ir_end_jump f loop (ir_vlist_push e f next 0) 1
   )
+
+// From how many bytes on zeros come from the system, for slots that a request has just
+// given and for others. The first ones may have no page yet, so they get none here.
+let zeros_fresh := 131072
+
+let zeros_used  := 1048576
+
+// How many bytes one copy of a fill takes at most. Its source stays in the first cache.
+let fill_piece := 16384
+
+// rt_buffer_fill(place, stride, size, fresh) -> (): the first item of `stride` bytes stands
+// at the place. Fill all `size` bytes with copies of it.
+let buffer_emit_fill : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let place  := ir_begin_words e f 4 0;
+    let stride := place + 1;
+    let size   := place + 2;
+    let look   := ir_new_i32_block e f 1;
+    let more   := ir_empty_block e f;
+    let next   := ir_empty_block e f;
+    let zeros  := ir_empty_block e f;
+    let copies := ir_new_i32_block e f 1;
+    let _      := ir_end_jump f look (ir_vlist_push e f (exact_n e f 0) 0) 1;
+    let _      := ir_enter_block     f look;
+    let i      := ir_blk_args_vstart f look;
+    let _      := host_when e f (exact_do e f op_lt_u i stride) more zeros;
+    let _      := ir_enter_block f more;
+    let byte   := emit_load8 e f (exact_do e f op_add place i) 0;
+    let whole  := ir_vlist_push e f stride 0;
+    let _      := ir_end_test e f byte copies whole 1 next 0 0;
+    let _      := ir_enter_block f next;
+    let _      := ir_end_jump f look (ir_vlist_push e f (file_plus e f i 1) 0) 1;
+    let _      := buffer_emit_copies e f place size copies;
+    let _      := ir_enter_block f zeros;
+    let _      := buffer_emit_zeros e f place size (place + 3);
+    let _      := ir_end_return f 0 0;
+    exact_add b e o f rt_buffer_fill
+  )
+
+// What is done doubles with each copy until it has a piece. Then each copy takes that much
+// again, unless one item is larger.
+let buffer_emit_copies : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f place size copies -> (
+    let some  := ir_empty_block e f;
+    let over  := ir_empty_block e f;
+    let _     := ir_enter_block     f copies;
+    let done  := ir_blk_args_vstart f copies;
+    let _     := host_when e f (exact_do e f op_lt_u done size) some over;
+    let _     := ir_enter_block f some;
+    let left  := exact_do e f op_sub size done;
+    let piece := exact_n e f fill_piece;
+    let whole := exact_do e f op_sub piece (exact_do e f op_rem_u piece (place + 1));
+    let most  := host_either e f whole whole done;
+    let many  := host_either e f (exact_do e f op_lt_u most done) most done;
+    let count := host_either e f (exact_do e f op_lt_u left many) left many;
+    let _     := emit_copy e f (exact_do e f op_add place done) place count 0;
+    let after := exact_do e f op_add done count;
+    let _     := ir_end_jump f copies (ir_vlist_push e f after 0) 1;
+    let _     := ir_enter_block f over;
+    ir_end_return f 0 0
+  )
+
+// A large range of zeros has whole units in it, and the system gives those anew.
+let buffer_emit_zeros : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f place size fresh -> match is_native f with
+    | false -> emit_fill e f place (exact_n e f 0) size 0
+    | true  -> (
+      let large := ir_empty_block e f;
+      let small := ir_empty_block e f;
+      let done  := ir_empty_block e f;
+      let zero  := exact_n e f 0;
+      let least := host_either e f fresh (exact_n e f zeros_fresh)
+        (exact_n e f zeros_used);
+      let _    := host_when e f (exact_do e f op_lt_u size least) small large;
+      let _    := ir_enter_block f small;
+      let _    := emit_fill e f place zero size 0;
+      let _    := ir_end_jump f done 0 0;
+      let _    := ir_enter_block f large;
+      let mask := exact_n e f (0 - unit_bytes);
+      let from := exact_do e f op_and (file_plus e f place (unit_bytes - 1)) mask;
+      let end  := exact_do e f op_add place size;
+      let to   := exact_do e f op_and end   mask;
+      let _    := emit_fill e f place zero (exact_do e f op_sub from place) 0;
+      let args := command_pair e f from (exact_do e f op_sub to from);
+      let _    := emit_rt_call_n e f rt_pages_back args 2 0 0;
+      let _    := emit_fill e f to zero (exact_do e f op_sub end to) 0;
+      let _    := ir_end_jump f done 0 0;
+      ir_enter_block f done
+    )

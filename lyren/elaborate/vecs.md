@@ -52,11 +52,21 @@ let main :=
     element types are `copy` errors; appending a view of `xs` itself is an `ownership`
     error; elements containing arrays are unsupported. For an unannotated vec, the slice
     determines the element type.
-- **Shrinking (`vec.pop`, `vec.truncate`).** `vec.pop xs` borrows `xs` exclusively and
+- **Copying (`vec.repeat`, `vec.copy_within`, `slice.copy`).** `vec.repeat x n xs`
+  evaluates `x` and `n : u32`, borrows `xs` exclusively, adds `n` copies with one request
+  and returns `result () alloc_error` as `vec.append` does. `vec.copy_within from to count
+  xs` takes three `u32`, borrows `xs` exclusively and returns `()`. It changes nothing unless
+  both runs are there. `slice.copy from to` takes a slice and an exclusive one of the same
+  element type, copies as many elements as both have and returns `()`. All three need
+  elements that copy, without arrays in them (see
+  [vec_appends.lyr](../.x/tests/ownership/allocation/vec_appends.lyr)).
+- **Shrinking (`vec.pop`, `vec.truncate`, `vec.shrink`).** `vec.pop xs` borrows `xs` exclusively and
   returns `option t` (`none` if empty); the popped element belongs to the caller and may
   originate from any arena allowed for the vec's elements. `vec.truncate n xs` takes `n
   : u32`, borrows `xs` exclusively, drops elements past the first `n` (for any element
-  type), and returns `()`. Popped or refused-push elements may retain loans stored
+  type), and returns `()`. `vec.shrink n xs` borrows `xs` alike and leaves it the slots for
+  its elements, and for `n` of them if that is more. It asks no provider, so its only
+  effect is `state`. Popped or refused-push elements may retain loans stored
   inside the vec, never a loan of the vec itself, so `xs` is immediately free
   (`end_call` in [passing.lyr](passing.lyr)).
 - **Moving (`vec.turn`, `vec.pour`).** `vec.turn from middle to xs` takes three `u32`

@@ -1,0 +1,149 @@
+// Runs of copies and room that goes back: vec.repeat, vec.copy_within, slice.copy,
+// vec.shrink, and release and resize of the library. Each line has the items as the digits
+// of a number, and a model in another language made the lines.
+let env.core.(
+  array.(slice, vec),
+  bool.(true),
+  effect.(attempt, diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u16, u32, u64, u8),
+  result.(err, ok, result),
+  text.(string),
+)
+let env.std.vec
+
+let main :=
+  | () -> (
+    log "runs within a vec";
+    within 0 3 4;
+    within 3 0 4;
+    within 2 3 5;
+    within 3 2 5;
+    within 4 4 2;
+    within 5 1 0;
+    log "runs that are not there";
+    within 6 0 3;
+    within 0 6 3;
+    within 4294967295 0 2;
+    within 0 1 9;
+    log "slices";
+    between 5 3;
+    between 2 6;
+    between 0 4;
+    log "copies of one item";
+    copies 0;
+    copies 1;
+    copies 5;
+    log "pairs ${pairs 7}";
+    log "refused ${refused 9} ${refused 8}";
+    log "room";
+    room ();
+    log "lengths ${lengths ()}"
+  )
+
+let digits : ref (vec u8) -> u32 -> u32 -> u32 / diverge :=
+  | xs i so_far when i < vec.len xs -> digits xs (i + 1) (so_far * 10 + u32 xs[i])
+  | _ _ so_far -> so_far
+
+let counted : mut (vec u8) -> u8 -> u8 -> () / alloc, state, diverge :=
+  | xs from to -> (
+    match true with
+      | _ when from < to -> (
+        let _ := vec.push from xs;
+        counted xs (from + 1) to
+      )
+      | _                -> ()
+  )
+
+let within : u32 -> u32 -> u32 -> () / alloc, fail oom, log, state, diverge :=
+  | from to count -> (
+    let xs := mut (vec.empty ());
+    counted xs 1 9;
+    vec.copy_within from to count xs;
+    log "${from} ${to} ${count}: ${digits xs 0 0}"
+  )
+
+let between : u32 -> u32 -> () / alloc, fail oom, log, state, diverge :=
+  | n m -> (
+    let xs := mut (vec.empty ());
+    let ys := mut (vec.empty ());
+    counted xs 1 9;
+    counted ys 2 9;
+    match true with
+      | _ when (n ≤ vec.len xs) ∧ (m ≤ vec.len ys) -> slice.copy xs[0..n] ys[0..m]
+      | _                                          -> ();
+    log "${n} ${m}: ${digits ys 0 0}"
+  )
+
+let copies : u32 -> () / alloc, fail oom, log, state, diverge :=
+  | n -> (
+    let xs := mut (vec.empty ());
+    counted xs 1 3;
+    let _ := vec.repeat 7 n xs;
+    let _ := vec.repeat 0 n xs;
+    let _ := vec.push 4 xs;
+    log "${n}: ${digits xs 0 0} of ${vec.len xs}"
+  )
+
+let pair := (
+  left  : u16,
+  right : u64
+)
+
+let pairs : u32 -> u64 / alloc, state, diverge :=
+  | n -> (
+    let xs := mut (vec.empty ());
+    let _  := vec.repeat (pair (left := 3, right := 5000000000)) n xs;
+    let _  := vec.repeat (pair (left := 0, right := 0))          2 xs;
+    let _  := vec.push (pair (left := 1, right := 1)) xs;
+    total xs 0 0
+  )
+
+let total : ref (vec pair) -> u32 -> u64 -> u64 / diverge :=
+  | xs i so_far when i < vec.len xs ->
+    total xs (i + 1) (so_far * 3 + xs[i].right + u64 xs[i].left)
+  | _ _ so_far -> so_far
+
+// A growth asks for the whole new buffer. So an arena of ten slots that has given one
+// grants nine, for eight more items, and refuses ten.
+let refused : u32 -> u32 / alloc, state :=
+  | n -> (
+    let r  := arena 10;
+    let xs := mut (vec.empty_in r ());
+    let _  := vec.push (u8 1) xs;
+    match vec.repeat 2 n xs with
+      | ok _  -> vec.len xs + 100
+      | err _ -> vec.len xs
+  )
+
+let room : () -> () / alloc, fail oom, log, state, diverge :=
+  | () -> (
+    let xs := mut (vec.empty ());
+    let _  := vec.repeat (u8 3) 9 xs;
+    vec.truncate 4 xs;
+    let old := vec.capacity xs;
+    vec.shrink 6 xs;
+    let six := vec.capacity xs;
+    vec.shrink 0 xs;
+    let four := vec.capacity xs;
+    log "${old} ${six} ${four}: ${digits xs 0 0}";
+    vec.release xs;
+    let _ := vec.push 8 xs;
+    log "${vec.capacity xs}: ${digits xs 0 0}"
+  )
+
+let lengths : () -> string / alloc, fail oom, state, diverge :=
+  | () -> (
+    let xs := mut (vec.empty ());
+    match with attempt (resized xs) with
+      | ok _  -> "${digits xs 0 0}"
+      | err _ -> "oom"
+  )
+
+let resized : mut (vec u8) -> () / alloc, fail oom, state :=
+  | xs -> (
+    vec.resize (u8 5) 4 xs;
+    vec.resize (u8 6) 2 xs;
+    vec.resize (u8 7) 5 xs
+  )

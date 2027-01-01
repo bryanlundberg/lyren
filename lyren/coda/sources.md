@@ -79,12 +79,14 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
    [wire2_unused.lyr](wire2_unused.lyr) takes out each instruction that only makes a value
    and whose value nobody reads. The last case of a `match` over all constructors is the
    default of its `switch`, so no block with a `trap` stands behind it.
-9. [requests.lyr](requests.lyr) implements the free-list heap of boxes and vecs
+9. [vec_copies.lyr](vec_copies.lyr) lowers `vec.repeat`, `vec.copy_within` and `slice.copy`.
+   [requests.lyr](requests.lyr) implements the free-list heap of boxes and vecs
    (`rt_req_alloc`, `rt_req_free`, `rt_req_class`), blocks of a wider alignment, and
    the pages of the module. [pages.lyr](pages.lyr) has the [large blocks](programs.md#large-blocks)
    of a program, which are runs of units of 16 KiB. [pages_rt.lyr](pages_rt.lyr) takes, joins
    and gives back these runs, and [buffers_rt.lyr](buffers_rt.lyr) lets the buffer of a vec
-   grow, where it is if the memory behind it is free.
+   grow, where it is if the memory behind it is free. `vec.shrink` gives the end of a block
+   back there, and `rt_buffer_fill` makes copies of an item.
 10. [drops.lyr](drops.lyr) and [drop_emit.lyr](drop_emit.lyr) keep the owners of a function,
    the flags of those that only one arm moves, `box p` patterns and the drops of a failure,
    and emit one `rt_drop_<k>` for each type. An entry stands for a whole value, and
