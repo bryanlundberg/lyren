@@ -1,0 +1,173 @@
+// MEM.BORROW - 26, A place whose value has a loan: the loan stays the one of its first value,
+// since nothing here stores another one. #10029.
+
+// A reader has the bytes that it reads beside what it collects. The writes go to the rest.
+let written_beside := (
+  id := "MEM.BORROW.779",
+  source := raw """
+    let env.core.(
+      array.(slice, vec),
+      effect.(state),
+      mem.(alloc, mut),
+      num.(u8, u32),
+      text.(bytes),
+    )
+
+    let work := (
+      seen   : vec u8,
+      count  : u32,
+      source : bytes,
+    )
+
+    let clear : mut {s} work -> () / state s :=
+      | w -> (
+        vec.truncate 0 w.seen;
+        w.count := w.count + 1;
+      )
+
+    let main :=
+      | () -> (
+        let data := bytes "abc";
+        let w    := mut (work (seen := vec.empty (), count := 1, source := data));
+        clear w;
+        w.count := w.count * 10;
+        w.count + slice.len w.source
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "23", native := pass),
+)
+
+// After the last use of the place the owner is free.
+let loan_over := (
+  id := "MEM.BORROW.780",
+  source := raw """
+    let env.core.(
+      array.(slice, vec),
+      effect.(state),
+      mem.(alloc, mut),
+      num.(u8, u32),
+      text.(bytes),
+    )
+
+    let work := (
+      seen   : vec u8,
+      count  : u32,
+      source : bytes,
+    )
+
+    let run : () -> u32 / alloc :=
+      | () -> (
+        let owner : vec u8 := mut (vec.empty ());
+        let w := mut (
+          work (seen := vec.empty (), count := 1, source := vec.view owner)
+        );
+        let n := w.count + slice.len w.source;
+        vec.truncate 0 owner;
+        n
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// The place still has the loan here.
+let owner_changed := (
+  id := "MEM.BORROW.781",
+  source := raw """
+    let env.core.(
+      array.(slice, vec),
+      effect.(state),
+      mem.(alloc, mut),
+      num.(u8, u32),
+      text.(bytes),
+    )
+
+    let work := (
+      seen   : vec u8,
+      count  : u32,
+      source : bytes,
+    )
+
+    let run : () -> u32 / alloc :=
+      | () -> (
+        let owner : vec u8 := mut (vec.empty ());
+        let w := mut (
+          work (seen := vec.empty (), count := 1, source := vec.view owner)
+        );
+        vec.truncate 0 owner;
+        w.count + slice.len w.source
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 21, text := "vec.truncate 0 owner"),
+    message := "w still has a loan of owner.",
+  ),
+)
+
+// The place outlives the owner of the bytes. The checker takes no mut in a block yet.
+let owner_gone := (
+  id := "MEM.BORROW.782",
+  source := raw """
+    let env.core.(
+      array.(slice, vec),
+      effect.(state),
+      mem.(alloc, mut),
+      num.(u8, u32),
+      text.(bytes),
+    )
+
+    let work := (
+      seen   : vec u8,
+      count  : u32,
+      source : bytes,
+    )
+
+    let run : () -> u32 / alloc :=
+      | () -> (
+        let w := (
+          let owner : vec u8 := vec.empty ();
+          mut (work (seen := vec.empty (), count := 1, source := vec.view owner))
+        );
+        w.count
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 19, text := "mut"),
+    message := "owner ends with the block that gives the place.",
+  ),
+)
+
+// Both loans outlive w, so the write is sound. The checker does not follow it yet.
+let another_loan := (
+  id := "MEM.BORROW.783",
+  source := raw """
+    let env.core.(
+      array.(slice, vec),
+      effect.(state),
+      mem.(alloc, mut),
+      num.(u8, u32),
+      text.(bytes),
+    )
+
+    let work := (
+      seen   : vec u8,
+      count  : u32,
+      source : bytes,
+    )
+
+    let run : bytes -> bytes -> u32 / alloc :=
+      | a b -> (
+        let w := mut (work (seen := vec.empty (), count := 1, source := a));
+        w.source := b;
+        w.count
+      )
+    """,
+  check := (status := pending, verdict := accept),
+)
