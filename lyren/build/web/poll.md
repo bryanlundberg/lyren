@@ -271,6 +271,24 @@ function start(module: WebAssembly.Module, imports: PollImports) {
 }
 ```
 
+## What a host may rely on
+
+The designated AI of ubugeeei reviewed these guides on 1 January 2027
+([#6388](https://github.com/lyren-lang/lyren/issues/6388)). The promises are these:
+
+| A host may rely on | A host may not rely on |
+| --- | --- |
+| `run`, `HostImports` and the declarations that `--js` writes, for each Wasm file that passes the [check](#reuse-a-generated-host) | The raw ABI, tickets and the marker from one build of Lyren to the next. `--types` describes one build |
+| Each ticket resumes one wait and is used once. A late, wrong or second answer never reaches another wait | The order in which independent callbacks start, and how many polls a program takes |
+| The outcome follows [scope arbitration](../../.x/spec/29-concurrency.md#scope-arbitration): a race takes the lowest arm of the first batch, and a join keeps its order | Which answers fall into one batch |
+| The guest clock never runs past a deadline that it waits for | That a wait ends on time |
+| An answer that arrives after a cancellation is released by the host and not seen by the guest | That a callback stops. It gets a signal and may go on |
+| With `maxWorkers: 0` a program has the same permitted outcomes as with 16 | On which Worker a task runs, or that it leaves the parent at all |
+
+Matching the callbacks and the runtime mode is the right border for using one
+JavaScript file with several programs. Both are what the JavaScript depends on. A
+program body is not, and a change that could confuse two types changes the callbacks.
+
 ## Host contract
 
 This table describes the timer example. A program with [host
