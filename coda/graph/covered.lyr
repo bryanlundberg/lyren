@@ -1,0 +1,301 @@
+// Whether a counted loop writes each byte of a fill before anybody reads one of them, see
+// M21 in ../optimizations/memory.md. Then the fill can go. A program does so that makes an
+// array of zeros and puts a value into each item.
+//
+// This follows the one way that leads on from the fill: jumps up to the first block of the
+// loop, and then a turn that is a chain of blocks. Nothing on it may read the range, end the
+// program, call or wait. So it does not matter who else comes to these blocks.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.stand.(constant_low, is_constant, operand)
+
+let env.package.graph.affine
+
+let env.package.graph.dead
+
+let env.package.graph.memory_versions.(store_width)
+
+// How many blocks the way has at most, in front of the loop and in a turn.
+let most_blocks := 16
+
+// Every turn adds less than so much to an address, and there are fewer turns than that. So
+// a product of both fits a word.
+let most_step  := 4096
+
+let most_turns := 1048576
+
+// Ask for the fill at a place, which is known not to trap.
+let {pub} by_loop : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at start length -> match is_constant b start with
+    | false -> false
+    | true  -> match length with
+      | 0 -> false
+      | _ -> follow b (code.after b at) (constant_low b start, length) most_blocks
+
+// What a counted loop does to the range. One that leaves it alone can be passed.
+let deed := (
+  | all_written
+  | untouched
+  | unknown
+)
+
+let follow : bytes -> u32 -> (u32, u32) -> u32 -> bool :=
+  | b at range left -> (
+    let last := past_quiet b at range (0, 0, 0);
+    let op   := match last * left with
+      | 0 -> 0
+      | _ -> code.operation b last;
+    match op with
+      | 23 -> match counted b (last + 2) range with
+        | all_written -> true
+        | untouched   ->
+          follow b (cells.load b (last + 2) |> behind b) range (left - 1)
+        | unknown     -> follow b (body_of b (last + 2)) range (left - 1)
+      | _  -> false
+  )
+
+// The first instruction of the block that an edge leads to.
+let body_of : bytes -> u32 -> u32 :=
+  | b edge -> cells.load b edge |> flow.start b |> code.after_list b
+
+// The same for the block behind a loop. Its first block goes there when it has counted.
+let behind : bytes -> u32 -> u32 :=
+  | b h -> flow.ending b h + 10 |> body_of b
+
+// The ending of a block if nothing in front of it matters to the range, or else 0. TURN is
+// the input that counts, as a base of affine.lyr, with its least and its greatest number.
+let past_quiet : bytes -> u32 -> (u32, u32) -> (u32, u32, u32) -> u32 :=
+  | b at range turn -> match code.after b at with
+    | next when next = at -> at
+    | next -> match is_quiet b at range turn with
+      | true  -> past_quiet b next range turn
+      | false -> 0
+
+let is_quiet : bytes -> u32 -> (u32, u32) -> (u32, u32, u32) -> bool :=
+  | b at range turn -> (
+    let op     := code.operation     b at;
+    let loaded := code.width_of_load b at;
+    let stored := store_width op;
+    match true with
+      | _ when 0 < loaded -> reach b (operand b (at + 2)) loaded turn |> misses b range
+      | _ when 0 < stored -> reach b (operand b (at + 2)) stored turn |> is_memory b
+      | _ when op = 45    -> match operand b (at + 6) |> is_constant b with
+        | false -> false
+        | true  -> match operand b (at + 6) |> constant_low b with
+          | 0 -> false
+          | n -> reach b (operand b (at + 2)) n turn |> is_memory b
+      | _ -> match code.form b at with
+        | words.literal    -> true
+        | words.single     -> can_go_on b at
+        | words.pair       -> can_go_on b at
+        | words.on_floats  -> can_go_on b at
+        | words.on_vectors -> can_go_on b at
+        | _                -> false
+  )
+
+let can_go_on : bytes -> u32 -> bool :=
+  | b at -> match dead.may_trap b at with
+    | true  -> false
+    | false -> true
+
+// The first and the last byte of an access in all turns. The last one is in front of the
+// first if nobody knows them, or if they go around the end of the addresses.
+let reach : bytes -> u32 -> u32 -> (u32, u32, u32) -> (u32, u32) :=
+  | b address width (counter, least, greatest) -> (
+    let (base, scale, offset) := affine.address b address;
+    let (first, last) := match true with
+      | _ when scale = 0 -> (offset, offset)
+      | _ when opposite (base = counter)    ->
+        affine.interval b (base, scale, offset)
+      | _ when opposite (scale < most_step) -> (1, 0)
+      | _ -> (offset + scale * least, offset + scale * greatest);
+    match last < first with
+      | true  -> (1, 0)
+      | false -> (first, last + width - 1)
+  )
+
+let opposite : bool -> bool :=
+  | x -> match x with
+    | true  -> false
+    | false -> true
+
+// Whether all of it is in the memory that the module has from the start.
+let is_memory : bytes -> (u32, u32) -> bool :=
+  | b (first, last) -> match last < first with
+    | true  -> false
+    | false -> match cells.load4 b places.memory with
+      | 65536 -> true
+      | pages -> last < 65536 * pages
+
+let misses : bytes -> (u32, u32) -> (u32, u32) -> bool :=
+  | b (start, length) (first, last) -> match is_memory b (first, last) with
+    | false -> false
+    | true  -> match last < start with
+      | true  -> true
+      | false -> start + length - 1 < first
+
+// What a loop does that an edge leads to, if it counts from a literal.
+let counted : bytes -> u32 -> (u32, u32) -> deed :=
+  | b edge range -> (
+    let h    := cells.load b edge;
+    let last := flow.ending b h;
+    // Only a word, so the operation has no type beside it.
+    let one := match cells.load b last with
+      | 24 -> cells.load b (last + 4) = 1
+      | _  -> false;
+    let zero := match one with
+      | true  -> cells.load4 b (last + 6) = 0
+      | false -> false;
+    match zero with
+      | false -> unknown
+      | true  -> (
+        let (at, least, greatest, step) := turns b edge h (operand b (last + 2));
+        let base := flow.first_value b h + at + 1;
+        // The first block also runs with the number that ends the loop.
+        let all := match step with
+          | 1 -> (base, least, greatest + 1)
+          | _ -> (base, least - 1, greatest);
+        match step with
+          | 0 -> unknown
+          | _ -> match past_quiet b (body_of b edge) range all with
+            | 0 -> unknown
+            | _ -> turn b (code.after_edge b (last + 10)) h (at, step)
+              range (base, least, greatest) (0, 0) most_blocks
+      )
+  )
+
+// Which input of the first block counts, its least and greatest number in a turn and what
+// each turn adds, or a step of 0. The loop goes on while the input is below a literal or
+// until it is zero.
+let turns : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b edge h subject -> (
+    let place := stand.definition b subject;
+    let below := match place with
+      | 0 -> false
+      | _ -> cells.load b place = 16;
+    let input := match below with
+      | true  -> operand b (place + 2)
+      | false -> subject;
+    let at    := input - flow.first_value b h;
+    let start := match at < cells.load b (edge + 2) with
+      | false -> most_turns
+      | true  -> (
+        let seed := operand b (edge + 4 + 2 * at);
+        match is_constant b seed with
+          | true  -> constant_low b seed
+          | false -> most_turns
+      );
+    let limit := match below with
+      | false -> 0
+      | true  -> match operand b (place + 4) |> is_constant b with
+        | true  -> operand b (place + 4) |> constant_low b
+        | false -> 0;
+    match true with
+      | _ when opposite (start < most_turns) -> (0, 0, 0, 0)
+      | _ when below     -> match limit - 1 < most_turns with
+        | false -> (0, 0, 0, 0)
+        | true  -> match start < limit with
+          | true  -> (at, start, limit - 1, 1)
+          | false -> (0, 0, 0, 0)
+      | _ when start = 0 -> (0, 0, 0, 0)
+      | _                -> (at, 1, start, 0 - 1)
+  )
+
+// Follow a turn from the edge into its first block to the way back. WRITTEN has the step of
+// the address and a bit for each byte of it that a store has written.
+let turn :
+  bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) -> (u32, u32, u32) -> (u32, u32) ->
+    u32 -> deed :=
+  | b edge h (at, step) range count written left -> (
+    let first := body_of b edge;
+    let last  := match cells.load b edge with
+      | n when n = h -> 0
+      | _            -> past_quiet b first range count;
+    let next := match last with
+      | 0 -> 0
+      | _ -> match code.operation b last with
+        | 23 -> last + 2
+        | _  -> 0;
+    match next with
+      | 0 -> unknown
+      | _ -> (
+        let more := stores b first range count written;
+        match cells.load b next = h with
+          | true  -> match goes_on b (operand b (next + 4 + 2 * at)) count step with
+            | false -> unknown
+            | true  -> deed_of range count more
+          | false -> match left with
+            | 0 -> unknown
+            | _ -> turn b next h (at, step) range count more (left - 1)
+      )
+  )
+
+let goes_on : bytes -> u32 -> (u32, u32, u32) -> u32 -> bool :=
+  | b v (counter, _, _) step -> (
+    let (base, scale, offset) := affine.address b v;
+    match true with
+      | _ when opposite (base = counter) -> false
+      | _ when scale = 1                 -> offset = step
+      | _                                -> false
+  )
+
+// Note the stores of a block whose first turn begins in the first step of the range.
+let stores :
+  bytes -> u32 -> (u32, u32) -> (u32, u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | b at range count written -> match code.after b at with
+    | next when next = at -> written
+    | next -> match code.operation b at |> store_width with
+      | 0     -> stores b next range count written
+      | width -> operand b (at + 2)
+        |> affine.address b
+        |> one_store range count width written
+        |> stores b next range count
+
+let one_store :
+  (u32, u32) -> (u32, u32, u32) -> u32 -> (u32, u32) -> (u32, u32, u32) -> (u32, u32) :=
+  | (start, _) (counter, least, _) width (step, bits) (base, scale, offset) -> (
+    let behind := offset + scale * least - start;
+    match true with
+      | _ when opposite (base = counter)             -> (step, bits)
+      | _ when opposite (scale - 1 < 32)             -> (step, bits)
+      | _ when opposite (behind < scale)             -> (step, bits)
+      | _ when scale < behind + width                -> (step, bits)
+      | _ when opposite (step * (step - scale) = 0)  -> (step, bits)
+      // Another store has written a part of it, so leave it at that.
+      | _ when 0 < bits / power behind % power width -> (step, bits)
+      | _ -> (scale, bits + ones width * power behind)
+  )
+
+// Two to the power of less than 32, and as many bits.
+let power : u32 -> u32 :=
+  | n -> match n with
+    | 0 -> 1
+    | _ -> 2 * power (n - 1)
+
+let ones : u32 -> u32 :=
+  | n -> match n with
+    | 32 -> 4294967295
+    | _  -> power n - 1
+
+let deed_of : (u32, u32) -> (u32, u32, u32) -> (u32, u32) -> deed :=
+  | (_, length) (_, least, greatest) (step, bits) -> (
+    let written := match bits = ones step with
+      | true  -> step * (greatest - least + 1)
+      | false -> 0;
+    match written < length with
+      | true  -> untouched
+      | false -> all_written
+  )

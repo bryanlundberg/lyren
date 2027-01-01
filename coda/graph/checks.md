@@ -106,6 +106,14 @@ In single-threaded modules, [`copies`](copies.lyr) optimizes `mcpy` and
 - Drops unread in-block `mcpy`/`mfill` overwritten by a covering `mfill`,
   plain store, or source-disjoint `mcpy` with no intervening read or
   observable trap.
+- Drops an `mfill` of a literal range that a counted loop
+  [writes again](covered.lyr) before anybody reads it, as in
+  [filled_loops.coda](../../tests/compiler/coda/graph/modules/filled_loops.coda).
+  Plain jumps have to lead from the fill to the loop, and other counted loops
+  that leave the range alone may stand between. The loop counts by one from a
+  literal to a literal or down to zero. A turn is a chain of blocks that reads
+  nothing of the range, calls nothing and cannot trap. Its stores cover each
+  step without a gap, so records of several fields count as well.
 
 ## Redundant and implied checks
 
