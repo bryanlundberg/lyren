@@ -13,6 +13,12 @@ products, labels and constructor arguments. Annotated names and `_` get no hint.
   name in a group of its own get ` : u32` behind them, any other name parentheses, so
   `b := y` becomes `b := (y : u32)`. Only text in front of the name and behind it is added.
 
+* Hover at any other name shows the type of that use, as `pick : option u32 -> u32 -> u32`
+  at a call of a generic function and `str.len : str -> u32` at a member. The name of a
+  declaration shows its own type. The name of a declared type shows nothing, and neither
+  does a type with a length whose name another local of the unit has. A name without a
+  type in the hole of a text shows the text.
+
 The checker and the settling filter must accept the current unit before it shows
 types. A length hidden by another binder cannot name the type of a pattern.
 A callback can still bind a length of its own.

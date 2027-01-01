@@ -5,9 +5,9 @@
 // tells H or A whether the edit holds, see typed_reply in native/typed.lyr:
 //
 //   N   the hints of the wanted lines
-//   H   the type of the name at the cursor and how to write it
+//   H   the type of the name at the cursor, and how to write one that a pattern leaves out
 //   A   the edit that writes it
-//   B   1 if a name without a type is at the cursor, and else nothing
+//   B   1 if such a name is at the cursor, for H also any other one, and else nothing
 //   E   the unit after that edit, or nothing
 //   S   the observations of an edit, see pattern_summary.lyr
 //
@@ -57,6 +57,9 @@ let probe : bytes -> u32 -> u32 :=
     let e    := alloc 0;
     let _    := walk_from b e w root walk_probes;
     match load_word w found_name with
+      | 0 when request = 72 -> match name_at b w 0 with
+        | 0 -> 0
+        | _ -> write 49
       | 0 -> 0
       | _ -> write 49
   )
@@ -112,8 +115,10 @@ let query_result : bytes -> u32 -> u32 -> u32 :=
           | _  -> (
             let end := find_type b e w root;
             match request with
+              | 72 when 0 < load_word w found_name ->
+                say_found b w end (known = 2)
+              | 72               -> say_name b e w
               | _ when end = 0   -> say_nothing request
-              | 72               -> say_hover b w end (known = 2)
               | _ when known = 2 -> say_action b w uri end
               | _                -> say_nothing request
           )
@@ -152,6 +157,89 @@ let find_type : bytes -> bytes -> bytes -> u32 -> u32 :=
     let _ := walk_from b e w root walk_finds;
     load_word w found_end
   )
+
+// The name at the cursor that stands behind a node, or the first one for zero, or zero.
+let name_at : bytes -> bytes -> u32 -> u32 :=
+  | b w from -> node_at b w tree_name (after_node from)
+
+let after_node : u32 -> u32 :=
+  | node -> match node with
+    | 0 -> syntax_node_base
+    | _ -> node + 20
+
+let say_found : bytes -> bytes -> u32 -> bool -> u32 :=
+  | b w end holds -> match end with
+    | 0 -> say_nothing 72
+    | _ -> say_hover b w end holds
+
+let node_at : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b w kind node -> match node with
+    | _ when opposite (node < load_word b 20) -> 0
+    | _ when holds_cursor b w kind node       -> node
+    | _                                       -> node_at b w kind (node + 20)
+
+let holds_cursor : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b w kind node -> (
+    let cursor := load_word w walk_first;
+    match true with
+      | _ when opposite (node_kind b node = kind) -> false
+      | _ when cursor < node_start b node         -> false
+      | _                                         -> cursor < node_end b node
+  )
+
+// Show the type of any other name as this use has it. A member shows with its module.
+let say_name : bytes -> bytes -> bytes -> u32 :=
+  | b e w -> (
+    let _    := store_word w walk_scope 1;
+    let name := name_at b w 0;
+    let end  := match name with
+      | 0 -> 0
+      | _ -> match spell_node_type b e w name with
+        | 0   -> spell_selected b e w (node_at b w tree_select syntax_node_base)
+        | end -> (
+          let _ := store_word w found_name name;
+          end
+        );
+    let known := match end with
+      | 0 when 0 < name -> spell_declared b e w name 0
+      | _               -> end;
+    match known with
+      | 0 -> say_nothing 72
+      | _ -> say_hover b w known false
+  )
+
+// The innermost selection around the cursor that has a type.
+let spell_selected : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e w node -> match node with
+    | 0 -> 0
+    | _ -> match spell_node_type b e w node with
+      | 0   -> spell_selected b e w (node_at b w tree_select (node + 20))
+      | end -> (
+        let _ := store_word w found_name node;
+        end
+      )
+
+// The name of a declaration where it is declared.
+let spell_declared : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e w name index -> match index < declaration_count e with
+    | false -> 0
+    | true  -> match declaration_name e index = name with
+      | false -> spell_declared b e w name (index + 1)
+      | true  -> (
+        let ty := resolve e (declaration_type e index);
+        let _  := store_word w found_name name;
+        match true with
+          | _ when ty = 0 -> 0
+          | _ when names_itself e ty index -> 0
+          | _ -> visible_type b e w ty (load_word e length_names)
+      )
+
+// A declared type stands for itself there, so there is nothing to show.
+let names_itself : bytes -> u32 -> u32 -> bool :=
+  | e ty index -> match type_kind e ty with
+    | 6  -> type_first  e ty = index
+    | 43 -> type_second e ty = index
+    | _  -> false
 
 let hint_limit  := 4096
 
@@ -210,9 +298,35 @@ let visible_type : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
           end
         )
         | _ when name = nameless_node     -> 0
-        | _ when shadowed b name (load_word w walk_scope) -> 0
-        | _                                               -> visible_type b e w ty next
+        | _ when hidden_length b e w name -> 0
+        | _                               -> visible_type b e w ty next
     )
+
+// Of a name outside of a pattern the walk knows no scope, so any local of the unit with
+// the name of a length hides that.
+let hidden_length : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e w name -> match load_word w walk_scope with
+    | 1     -> bound_again b e name syntax_node_base
+    | scope -> shadowed b name scope
+
+let bound_again : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e name node -> match node with
+    | _ when opposite (node < load_word b 20) -> false
+    | _ when binds_again b e name node        -> true
+    | _                                       -> bound_again b e name (node + 20)
+
+// Only a name that binds a value has a type and denotes nothing.
+let binds_again : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e name node -> match true with
+    | _ when opposite (node_kind b node = tree_name) -> false
+    | _ when node = name              -> false
+    | _ when marked_type b e node = 0 -> false
+    | _ when opposite (same_name b name node) -> false
+    | _ -> match marked_meaning e node with
+      | means_nothing    -> true
+      | means_local _    -> false
+      | means_declared _ -> false
+      | means_prelude    -> false
 
 let binds_length : bytes -> u32 -> u32 -> bool :=
   | e ty parameter -> match type_kind e ty with

@@ -68,7 +68,7 @@ let {package} change : message -> next.reader -> u32 -> u32 -> u32 -> u32 :=
             let _      := packet.fill region right;
             let edited := line_gap 0 right 0 |> changes region doc last item;
             match overflows edited with
-              | true  -> refuse request
+              | true  -> refuse request long
               | false -> without_gap region edited |> snapshot request dialect stamp
           )
       )
@@ -80,10 +80,16 @@ let too_long : gap := gap (left := 1, right := 0, line := 0, start := 0, column 
 let overflows : gap -> bool :=
   | (gap (left := left, right := right, ..)) -> right < left
 
+// Why the server no longer follows a document.
+let {package} reason := (
+  | long
+  | misfit
+)
+
 // The host drops the document and clears its diagnostics after it shows
 // this warning, so the client knows to reopen it and no stale text answers.
-let {package} refuse : message -> u32 :=
-  | request -> (
+let {package} refuse : message -> reason -> u32 :=
+  | request why -> (
     let _ := write 9;
     let _ := print.text "{\"jsonrpc\":\"2.0\",\"method\":\"window/showMessage\"";
     let _ := print.text ",\"params\":{\"type\":2,\"message\":";
@@ -94,9 +100,13 @@ let {package} refuse : message -> u32 :=
         let text := json.text_of (doc_of request) uri;
         common.escaped text 0 (size text)
       );
-    let _ := print.text    ": its text would exceed ";
-    let _ := print.decimal text_limit;
-    print.text " bytes. Reopen it once it is smaller.\"}}"
+    match why with
+      | long   -> (
+        let _ := print.text    ": its text would exceed ";
+        let _ := print.decimal text_limit;
+        print.text " bytes. Reopen it once it is smaller.\"}}"
+      )
+      | misfit -> print.text ": a change does not fit its text. Reopen it.\"}}"
   )
 
 let line_gap : u32 -> u32 -> u32 -> gap :=

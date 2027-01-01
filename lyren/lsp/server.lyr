@@ -190,7 +190,8 @@ let notified : u32 -> lifecycle -> message -> u32 :=
     | shut_down -> 0
 
 // A message about a document comes twice. In phase 0 the router names the
-// document, and in phase 1 the text that the host keeps for it follows.
+// document, and in phase 1 the text that the host keeps for it follows. If that stops
+// this program, phase 2 asks what to tell the client.
 let document : u32 -> message -> u32 :=
   | phase request -> match document_uri request with
       | json.missing   -> without_uri request
@@ -199,7 +200,20 @@ let document : u32 -> message -> u32 :=
           let _ := write 5;
           json.text_of (doc_of request) uri |> print.text
         )
+        | 2 -> lost request
         | _ -> event request uri
+
+// Edits that do not fit the text would make each later answer wrong, so the host forgets
+// the document.
+let lost : message -> u32 :=
+  | request -> (
+    let message (id := id, ..) := request;
+    match id with
+      | json.found _ -> failure request 32603 "The server could not answer"
+      | json.missing -> match about "didChange" request with
+        | true  -> snapshots.refuse request snapshots.misfit
+        | false -> 0
+  )
 
 // Calls after prepareCallHierarchy carry the URI in their item.
 let document_uri : message -> json.place :=
@@ -249,7 +263,7 @@ let opened : message -> next.reader -> u32 :=
           let text := json.text_of (doc_of request) value;
           match size text < text_limit + 1 with
             | true  -> snapshots.snapshot request dialect (version_of request) text
-            | false -> snapshots.refuse request
+            | false -> snapshots.refuse request snapshots.long
         )
 
 let version_of : message -> u32 :=

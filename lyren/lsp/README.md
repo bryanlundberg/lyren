@@ -40,7 +40,8 @@ UTF-16 character offsets.
     blocks](../build/docs.md) (up to 4,096 bytes + ellipsis; Markdown-escaped; blank
     `///` separates paragraphs; tabs -> spaces; controls -> U+FFFD; placed directly
     above `let` / `let {pub}`), multi-clause signatures, and *clause k of n* at calls.
-    S0 top-level names resolve outside parentheses (E15 uniqueness; local `let` comments
+    In the full dialect it shows [the type of each use](pattern_types.md), from what the
+    checker found. S0 top-level names resolve outside parentheses (E15 uniqueness; local `let` comments
     never shown).
   - `textDocument/definition` jumps to the same declaration or dependent parameter
     binder (`null` for S0 locals).
@@ -192,7 +193,10 @@ The parser accepts [larger units](../syntax/README.md#limits-and-cost) than an e
 snapshot. B0 router limits: 512 KiB JSON (20,000 values/names, ~1,100 edits/notification), 256 KiB
 UTF-8 snapshot (keeps message, [`encoding.json`](../std/encoding/README.md#json) rows,
 and edit buffer within 2 MiB; a longer open or edit drops the document after a
-`window/showMessage` warning and clears its diagnostics).
+`window/showMessage` warning and clears its diagnostics). So does a change that does not
+fit the text that the server has, as one of a line that does not exist or in the middle
+of a surrogate pair. Otherwise each later answer would be about another text than that
+of the editor. A request that stops the router gets the error `-32603`.
 Same-line edits scan 4 ASCII bytes at a time from nearer of line start or prior edit
 (fits max batch on lines `<= 500` bytes). Built with [join.sh](../../.x/join.sh)
 (`common.lyr`, `response.lyr`; full-dialect [magnitude reader](numerals/numerals.lyr) up
