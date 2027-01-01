@@ -28,7 +28,10 @@ let socket_send      := 128
 
 let socket_forget    := 129
 
-let socket_pending   := 4294967285
+// Only a program for Linux has the import that owns this number too.
+let socket_resolve := 164
+
+let socket_pending := 4294967285
 
 let socket_types : u32 -> (bytes, bytes) :=
   | id -> match id with
@@ -43,7 +46,8 @@ let socket_types : u32 -> (bytes, bytes) :=
     | 126 -> ("l",      "i")
     | 127 -> ("ipi",    "i")
     | 128 -> ("i2i",    "i")
-    | _   -> ("ii", "")
+    | 164 -> ("ii",     "i")
+    | _   -> ("ii",     "")
 
 let socket_name : u32 -> bytes :=
   | id -> match id with
@@ -58,6 +62,7 @@ let socket_name : u32 -> bytes :=
     | 126 -> "rt_next_peer"
     | 127 -> "rt_receive"
     | 128 -> "rt_send_peer"
+    | 164 -> "rt_resolve"
     | _   -> "rt_forget_peer"
 
 let socket_origin : u32 -> host_origin :=
@@ -74,6 +79,7 @@ let socket_origin : u32 -> host_origin :=
     | 127 -> host_component ("wasi_sockets", "tcp_receive")
     | 128 -> host_component ("wasi_sockets", "tcp_send")
     | 129 -> host_component ("wasi_sockets", "tcp_forget")
+    | 164 -> host_component ("wasi_sockets", "resolve")
     | _   -> host_own
 
 // The first socket import writes the module name. The rest reuse that
@@ -84,11 +90,15 @@ let socket_rows : bytes -> u32 -> u32 -> (u32, u32) :=
     | n -> (next - n - 1, next)
 
 let socket_before : bytes -> u32 -> u32 :=
-  | o id -> match id = socket_listen with
-    | true  -> 0
-    | false -> match host_is_needed o (id - 1) with
-      | true  -> 1 + socket_before o (id - 1)
-      | false -> socket_before o (id - 1)
+  | o id -> (
+    let before := match id = socket_resolve with
+      | true  -> socket_forget
+      | false -> id - 1;
+    match true with
+      | _ when id = socket_listen      -> 0
+      | _ when host_is_needed o before -> 1 + socket_before o before
+      | _                              -> socket_before o before
+  )
 
 // The list of replays.lyr has no word of what a connection answers.
 let lower_socket : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -287,8 +297,8 @@ let socket_sleep : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 // connect specializes on the callback, so several calls can share a body.
 // Check every use, including calls that reuse an instance. A computed name,
-// a function value or a name needing a lookup keeps the whole command on
-// the driver that implements find_host. A program for Linux has names.lyr.
+// a function value or a name needing a lookup gives all of them the one of
+// names_host.lyr, see names_note. A program for Linux has names.lyr.
 let socket_needs_lookup : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e f index arg count -> match true with
     | _ when opposite (in_component f) -> false
@@ -310,9 +320,10 @@ let socket_needs_lookup : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :
 let socket_direct_dial : bytes -> bytes -> bytes -> u32 -> bool :=
   | b e f node -> match inst_cur f with
     | 0 -> false
-    | n -> match in_component f with
-      | false -> false
-      | true  -> socket_dial b e (inst_get_decl f (n - 1)) = node
+    | n -> match true with
+      | _ when names_ahead f             -> false
+      | _ when opposite (in_component f) -> false
+      | _ -> socket_dial b e (inst_get_decl f (n - 1)) = node
 
 let socket_dial : bytes -> bytes -> u32 -> u32 :=
   | b e index -> (

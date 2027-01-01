@@ -153,7 +153,7 @@ as in a program for a processor, and `main` is polled [in rounds](suspension.md#
 [command_waits.lyr](command_waits.lyr) ends one with a single wait for what comes first:
 
 - A component with connections calls `tcp_next`, which takes the earliest deadline too.
-  If a task has moved on, the deadline is 0, so the call only looks for events.
+  If a task has moved on, the deadline is long over, so the host gets a turn and no more.
 - Any other component waits for the clock, and Preview 1 in `poll_oneoff`.
 - A connection that is not ready registers with `tcp_wait` and gives its turn. In each
   later round `tcp_wait` tells whether it still waits, without a call of the host. A
@@ -169,10 +169,12 @@ beside each other. A file still comes as a whole in the turn of its task.
 | --- | --- | ---: | ---: |
 | `beside` | 0.1 | 26,451 | 5,654 |
 | `beside` | 0.3 | 26,043 | 8,111 |
-| `sends` | 0.2 | 47,378 | 18,112 |
-| `sends` | 0.3 | 44,833 | 16,068 |
-| `talks` | 0.2 | 60,412 | 31,506 |
-| `talks` | 0.3 | 58,445 | 29,641 |
+| `sends` | 0.2 | 47,378 | 18,117 |
+| `sends` | 0.3 | 44,833 | 16,073 |
+| `talks` | 0.2 | 60,412 | 31,511 |
+| `talks` | 0.3 | 58,445 | 29,646 |
+| `finds` | 0.2 | 35,734 | 17,689 |
+| `finds` | 0.3 | 33,773 | 19,620 |
 
 Sizes are in bytes, on 2027-01-01.
 
@@ -191,8 +193,8 @@ connect closes its handle in the host. A successful one lends the stream
 to the callback under the same cleanup as a listener. For a direct connect,
 [the shared parser](../generate/socket_literals.lyr) checks every call site.
 Only literal IP addresses and local names such as `localhost` can skip
-the lookup in [dial](../std/next/net/tcp.lyr). A computed host or a name
-that may need DNS keeps the command on the generator.
+the lookup in [dial](../std/next/net/tcp.lyr). If one call has any other host, all
+of them get the [lookup](#names-of-hosts).
 
 The same loop waits for bytes or room to send. [A read](files.lyr) reserves
 space for up to 262,144 bytes before calling the host. A failed reservation
@@ -210,6 +212,16 @@ available for the [next call](../../tests/next/commands/meeting.lyr).
 These forms take a local listener or a literal address and a port, and a
 pure named callback returning `u32`. Callbacks that suspend again, as in
 [talks.lyr](../../tests/next/commands/talks.lyr), wait [in rounds](#rounds).
+
+## Names of hosts
+
+[names_host.lyr](names_host.lyr) finds the addresses of a host in a component. An address,
+`localhost` and a wrong name follow the same text of rules as in a program for Linux. Any
+other name goes to `resolve` of [`wasi_sockets`](../../coda/component/README.md#connections-of-wasi-03),
+which looks it up behind an event of `tcp_next`. Each round keeps the event that ended it,
+and the task with that event goes on. A cancellation gives the lookup back to the host.
+See [finds.lyr](../../tests/next/commands/finds.lyr) for lookups without the permission of
+the host, and [names.lyr](names.lyr) for the loop around both ways.
 
 ## Functions that can fail
 

@@ -4,8 +4,9 @@
 // states, so lyr asks for rounds if next_coda refuses a command without them.
 //
 // A round of a component with connections ends in tcp_next, which waits for the first event
-// or the earliest time. If some task has moved on, that time is 0, and it only looks for
-// events that are there.
+// or the earliest time. If some task has moved on, that time is long over, so the host only
+// gets a turn. With 0 it would get none in WASI 0.3, and a task that never waits could keep
+// all bytes from the others.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -14,7 +15,10 @@ let env.s0.mem.(bytes)
 // the buffer of err_rt.lyr, whose end a command has 12 bytes further on.
 let rounds_wake_at := 4120
 
-let rounds_host_at := 968
+let rounds_host_at := 960
+
+// Behind both stands the last event of tcp_next.
+let rounds_event_at := 16
 
 // What st_waits_off says of a command that has no rounds but could wait in some. 1 stands
 // for one that has them.
@@ -58,11 +62,53 @@ let rounds_poll : bytes -> bool :=
     | false -> false
     | true  -> 1 < load_word f st_clock_off
 
+let rounds_moved : bytes -> u32 :=
+  | f -> match rounds_poll f with
+    | true  -> 1
+    | false -> 0
+
 let rounds_next : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f wake at -> (
-    let _ := socket_sleep e f wake at;
+    let event := socket_sleep e f wake at;
+    let _     := emit_store32 e f (rounds_event e f at) event at;
     clock_note e f clock_now_at (clock_read e f at) at
   )
+
+let rounds_event : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> clock_place e f (clock_wake_at + rounds_event_at) at
+
+// Each call of `connect` whose host is an address or a local name skips the lookup of the
+// library, see socket_direct_dial. All calls with one callback share their code, so a
+// single call with another host gives the lookup to all of them.
+let names_note : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node = tree_apply with
+        | false -> 0
+        | true  -> names_note_call b e f (first_child b node);
+      names_note b e f (node + 20) last
+    )
+
+let names_note_call : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f head -> match marked_meaning e head with
+    | means_declared index -> (
+      let arg := coda_explicit_from b (next_sibling b head);
+      let n   := coda_count_explicit b arg;
+      match socket_needs_lookup b e f index arg n with
+        | false -> 0
+        | true  -> store_word f (st_waits_off + 4) 1
+    )
+    | _                    -> 0
+
+// A use of `connect` that names_note has not seen, such as one of a value.
+let names_missed : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f index arg count -> match names_ahead f with
+    | true  -> false
+    | false -> socket_needs_lookup b e f index arg count
+
+let names_ahead : bytes -> bool :=
+  | f -> 0 < load_word f (st_waits_off + 4)
 
 // Whether what a helper or the host gives has 64 bits. Only a component has a clock that
 // gives its reading, see figure_now.
