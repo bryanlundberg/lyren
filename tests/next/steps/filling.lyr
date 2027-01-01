@@ -1,10 +1,14 @@
 // The first thread takes one text from the task on another one and then spends its steps.
-// That task waits for room in the line, which nobody reads any more.
+// That task waits for room in the line, which nobody reads any more. Three of its texts
+// are more than the line holds, so it waits long before its own steps are spent. With
+// short ones both threads could run out of steps, and each of them says so.
 let env.core.(
-  effect.(attempt, diverge, state),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
   mem.(alloc, ref),
   num.(u32),
   task.(async, future, scope, spawn),
+  text.(string),
 )
 let env.std.(channel, channel.(line))
 
@@ -12,16 +16,20 @@ let spin : u32 -> u32 / diverge :=
   | 4294967295 -> spin 0
   | n          -> spin (n + 1)
 
-let fill : ref line -> u32 -> () / async, net, alloc, state, diverge :=
-  | tx n -> (
+let doubled : string -> u32 -> string / alloc, diverge, fail oom :=
+  | text 0 -> text
+  | text n -> doubled "${text}${text}" (n - 1)
+
+let fill : ref line -> ref string -> () / async, net, alloc, state, diverge, fail oom :=
+  | tx text -> (
     let _ := with attempt
-      channel.send tx "one";
-    fill tx (n + 1)
+      channel.send tx (string.view text);
+    fill tx text
   )
 
-let run : ref line -> ref line -> u32 / async, net, alloc, state, diverge :=
+let run : ref line -> ref line -> u32 / async, net, alloc, state, diverge, fail oom :=
   | tx rx -> with scope 2
-    let task := spawn (future (fill tx 0))
+    let task := spawn (future (fill tx (doubled "one " 12)))
     let _    := with attempt
       channel.receive rx
     let n := spin 0
