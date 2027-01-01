@@ -1,0 +1,160 @@
+// A word that a program cuts in two at a bit k and puts together again:
+//
+//   (v and (2^k - 1)) + ((v shr_u k) shl k)
+//
+// is v, and so it is with `or` or `xor` for the sum, in either order. The library writes
+// i64.bits and i64.of_bits this way, with the sign as the upper part, since a conversion
+// has to show that its number fits. A mask behind the shift to the right takes nothing
+// away if it has the other bits, and the copies of the sign that `shr_s` shifts in go with
+// the `shl`. `v and -(2^k)` is the upper part as well.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.stand
+
+// What whole_of gives for anything else.
+let {pub} nothing := 65535
+
+let conjunction   := 8
+
+let left_shift    := 11
+
+let right_shift   := 12
+
+let signed_shift  := 13
+
+let all_ones      := 4294967295
+
+// Whether an operation gives the same for two words that share no bit.
+let {pub} joins : u32 -> bool :=
+  | 1  -> true // add
+  | 9  -> true // or
+  | 10 -> true // xor
+  | _  -> false
+
+// The value that the sum of x and y puts together, or nothing. Type 1 has 64 bits.
+let {pub} whole_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b type x y -> match of_parts b (256 * type) x y with
+    | 65535 -> of_parts b (256 * type) y x
+    | v     -> v
+
+let of_parts : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b wide x y -> (
+    let (v, k) := masked b wide x;
+    match k with
+      | 0 -> nothing
+      | _ when k = 32 + wide / 8 -> nothing
+      | _ -> match upper b wide y k with
+        | 65535 -> nothing
+        | w when stand.same b w v -> v
+        | _                       -> nothing
+  )
+
+// The value v and the number k if x is v and (2^k - 1), and 0 for k otherwise.
+let masked : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b wide x -> (
+    let at := place b x;
+    match is b at (conjunction + wide) with
+      | false -> (nothing, 0)
+      | true  -> (
+        let left  := operand b (at + 2);
+        let right := operand b (at + 4);
+        match stand.meaning_of right with
+          | stand.known -> (left, low_ones (stand.low b right) (stand.high b right))
+          | stand.other_value -> match stand.meaning_of left with
+            | stand.known -> (right, low_ones (stand.low b left) (stand.high b left))
+            | stand.other_value -> (nothing, 0)
+      )
+  )
+
+// The value whose bits from k on stand in y above zeros, or nothing.
+let upper : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b wide y k -> (
+    let at := place b y;
+    match true with
+      | _ when is b at (left_shift + wide)  -> match counts b (at + 4) k with
+        | true  -> operand b (at + 2) |> unmasked b wide k |> moved b wide k
+        | false -> nothing
+      | _ when is b at (conjunction + wide) -> match cleared b wide (at + 4) k with
+        | true  -> operand b (at + 2)
+        | false -> match cleared b wide (at + 2) k with
+          | true  -> operand b (at + 4)
+          | false -> nothing
+      | _                                   -> nothing
+  )
+
+// What a shift to the right by k made v from, or nothing.
+let moved : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b wide k v -> (
+    let at    := place b v;
+    let moves := match is b at (right_shift + wide) with
+      | true  -> true
+      | false -> is b at (signed_shift + wide);
+    match moves with
+      | false -> nothing
+      | true  -> match counts b (at + 4) k with
+        | true  -> operand b (at + 2)
+        | false -> nothing
+  )
+
+// v without a mask that keeps all bits that a shift to the left by k leaves.
+let unmasked : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b wide k v -> (
+    let (inner, ones) := masked b wide v;
+    match 32 + wide / 8 - k < ones + 1 with
+      | true  -> inner
+      | false -> v
+  )
+
+// Whether an operand is the number with all bits from k on and none below.
+let cleared : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b wide at k -> (
+    let m := operand b at;
+    match stand.meaning_of m with
+      | stand.other_value -> false
+      | stand.known -> (
+        let high := match wide with
+          | 0 -> 0
+          | _ -> all_ones - stand.high b m;
+        low_ones (all_ones - stand.low b m) high = k
+      )
+  )
+
+// How many bits a number has if it is 2^k - 1, and 0 for any other number.
+let low_ones : u32 -> u32 -> u32 :=
+  | low high -> match high with
+    | 0 -> ones low 0
+    | _ when low = all_ones -> match ones high 0 with
+      | 0 -> 0
+      | k -> 32 + k
+    | _                     -> 0
+
+let ones : u32 -> u32 -> u32 :=
+  | n k -> match n with
+    | 0 -> k
+    | _ -> match n % 2 with
+      | 0 -> 0
+      | _ -> ones (n / 2) (k + 1)
+
+let counts : bytes -> u32 -> u32 -> bool :=
+  | b at k -> (
+    let n := operand b at;
+    match stand.meaning_of n with
+      | stand.known       -> stand.low b n = k
+      | stand.other_value -> false
+  )
+
+let is : bytes -> u32 -> u32 -> bool :=
+  | b at cell -> match at with
+    | 0 -> false
+    | _ -> cells.load b at = cell
+
+let place : bytes -> u32 -> u32 :=
+  | b v -> match stand.meaning_of v with
+    | stand.known       -> 0
+    | stand.other_value -> stand.definition b v
+
+let operand : bytes -> u32 -> u32 :=
+  | b at -> cells.load b at |> stand.resolve b

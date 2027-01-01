@@ -213,6 +213,23 @@ halves as they are. Every condition has a
 [module](../../tests/compiler/coda/graph/modules/packed.coda) that breaks it alone, and
 that stays as it is.
 
+## A word cut in two
+
+A conversion between `i64` and `u64` has to show that its number fits, so the
+[library](../../lyren/std/next/num/i64.lyr) writes `i64.bits` and `i64.of_bits` as the lower
+63 bits and the sign, moved to its place. [spliced.lyr](spliced.lyr) gives v for such a sum,
+so both take no instruction:
+
+| Lower part | Upper part |
+| --- | --- |
+| `v and (2^k - 1)` | `(v shr k) shl k`, with either shift to the right |
+| | `((v shr k) and m) shl k`, where m has all bits that the `shl` keeps |
+| | `v and -(2^k)` |
+
+The two parts can stand in either order under `add`, `or` or `xor`. Both must have the same
+v and the same k. [The module](../../tests/compiler/coda/graph/modules/spliced.coda) has a
+function for each condition that breaks it alone.
+
 ## Halves that a block gets
 
 A loop of S0 that carries a word of 64 bits has two inputs for it. Every turn would put
