@@ -138,11 +138,12 @@ stays open until it meets a text type, see [open_texts.lyr](open_texts.lyr). It 
 - at the end of its declaration.
 
 A literal that becomes a `string` adds `alloc, fail oom` to the row of its function, also
-if another arm decides that. `""` adds nothing
-([#9956](https://github.com/lyren-lang/lyren/issues/9956)). Beside an operator, as in
+if another arm decides that. A literal without text, as `""` or `raw ""`, [adds
+nothing](../.x/spec/14-data.md#literal-ownership). Beside an operator, as in
 `name = "a"`, it stays a `str`. A literal that a `ref string` input borrows is a
-`string`. A literal with a hole is always one. The callers of a function with a bare `/ fail` or without a signature know if it
-raises literals alone, so what they lend it may be dropped, see
+`string`. A literal with a hole is always one. The callers of a function with a bare
+`/ fail` or without a signature know if it raises literals alone, so what they lend it
+may be dropped, see
 [payloads.lyr](payloads.lyr). [MEM.TEXT](../.x/tests/ownership/text/fixed.lyr) and
 [EFF.FAIL](../.x/tests/effects/failure/texts.lyr) show these rules. The settling filter
 [tells](answers.lyr) the filters behind the checker which literals became a `str`.

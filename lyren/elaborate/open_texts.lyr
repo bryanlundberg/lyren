@@ -25,11 +25,56 @@ let open_text : bytes -> bytes -> u32 -> u32 :=
     made
   )
 
-// The last byte of its kind. It is 2 for the literal "" until another one joins it.
+// The last byte of its kind. It is 2 for a literal without text until another one
+// joins it. That is "", raw "" and a multiline string with no line or an empty one.
 let literal_mark := 16777216
 
 let spells_nothing : bytes -> u32 -> bool :=
-  | b literal -> node_end b literal - node_start b literal = 2
+  | b literal -> (
+    let end   := node_end b literal;
+    let first := behind_raw b (node_start b literal) end;
+    let quote := behind_quotes b first end;
+    match quote = end with
+      | true  -> end - first = 2
+      | false -> (
+        let line := behind_break b quote end;
+        let next := behind_break b line  end;
+        match line = quote with
+          | true  -> false
+          | false -> behind_quotes b (behind_blanks b next end) end = end
+      )
+  )
+
+let behind_raw : bytes -> u32 -> u32 -> u32 :=
+  | b at end -> match source_byte b at with
+    | 114 -> behind_blanks b (at + 3) end
+    | _   -> at
+
+let behind_quotes : bytes -> u32 -> u32 -> u32 :=
+  | b at end -> match at < end with
+    | false -> at
+    | true  -> match source_byte b at with
+      | 34 -> behind_quotes b (at + 1) end
+      | _  -> at
+
+let behind_blanks : bytes -> u32 -> u32 -> u32 :=
+  | b at end -> match at < end with
+    | false -> at
+    | true  -> match source_byte b at with
+      | 9  -> behind_blanks b (at + 1) end
+      | 32 -> behind_blanks b (at + 1) end
+      | _  -> at
+
+// Behind one line break, if there is one.
+let behind_break : bytes -> u32 -> u32 -> u32 :=
+  | b at end -> match at < end with
+    | false -> at
+    | true  -> match source_byte b at with
+      | 10 -> at + 1
+      | 13 -> match source_byte b (at + 1) with
+        | 10 -> at + 2
+        | _  -> at
+      | _  -> at
 
 // The newest open type, or zero. A record that the checker gave back is none.
 let newest_text : bytes -> u32 :=
