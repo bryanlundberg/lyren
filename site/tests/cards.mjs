@@ -40,11 +40,12 @@ function page() {
   runInNewContext(script.replace(/^import .*$/m, '').replaceAll('export ', ''), context)
   context.connectCards()
   // The target of an event is where it starts, not the document that hears it.
-  async function send(type, target) {
-    document.dispatchEvent(Object.defineProperty(new Event(type), 'target', { value: target }))
+  async function send(type, target, init = {}) {
+    const event = Object.assign(new Event(type), init)
+    document.dispatchEvent(Object.defineProperty(event, 'target', { value: target }))
     await settled()
   }
-  return { window, send }
+  return { window, document, send }
 }
 
 test('a name refers to its card only while that card is on the page', async t => {
@@ -69,4 +70,33 @@ test('a name refers to its card only while that card is on the page', async t =>
 
   window.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }))
   assert.equal(second['aria-describedby'], undefined)
+})
+
+test('a card closes when the mouse leaves the page', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { send } = page()
+  const name = new Name()
+  await send('pointerover', name, { pointerType: 'mouse', buttons: 0 })
+  t.mock.timers.tick(120)
+  await settled()
+  assert.equal(name['aria-describedby'], 'card')
+  await send('pointerout', name, { pointerType: 'mouse', relatedTarget: null })
+  t.mock.timers.tick(180)
+  assert.equal(name['aria-describedby'], undefined)
+})
+
+test('leaving before the hover delay cancels opening, while focus keeps a card', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { document, send } = page()
+  const name = new Name()
+  await send('pointerover', name, { pointerType: 'mouse', buttons: 0 })
+  await send('pointerout', name, { pointerType: 'mouse', relatedTarget: null })
+  t.mock.timers.tick(120)
+  await settled()
+  assert.equal(name['aria-describedby'], undefined)
+  document.activeElement = name
+  await send('focusin', name)
+  await send('pointerout', name, { pointerType: 'mouse', relatedTarget: null })
+  t.mock.timers.tick(180)
+  assert.equal(name['aria-describedby'], 'card')
 })
