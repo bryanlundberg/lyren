@@ -406,7 +406,7 @@ Only the two boot hosts have native build profiles.
   [workflows for people and agents](AGENTS.md#select-the-work)
 - **People:** [contributors](https://lyren.cc/contributors/)
 - **Security:** [private reports](.github/SECURITY.md)
-- [Japanese design book](lyren/.x/book/language-design.html) (download and open locally)
+- [Japanese design book](https://lyren.cc/book/), draft 0.15, one page without scripts
 
 The name joins *lyre* with the end of *seven*, for the seven languages it started from:
 Rust, OCaml, Lean, Cubical Agda, Haskell, MoonBit and Go.

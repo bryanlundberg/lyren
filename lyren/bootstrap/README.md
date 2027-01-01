@@ -55,10 +55,6 @@ fresh path. Record disagreements, unsupported cases and negative controls.
 Remove the old implementation and its runtime dependency in the same change
 that switches the last consumer.
 
-| Work | Current files | Required comparison |
-| --- | --- | --- |
-| #34 | lyren/.x/book/language-design.html | Offline navigation, anchors and searchable rule index without embedded scripts |
-
 The [replay driver](../../.x/replay.lyr) owns the two working directories,
 distinct environments, subprocess status and output checks (#28).
 It launches processes through the [native host](../../.x/native_host.lyr).

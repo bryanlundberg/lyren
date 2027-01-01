@@ -43,13 +43,22 @@ types and runs the reference evaluator. Each record copies and each call
 logs one item. The observer must reproduce every item of `rules.html`
 byte for byte.
 
-## Migrating the draft
+## The draft is a record
 
-Keep the offline book intact while migrating one chapter at a time. Inventory each page's
-anchors, links, Japanese text, code, diagrams, and downloadable examples before moving it;
-compare rendered chapters against the inventory, check cross-chapter links and page
-numbers, and replace interactive examples only after verifying Lyren programs on original
-inputs, reset states, and errors.
+[language-design.html](../.x/book/language-design.html) is draft 0.15 as it was written,
+without its scripts. Its text does not change any more, and its chapters do not move into
+other sources: what Lyren means today stands in the [chapters of the
+specification](../.x/spec/README.md), and the draft is where their rules came from. So its
+949 listings keep the syntax of their time, and no test reads them as programs. Pages 200
+to 208 and the rule index also come from Lyren sources, which the generators compare with
+the draft byte for byte.
+
+[data.txt](../.x/book/data.txt) has the two tables that the scripts held: the eight Mini
+examples, and the 688 entries of the import picker.
+
+Readers get the [static edition](#read-the-whole-book-without-scripts-statichtml) at
+<https://lyren.cc/book/>. [The site](../../site/tools/build.lyr) writes it from the draft
+in each build.
 
 ## Japanese rule reader (`reader.html`)
 
@@ -158,7 +167,7 @@ module (up to `262,144` bytes) on stdin. Keep output beside the draft for `設�
 Script-free companion to the chapter 14 picker (draft design including experimental/unsafe
 entries, not installed packages). Join `lyren/lsp/{common,json}.lyr`, `data.lyr`,
 `lyren/.x/examples/imports/paths.lyr`, `directory/{input,render,standalone}.lyr`; apply
-document filter, compile, link, feed draft HTML -> `directory.html`. Open offline, browse
+document filter, compile, link, feed `data.txt` -> `directory.html`. Open offline, browse
 `std.io` or Find `read_exact`, follow `§14.32` to the draft; full dotted names are
 anchors; trait names link to external Rust docs.
 
@@ -171,7 +180,7 @@ pinned doc URL prefix, section range `1`–`44`) before writing HTML.
 - **Individual definitions**: Join directory sources through `directory/input.lyr`, plus
   `lyren/std/doc/buffer.lyr`, `lyren/.x/examples/imports/names.lyr`,
   `directory/{selection,definitions}.lyr`. Stdin (LF): root (`std` or `env`), one key per
-  line (up to `688` distinct keys <= `63` ASCII bytes), blank line, draft HTML. Example:
+  line (up to `688` distinct keys <= `63` ASCII bytes), blank line, `data.txt`. Example:
   `std` + `std.iter.map` + `std.option.map` -> `let map := std.iter.map` and
   `let option_map := std.option.map` (reversing assigns `map` to option and `iter_map` to
   iter; `env` root prefixes `env.std.`). Validates all choices before output; rejects
@@ -215,7 +224,7 @@ Link both handlers with [web-link](../build/web/) `--wasm`:
   [template filter](../compiler/macros/); join with directory sources through
   `directory/render.lyr`, plus `wasm.lyr`, `connection.lyr`, `directory/picker.lyr`;
   filter UTF-8 and compile natively. Stdin: checkbox Wasm length + LF + bytes, filter Wasm
-  length + LF + bytes, unmodified draft HTML. Validates both module envelopes, all 688
+  length + LF + bytes, `data.txt`. Validates both module envelopes, all 688
   entries, key widths, and example keys before emitting HTML. Controls start disabled
   until initial Wasm call succeeds (handlers start independently; later checkbox errors
   keep last statements; filter error shows all and hides filter box).
@@ -232,7 +241,7 @@ Link both handlers with [web-link](../build/web/) `--wasm`:
 - **`mini.html`**: All 8 C.2 examples on one page in selector order (anchors like
   `mini.html#closure`, links to adjacent C.2). Join `lyren/lsp/{common,json}.lyr`,
   `data.lyr`, `lyren/std/text/utf8.lyr`, `catalog.lyr`, `mini.lyr`; apply document filter,
-  compile, link, feed draft -> `mini.html`. Reads first LF-terminated `const samples=`
+  compile, link, feed `data.txt` -> `mini.html`. Reads first LF-terminated `const samples=`
   line (same JSON limits as rule index), validating 8 known keys and nonempty UTF-8 (tabs
   and LF allowed in code, still rejected in rule titles/laws).
 - **`contents.html`**: Headings/section numbers across all `394` pages (including cover
@@ -245,8 +254,8 @@ Link both handlers with [web-link](../build/web/) `--wasm`:
 ## Read the whole book without scripts (`static.html`)
 
 Script-free full book (`全ページの見出し`, `規則索引`, Find over prose/code/examples,
-inline SVG diagrams, intact TOC/section links, disabled controls with `設計草案で操作する`
-linking to adjacent `language-design.html`; external links need network). Join TOC sources
+inline SVG diagrams, intact TOC/section links, disabled controls; external links
+need network). Join TOC sources
 through `pages/links.lyr`, then `pages/{markup,section}.lyr`,
 `lyren/.x/book/chapters/{references,topics}.lyr`,
 `pages/{bibliography,topics}.lyr`, `labs/table.lyr`, `pages/static.lyr`, and either
