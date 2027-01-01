@@ -44,8 +44,10 @@ extension that is not executable, and over every other link.
 
 `probes replay` checks the table on every pull request, and `probes verify`
 saves it for the summary. Both first check the Git index for Rust. They accept
-an empty list of `.rs` files or exactly `tests/bench/mix.rs`. This also catches
-empty files, nested copies and additional benchmark sources.
+an empty list of `.rs` files or exactly `tests/bench/mix.rs`, apart from the
+[twins of the size tests](../../tests/compiler/wasm/core/size.test.mjs), which
+Lyren's Wasm libraries are compared with. This also catches empty files, nested
+copies and additional benchmark sources.
 
 ## Native checks
 
