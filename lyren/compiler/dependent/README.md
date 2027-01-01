@@ -96,7 +96,7 @@ name        = [a-zα-ω_][a-zα-ω0-9_]*
 decimal     = [0-9]+
 ```
 
-* Names allow [Greek](implicits.md#levels-without-a-binder) `α..ω`; otherwise non-NUL ASCII. `//` comments end at LF/CRLF/CR. Aliases: `forall`=`∀`, `→`=`->`, `!`/`&&`/`||`=`¬`/`∧`/`∨` ([dimensions](paths.md#points-of-a-path)), `<=`/`>=`=`≤`/`≥` ([naturals](numbers.md) and [order proofs](../../.x/spec/12-kernel.md#proofs-of-orders)); `{ clause }` writes a path's line of types. `∃` is unsupported (`E30`); keywords and lone `_` are reserved.
+* Names allow [Greek](implicits.md#levels-without-a-binder) `α..ω`; otherwise non-NUL ASCII. `//` comments end at LF/CRLF/CR. Aliases: `forall`=`∀`, `→`=`->`, `!`/`&&`/`||`=`¬`/`∧`/`∨` ([dimensions](paths.md#points-of-a-path)), `<=`/`>=`=`≤`/`≥` ([naturals](numbers.md) and [order proofs](../../.x/spec/12-kernel.md#proofs-of-orders)); `{ clause }` writes a path's line of types. `∃` is unsupported (`E30`); keywords (`type`, `level`, `max`, `bool`, `u32`, `true`, `false`, `let`) and lone `_` name nothing.
 * `x |> f a` = `f a x`; application/pipes associate left, arrows right. Parenthesize arrow results (`: (a -> a) -> f`). Codomains may end in an [effect row](rows.md) (`u32 / log`). Levels use `type (max u (v + 1))` (`: level` alias allows bare `u + 1`).
 * Clause bodies and `:=` values support S0-style [blocks](../../.x/spec/s0/blocks.md) (single expression; continuation lines stand further right or start with `|`, `|>`, or a closer; misaligned lines give `E65`; type arrows open no block).
 

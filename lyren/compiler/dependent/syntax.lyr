@@ -130,14 +130,30 @@ let {super} name : bytes -> u32 :=
     let start  := here b;
     let length := arena.load32 b 12 - start;
     let hash   := arena.load32 b 16;
-    let next   := expect b 1;
+    let next   := match token b with
+      | 1    -> advance b
+      | kind -> lacks_name b kind;
     node b 1 start length 0 hash
   )
 
-let {super} expect : bytes -> u32 -> u32 :=
-  | b kind -> match token b = kind with
-    | true  -> advance b
-    | false -> reject b 31 (here b)
+// Word 40 tells the message that a keyword stands where a name belongs.
+let lacks_name : bytes -> u32 -> u32 :=
+  | b kind -> match arena.failed b with
+    | true  -> 0
+    | false -> (
+      let _ := reject b 31 (here b);
+      match is_keyword kind with
+        | true  -> store32 b 40 reserved_name
+        | false -> 0
+    )
+
+// type, level, u32, bool, true, false, max and let, see the function keyword.
+let is_keyword : u32 -> bool :=
+  | kind -> match kind with
+    | 20 -> true
+    | _  -> kind - 3 < 7
+
+let {super} reserved_name := 4
 
 let {super} advance : bytes -> u32 :=
   | b -> advance_to b steps.expects_any
@@ -366,8 +382,14 @@ let clauses : bytes -> u32 :=
     let bar   := expect b 124;
     match token b with
       | 1 -> named b start 0
-      | _ -> further_clause b start (clause b start)
+      | kind when is_keyword kind -> named b start 0
+      | _                         -> further_clause b start (clause b start)
   )
+
+let {super} expect : bytes -> u32 -> u32 :=
+  | b kind -> match token b = kind with
+    | true  -> advance b
+    | false -> reject b 31 (here b)
 
 // Names after the first bar are the inputs of a clause if an arrow follows
 // them. Else they start a declared sum. names holds those before, last first.
@@ -464,6 +486,7 @@ let {super} binders : bytes -> u32 -> u32 -> (u32, u32) :=
     let chain := node b 14 (at_pos b id) id names usage;
     match token b with
       | 1 -> binders b close chain
+      | kind when is_keyword kind -> binders b close chain
       | _ -> (
         let colon  := expect b 58;
         let domain := expression b true;
