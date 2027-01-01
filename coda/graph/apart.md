@@ -77,14 +77,16 @@ Max on 2027-01-01 while other builds ran:
 | Loop | Instructions (millions) | Cycles (millions) | `c++ -O3`, cycles |
 | --- | ---: | ---: | ---: |
 | `z[i] := x[i] \| y[i]` over three vecs, [#9919](https://github.com/lyren-lang/lyren/issues/9919) | 11,026 → 2,802 | 1,784 → 528 | 225 |
-| `out[table[i]] += i` for two vecs in a record, [#9918](https://github.com/lyren-lang/lyren/issues/9918) | 3,293 → 2,271 | 521 → 573 | 297 |
+| `out[table[i]] += i` for two vecs in a record, [#9918](https://github.com/lyren-lang/lyren/issues/9918) | 3,293 → 2,273 | 521 → 430 | 293 |
 
-The second loop takes more cycles although it has a third fewer instructions. Its two arrays
-lie 4,096 bytes apart. The same instructions in a loop of their own take 571 million cycles
-at this distance and 466 million with 64 bytes more between them, so the processor waits for
-stores whose addresses have the same low 12 bits. With `ldr x, [base, index, lsl #3]` in the
-place of a sum in 32 bits, that loop took between 260 and 290 million at either distance. The lowerer does not
-know that the sum cannot wrap, which is left to do. Nothing was measured on x86-64.
+The second loop took 569 million cycles before the lowerer for aarch64 had
+[element loads](../arch/aarch64/README.md#memory-and-streams), more than without this pass.
+Its two arrays lie 4,096 bytes apart. In a loop of its own the same code takes 571 million
+cycles at this distance and 466 million with 64 bytes more between them, so the processor
+waits for stores whose addresses have the same low 12 bits, and a sum in front of each load
+makes it wait longer. The store still has such a sum, because the load reads the same
+address. An address that both take from the base and the index took 301 million cycles there.
+Nothing was measured on x86-64.
 
 ### Short loops
 

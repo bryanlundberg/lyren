@@ -25,6 +25,8 @@ let env.package.arch.outside
 
 let env.package.arch.covers
 
+let env.package.arch.elements
+
 let env.package.arch.pages
 
 let env.package.machine.bring
@@ -49,7 +51,16 @@ let {pub} place := (
   | relative (u32, u32)
   | register u32
   | extended u32
+  | element  u32
 )
+
+// The index of an element counts from the spare register. Let the instruction in front shift
+// it by the width of the word.
+let shifted : bytes -> u32 -> u32 :=
+  | b to -> (
+    let _ := cells.load4 b (to - 4) + 4096 |> cells.store4 b (to - 4);
+    to
+  )
 
 let number : u32 -> place :=
   | n -> relative (bank.memory, n)
@@ -67,26 +78,36 @@ let {pub} load : bytes -> u32 -> width -> place -> u32 -> u32 :=
         | register x         -> encoder.load_byte_at b d bank.memory x to
         | extended x ->
           encoder.load_byte_at b d bank.memory x to |> whole_offset b
+        | element x  ->
+          encoder.load_byte_at b d bank.spare x to |> shifted b
       | two     -> match from with
         | relative (base, n) -> encoder.load_quarter b d base (n / 2) to
         | register x         -> encoder.load_quarter_at b d bank.memory x to
         | extended x ->
           encoder.load_quarter_at b d bank.memory x to |> whole_offset b
+        | element x  ->
+          encoder.load_quarter_at b d bank.spare x to |> shifted b
       | four    -> match from with
         | relative (base, n) -> load_field b narrow d base (n / 4) to
         | register x         -> encoder.load_half_at b d bank.memory x to
         | extended x ->
           encoder.load_half_at b d bank.memory x to |> whole_offset b
+        | element x  ->
+          encoder.load_half_at b d bank.spare x to |> shifted b
       | eight   -> match from with
         | relative (base, n) -> load_field b wide_word d base (n / 8) to
         | register x         -> encoder.load_at b d bank.memory x to
         | extended x ->
           encoder.load_at b d bank.memory x to |> whole_offset b
+        | element x  ->
+          encoder.load_at b d bank.spare x to |> shifted b
       | sixteen -> match from with
         | relative (base, n) -> packed.load b d base (n / 16) to
         | register x         -> packed.load_at b d bank.memory x to
         | extended x ->
           packed.load_at b d bank.memory x to |> whole_offset b
+        | element x  ->
+          packed.load_at b d bank.spare x to |> shifted b
 
 // A positive displacement from x15 belongs to a run in this block.
 // It starts with an add to x15, so the previous word is in the block
@@ -127,6 +148,7 @@ let {pub} unread : bytes -> width -> place -> u32 -> u32 :=
     | outside.the_system -> match from with
       | register _ -> load b 31 many from to
       | extended _ -> load b 31 many from to
+      | element _  -> load b 31 many from to
       | relative (base, _) -> match base with
         | _ when base = bank.memory -> to
         | _ when base = bank.budget -> to
@@ -139,26 +161,36 @@ let {pub} store : bytes -> u32 -> width -> place -> u32 -> u32 :=
         | register y         -> encoder.store_byte_at b x bank.memory y to
         | extended y ->
           encoder.store_byte_at b x bank.memory y to |> whole_offset b
+        | element y  ->
+          encoder.store_byte_at b x bank.spare y to |> shifted b
       | two     -> match target with
         | relative (base, n) -> encoder.store_quarter b x base (n / 2) to
         | register y         -> encoder.store_quarter_at b x bank.memory y to
         | extended y ->
           encoder.store_quarter_at b x bank.memory y to |> whole_offset b
+        | element y  ->
+          encoder.store_quarter_at b x bank.spare y to |> shifted b
       | four    -> match target with
         | relative (base, n) -> store_word b x base n to
         | register y         -> encoder.store_half_at b x bank.memory y to
         | extended y ->
           encoder.store_half_at b x bank.memory y to |> whole_offset b
+        | element y  ->
+          encoder.store_half_at b x bank.spare y to |> shifted b
       | eight   -> match target with
         | relative (base, n) -> encoder.store b x base (n / 8) to
         | register y         -> encoder.store_at b x bank.memory y to
         | extended y ->
           encoder.store_at b x bank.memory y to |> whole_offset b
+        | element y  ->
+          encoder.store_at b x bank.spare y to |> shifted b
       | sixteen -> match target with
         | relative (base, n) -> packed.store b x base (n / 16) to
         | register y         -> packed.store_at b x bank.memory y to
         | extended y ->
           packed.store_at b x bank.memory y to |> whole_offset b
+        | element y  ->
+          packed.store_at b x bank.spare y to |> shifted b
 
 // Only a run can use x15 with a nonzero word displacement. Bit zero
 // permits widening through this word and drops out of the scaled offset. A run
@@ -207,11 +239,15 @@ let {pub} load_float : bytes -> u32 -> width -> place -> u32 -> u32 :=
         | register x         -> encoder.load_single_at b d bank.memory x to
         | extended x ->
           encoder.load_single_at b d bank.memory x to |> whole_offset b
+        | element x  ->
+          encoder.load_single_at b d bank.spare x to |> shifted b
       | _    -> match from with
         | relative (base, n) -> load_field b wide_float d base (n / 8) to
         | register x         -> encoder.load_double_at b d bank.memory x to
         | extended x ->
           encoder.load_double_at b d bank.memory x to |> whole_offset b
+        | element x  ->
+          encoder.load_double_at b d bank.spare x to |> shifted b
 
 let {pub} store_float : bytes -> u32 -> width -> place -> u32 -> u32 :=
   | b x many target to -> match many with
@@ -220,11 +256,15 @@ let {pub} store_float : bytes -> u32 -> width -> place -> u32 -> u32 :=
         | register y         -> encoder.store_single_at b x bank.memory y to
         | extended y ->
           encoder.store_single_at b x bank.memory y to |> whole_offset b
+        | element y  ->
+          encoder.store_single_at b x bank.spare y to |> shifted b
       | _    -> match target with
         | relative (base, n) -> encoder.store_double b x base (n / 8) to
         | register y         -> encoder.store_double_at b x bank.memory y to
         | extended y ->
           encoder.store_double_at b x bank.memory y to |> whole_offset b
+        | element y  ->
+          encoder.store_double_at b x bank.spare y to |> shifted b
 
 // In a store register 31 is a zero.
 let {pub} stored : bytes -> u32 -> u32 -> (u32, u32) :=
@@ -248,8 +288,9 @@ let {pub} loop_word := 28 + 2 * 256
 // the memory. within.lyr knows the accesses that cannot be.
 let {pub} reach : bytes -> u32 -> u32 -> width -> u32 -> (place, u32) :=
   | b at v many to -> match cells.load b at with
-    | cell when cell = loop_word -> loop_load b v many to
-    | cell when 1 < cell / 256   -> match cell % 256 with
+    | cell when cell = loop_word           -> loop_load b v many to
+    | cell when cell / 256 = elements.mark -> element_at b at v many to
+    | cell when 1 < cell / 256 -> match cell % 256 with
       | 27 -> consecutive b v (cell / 256 - 2) to
       | 28 -> consecutive b v (cell / 256 - 3) to
       | 33 -> consecutive b v (cell / 256 - 2) to
@@ -261,7 +302,19 @@ let {pub} reach : bytes -> u32 -> u32 -> width -> u32 -> (place, u32) :=
       | 41 -> wide b v (cell / 256) to
       | 43 -> wide b v (cell / 256) to
       | _  -> ordinary b at v many to
-    | _                          -> ordinary b at v many to
+    | _                        -> ordinary b at v many to
+
+// An element whose base and index are in registers, or else the load of its sum.
+let element_at : bytes -> u32 -> u32 -> width -> u32 -> (place, u32) :=
+  | b at v many to -> (
+    let sum := elements.sum_of at;
+    match elements.is_ready b sum with
+      | false -> ordinary b at v many to
+      | true  -> (
+        let (y, next) := elements.base b sum to;
+        (element y, next)
+      )
+  )
 
 // A run marked by scales.lyr keeps its native base in x15, out of the
 // way of x16 and x17 used for operands and slots. An unread load here

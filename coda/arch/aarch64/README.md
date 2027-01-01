@@ -388,6 +388,8 @@ Memory is one zeroed region: stack, 64 KiB of buffers, then module pages (base i
 - **Bounds & flags:** If the module counts units, [access.lyr](access.lyr) bounds-checks addresses unless [proven in-bounds](../../machine/README.md#accesses-that-are-inside) (adding 3 in 64 bits for words; inline up to 255 pages, else size in `x17`; literals checked at lowering). `check`/switches branch directly on zero (including `0 <u x`, `x <u 1`); conditional selects use flags. [Float comparisons](#floats-and-vectors) reject NaN in either operand order.
 - **Streams & threads:** [streams.lyr](streams.lyr) provides [16 KiB buffered `read`/`write`](streams.md) plus `send`/`stop` routines clobbering only `x15`–`x17`. Output flushes before blocking reads, `send`, and exit; EOF is sticky; `send` leaves `SIGPIPE` unchanged. On macOS, [threads](../../system/README.md#threads) keep state in the 16 KiB between buffers and memory (private `x26`/`x29`, shared `x28`).
 
+- **Elements:** [indexed.lyr](indexed.lyr) marks a load with its own sum `base + index × size` in front if [uppers.lyr](../../machine/uppers.lyr) tells that this cannot wrap, as the tests of [`apart`](../../graph/apart.md) do. [elements.lyr](elements.lyr) writes `add x16, x28, w7, uxtw` and `ldr w4, [x16, w5, uxtw #2]` then, so the load does not wait for a shifted sum.
+
 [Word stores](../../../tests/compiler/coda/graph/modules/word_stores.coda)
 can use a shared base in x15 just like word loads. Keep the first store
 and each following store in order. Require a multiple of four through

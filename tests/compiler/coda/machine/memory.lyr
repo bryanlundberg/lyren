@@ -41,12 +41,13 @@ let {pub} step : bytes -> u32 -> u32 -> u32 :=
         let _ := state.need (state.first w) 15;
         at_offset m w 16
       )
+      | 56 when state.field w 21 1 = 1     -> at_register m w
       | 57 when state.field w 30 2 = 0     -> at_offset m w 1
       | 57 -> immediate m w
       | 60 -> match state.field w 20 12 with
         | 968 -> unscaled_vector m w
         | 972 -> unscaled_vector m w
-        | _   -> load_base m w |> based m w
+        | _   -> float_at_register m w
       | 61 -> immediate m w
       | _  -> load_base m w |> based m w;
     match cells.load4 m state.faulted with
@@ -186,8 +187,7 @@ let based : bytes -> u32 -> u32 -> u32 :=
     | 56 -> match state.field w 21 1 with
       | 0 when state.field w 10 2 = 0 -> stream_slot m w base
       | 0 -> after_one m w base
-      | _ -> at_register m w base
-    | 60 -> float_at_register m w base
+      | _ -> state.unknown w
     | 57 -> (
       let far := state.field w 10 12 * number.power (state.field w 30 2);
       let _   := aligned w (base + far);
@@ -216,10 +216,10 @@ let float_length : u32 -> u32 :=
     )
 
 // The same with the address in a second register.
-let float_at_register : bytes -> u32 -> u32 -> u32 :=
-  | m w base -> (
+let float_at_register : bytes -> u32 -> u32 :=
+  | m w -> (
     let _ := state.need (state.field w 21 1) 1;
-    let (far, high) := beside_register m w base;
+    let (far, high) := beside_register m w;
     match lands m (far, high) (float_length w) with
       | missed -> 0
       | hit    -> match high with
@@ -564,9 +564,9 @@ let one : bytes -> u32 -> u32 -> u32 :=
 
 // The other register has a number of bytes without a sign. Either all of its bits count or
 // only the lower half, as the code asks for an address of the module.
-let at_register : bytes -> u32 -> u32 -> u32 :=
-  | m w base -> (
-    let (far, high) := beside_register m w base;
+let at_register : bytes -> u32 -> u32 :=
+  | m w -> (
+    let (far, high) := beside_register m w;
     match lands m (far, high) (state.field w 30 2 |> number.power) with
       | missed -> 0
       | hit    -> match high with
@@ -574,14 +574,39 @@ let at_register : bytes -> u32 -> u32 -> u32 :=
         | _ -> out_of_reach far
   )
 
-let beside_register : bytes -> u32 -> u32 -> (u32, u32) :=
-  | m w base -> (
-    let (low, upper) := state.second w |> state.value m 1;
-    let high := match state.field w 10 6 with
-      | 18 -> 0
-      | 26 -> upper
-      | _  -> state.unknown w;
+let beside_register : bytes -> u32 -> (u32, u32) :=
+  | m w -> (
+    let (base, far)   := state.first  w |> state.load_any m 1;
+    let (word, upper) := state.second w |> state.value m 1;
+    // `uxtw`, the same with a shift by the width of the access, and `lsl`.
+    let (low, high) := match state.field w 10 6 with
+      | 18 -> (word, 0)
+      | 22 -> element word (length_of w)
+      | 26 -> (word, upper)
+      | _  -> (word, state.unknown w);
     match base + low < base with
-      | true  -> (base + low, high + 1)
-      | false -> (base + low, high)
+      | true  -> (base + low, far + high + 1)
+      | false -> (base + low, far + high)
+  )
+
+let length_of : u32 -> u32 :=
+  | w -> match state.field w 26 1 with
+    | 0 -> state.field w 30 2 |> number.power
+    | _ -> float_length w
+
+// The product has 64 bits, so its upper half is the carry into the address.
+let element : u32 -> u32 -> (u32, u32) :=
+  | word length -> match word / (4294967295 / length + 1) with
+    | _ when length = 1 -> (word, 0)
+    | high              -> (word * length, high)
+
+// `add x, x, w, uxtw` puts the base of an element together. The third operand has 32 bits.
+let {pub} add_word : bytes -> u32 -> u32 :=
+  | m w -> (
+    let _ := state.need (state.field w 10 6) 16;
+    let (word, _)   := state.second w |> state.value m 0;
+    let (low, high) := state.first  w |> state.load_any m 1;
+    match low + word < low with
+      | true  -> state.give m (state.target w) (low + word) (high + 1)
+      | false -> state.give m (state.target w) (low + word) high
   )

@@ -1,0 +1,146 @@
+// Mark the loads of elements.lyr. Such a load has its sum right in front of it and nobody
+// else reads that sum, which scales.lyr gave the shift of its second operand. The sum may not
+// wrap: the greatest base and the greatest index, as far as comparisons above the load tell,
+// have to fit together. uppers.lyr knows these.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.number.(misses)
+
+let env.package.machine.constants
+
+let env.package.machine.uppers
+
+let env.package.arch.elements
+
+let env.package.arch.scales
+
+let most := 4294967295
+
+// Return how many loads have a mark.
+let {pub} function : bytes -> u32 -> u32 -> u32 :=
+  | b at reached -> match each_block b reached 0 0 to_find with
+    | 0 -> 0
+    | _ -> (
+      let count := cells.load b places.value_count;
+      let _     := code.blocks b at |> cells.load b |> uppers.begin b count;
+      let _     := each_block b reached 0 0 to_define;
+      let _     := uppers.start_facts b count reached;
+      each_block b reached 0 0 to_prove
+    )
+
+// The first round marks each load that looks right, the second one tells uppers.lyr where
+// the values come from, and the last one takes the marks back where the sum could wrap.
+let round := (
+  | to_find
+  | to_define
+  | to_prove
+)
+
+let each_block : bytes -> u32 -> u32 -> u32 -> round -> u32 :=
+  | b reached k found turn -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let list := flow.start b n;
+      let v    := flow.first_value b n + cells.load b list;
+      let last := flow.ending b n;
+      let more := body b n (code.after_list b list) last v turn;
+      let _    := ending b n last turn;
+      each_block b reached (k + 1) (found + more) turn
+    )
+
+let ending : bytes -> u32 -> u32 -> round -> u32 :=
+  | b n last turn -> match turn with
+    | to_find   -> 0
+    | to_define -> (
+      let (way, left) := code.first_edge b last;
+      edges b n way left
+    )
+    | to_prove  -> match code.operation b last with
+      | 24 -> uppers.branch b last
+      | _  -> 0
+
+let edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := uppers.edge b n way;
+      let (following, rest) := code.next_edge b way left;
+      edges b n following rest
+    )
+
+let body : bytes -> u32 -> u32 -> u32 -> u32 -> round -> u32 :=
+  | b n at last v turn -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let (next, w) := code.step b at v;
+      let here := match turn with
+        | to_find   -> looks b at last v
+        | to_define -> match w - v with
+          | 1 -> constants.define b v at * 0
+          | _ -> 0
+        | to_prove  -> proved b n at;
+      here + body b n next last w turn
+    )
+
+// Whether a sum of two words stands here and a load of its element behind it.
+let looks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v -> (
+    let cell  := cells.load b at;
+    let load  := at + 6;
+    let shift := cell / 512;
+    match true with
+      | _ when misses (cell % 512 = 1) -> 0
+      | _ when 4 < shift               -> 0
+      | _ when misses (load < last)    -> 0
+      | _ when misses (cells.load b (load + 2) = v)         -> 0
+      | _ when misses (fits (cells.load b load) shift)      -> 0
+      | _ when misses (scales.count_of b v = 1)             -> 0
+      | _ when constants.is_known b (cells.load b (at + 2)) -> 0
+      | _ when constants.is_known b (cells.load b (at + 4)) -> 0
+      | _ -> (
+        let _ := cells.load b load + 256 * elements.mark |> cells.store b load;
+        1
+      )
+  )
+
+// The instruction shifts the index by the width of the word. A sum without a shift stays,
+// since `madd` can have it. A cell with a mark of its own is no plain load any more.
+let fits : u32 -> u32 -> bool :=
+  | cell shift -> match cell with
+    | 40 -> shift = 1
+    | 28 -> shift = 2
+    | 41 -> shift = 3
+    | _  -> false
+
+// Learn from a check, and look at a load with a mark once more.
+let proved : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> (
+    let cell := cells.load b at;
+    match cell with
+      | 31 -> uppers.learn b n (cells.load b (at + 2)) true * 0
+      | _ when misses (cell / 256 = elements.mark)  -> 0
+      | _ when cannot_wrap b n (elements.sum_of at) -> 1
+      | _                                           -> cells.store b at (cell % 256) * 0
+  )
+
+let cannot_wrap : bytes -> u32 -> u32 -> bool :=
+  | b n sum -> (
+    let _     := cells.store b uppers.patience uppers.most_patience;
+    let x     := uppers.upper b n (cells.load b (sum + 2)) uppers.most_depth;
+    let y     := uppers.upper b n (cells.load b (sum + 4)) uppers.most_depth;
+    let scale := match cells.load b sum / 512 with
+      | 1 -> 2
+      | 2 -> 4
+      | _ -> 8;
+    y < (most - x) / scale + 1
+  )

@@ -1,0 +1,64 @@
+// A load of an element, whose address is `base + index * size` and stands right in front of
+// it. The instruction takes the index itself, so the word does not wait for the sum:
+//
+//   add  w5, w7, w5, lsl #3        add  x16, x28, w7, uxtw
+//   ldr  x4, [x28, w5, uxtw]       ldr  x4, [x16, w5, uxtw #3]
+//
+// A sum of 32 bits wraps and this one does not, so indexed.lyr marks a load only if its sum
+// cannot wrap. See README.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.machine.seats
+
+let env.package.machine.tables
+
+let env.package.arch.bank
+
+let env.package.arch.encoder
+
+// The upper byte of a marked load. No distance of a run is as large.
+let {pub} mark := 255
+
+// The sum is the instruction in front of the load.
+let {pub} sum_of : u32 -> u32 :=
+  | at -> at - 6
+
+// Whether the sum at a place belongs to the load behind it, which writes both then. Neither
+// has to come from a slot, since the load has just one register for that.
+let {pub} is_taken : bytes -> u32 -> bool :=
+  | b sum -> match cells.load b (sum + 6) / 256 = mark with
+    | false -> false
+    | true  -> is_ready b sum
+
+let {pub} is_ready : bytes -> u32 -> bool :=
+  | b sum -> match in_register b (cells.load b (sum + 2)) with
+    | false -> false
+    | true  -> match in_register b (cells.load b (sum + 4)) with
+      | false -> false
+      | true  -> in_register b (cells.load b (sum + 8))
+
+let in_register : bytes -> u32 -> bool :=
+  | b v -> match tables.spot b v |> seats.of_word with
+    | seats.nowhere    -> false
+    | seats.register _ -> true
+    | seats.slot     _ -> false
+
+let register_of : bytes -> u32 -> u32 :=
+  | b v -> match tables.spot b v |> seats.of_word with
+    | seats.nowhere    -> bank.spare
+    | seats.register n -> bank.register_of n
+    | seats.slot     _ -> bank.spare
+
+// Write the base into the spare register. Return the register of the index and the place
+// behind the code.
+let {pub} base : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b sum to -> (
+    let x := cells.load b (sum + 2) |> register_of b;
+    let y := cells.load b (sum + 4) |> register_of b;
+    // `add x16, x28, wx, uxtw` takes the low 32 bits of the base.
+    let add := 2334146560 + 65536 * x + 32 * bank.memory + bank.spare;
+    (y, encoder.word b add to)
+  )
