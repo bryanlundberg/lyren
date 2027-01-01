@@ -65,6 +65,11 @@ The worlds `figures` and `figures_3` have the interfaces for
 checks run [figures.coda](../graph/modules/figures.coda) in both, since the engine has neither,
 and [wait.coda](../graph/modules/wait.coda), which waits for a time and uses no memory.
 
+The world `handler` exports `wasi:http/handler` and has the `world source` that lyr puts in
+front. [http_answer.coda](../graph/modules/http_answer.coda) is its program, and the rows `world_handler_`
+of refused.txt are about what cannot stand beside it. The [WASI
+checks](../../../../.x/world_tests.lyr) send requests to a real one.
+
 The worlds `files_2` and `files` run the same [file](../graph/modules/files.coda)
 and [directory](../graph/modules/folders.coda) operations in WASI 0.2 and 0.3.
 The WASI checks also compare their adapters with the corresponding Wasm texts.

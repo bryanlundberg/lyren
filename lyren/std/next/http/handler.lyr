@@ -1,0 +1,133 @@
+// env.std.http.handler: a program behind a host that reads and writes HTTP itself, as
+// wasi:http/handler does. lyr build --world makes the component around it, see
+// ../../../build/wasm.md. The program gets the same requests as behind serve and its
+// replies leave by the same rules, so http.play still says what it answers.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  http.exchange, http.grammar,
+  http.grammar.(breaks, fits),
+  http.message.(answer, field, query, reply, request),
+  http.reader,
+  http.reader.(delete, get, head, options, patch, post, put, top, verb),
+  http.refusal,
+  http.refusal.(bad_field, large_body, new_method, no_host, no_text, refusal),
+  list.(cons, list, nil),
+  text, text.ascii,
+)
+
+// What a host sends back for a request: three digits of the status, a line NAME: VALUE
+// for each field, an empty line and the body. CRLF ends each line. The text is empty if
+// there is no room for it, which is a bare 503.
+//
+//   method  its number in wasi:http/types: get, head, post, put, delete, connect,
+//           options, trace, patch, other
+//   state   0 if all of the request is there and is text, 1 if a field is no UTF-8,
+//           2 if the body has more than 65536 bytes and 3 if it is no UTF-8. A text that
+//           the host could not pass is empty.
+//   target  the path with its query
+//   fields  a line for each field, first Host with the authority
+let {pub} answered :
+  (request -> ref () -> reply () / (query, field, alloc, fail oom, diverge)) -> u32 ->
+    u32 -> string -> string -> string -> string / alloc, diverge :=
+  | app method state target fields body ->
+    match with (attempt oom) (replied app method state target fields body) with
+      | ok text -> text
+      | err _   -> ""
+
+let replied :
+  (request -> ref () -> reply () / (query, field, alloc, fail oom, diverge)) -> u32 ->
+    u32 -> string -> string -> string -> string / alloc, fail oom, diverge :=
+  | app method state target fields body -> (
+    let head := with attempt refusal
+      top_of method state (string.view target) (string.view fields);
+    match head with
+      | err why -> written get (ref (refusal.answered why))
+      | ok made -> (
+        let verb := made.verb;
+        let (said, _) := exchange.answered app (ref ()) made body;
+        written verb (ref said)
+      )
+  )
+
+// The first thing that is wrong counts, in the order in which a request has them.
+let top_of : u32 -> u32 -> str -> str -> top / fail refusal, alloc, fail oom, diverge :=
+  | _ 1 _ _ -> fail bad_field
+  | method state target fields -> (
+    let verb := verb_of method;
+    let (path, query) :=
+      target
+        |> reader.path_in
+        |> reader.split_target;
+    let found := text.split "\r\n" noted nil fields;
+    let _     := match (has_host (ref found), state) with
+      | (false, _) -> fail no_host
+      | (_, 2)     -> fail large_body
+      | (_, 3)     -> fail no_text
+      | _          -> ();
+    top (
+      verb   := verb,
+      path   := path,
+      query  := query,
+      fields := found,
+      size   := 0,
+      after  := reader.stays,
+    )
+  )
+
+let verb_of : u32 -> verb / fail refusal :=
+  | 0 -> get
+  | 1 -> head
+  | 2 -> post
+  | 3 -> put
+  | 4 -> delete
+  | 6 -> options
+  | 8 -> patch
+  | _ -> fail new_method
+
+// The last field comes first, as from the reader. A second Host would be a field that the
+// host has read already, so the authority stands.
+let noted :
+  list (string, string) -> str ->
+    list (string, string) / fail refusal, alloc, fail oom :=
+  | so_far ""   -> so_far
+  | so_far line -> match text.cut ": " line with
+    | none -> fail bad_field
+    | some (name, value) -> (
+      let known := ascii.lower name;
+      match (grammar.value value, string.view known) with
+        | (breaks, _)    -> fail bad_field
+        | (fits, "host") -> match has_host (ref so_far) with
+          | true  -> so_far
+          | false -> cons ((known, "${value}"), so_far)
+        | (fits, _) -> cons ((known, "${value}"), so_far)
+    )
+
+let has_host : ref (list (string, string)) -> bool :=
+  | nil -> false
+  | cons ((name, value), rest) -> match (string.view name, string.view value) with
+    | ("host", "") -> has_host rest
+    | ("host", _)  -> true
+    | _            -> has_host rest
+
+// A reply to HEAD counts a body that it does not have, as in writer.lyr.
+let written : verb -> ref answer -> string / alloc, fail oom :=
+  | verb said -> (
+    let top  := "${said.status}${said.fields}";
+    let size := str.len (string.view said.body);
+    match (verb, u32 said.status) with
+      | (_, 204)  -> "${top}\r\n"
+      | (_, 304)  -> "${top}\r\n"
+      | (head, _) -> "${top}Content-Length: ${size}\r\n\r\n"
+      | _         -> "${top}Content-Length: ${size}\r\n\r\n${said.body}"
+  )
+
+let env.module := env.std.http.handler

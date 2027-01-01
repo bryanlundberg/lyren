@@ -16,6 +16,9 @@
 //     export wasi:cli/run@0.2.N;
 //   }
 //
+// A world can export `wasi:http/handler@0.3.N` in place of all others. Its function comes
+// from the source, as one of the name `answer`, see handler.lyr.
+//
 // The interfaces can all use 0.3 in place of 0.2. Both have files:
 //
 //     import wasi:filesystem/types@0.3.N;
@@ -156,6 +159,7 @@ let {pub} interface := (
   | instance_network
   | tcp
   | create_socket
+  | handler
 )
 
 let flag : interface -> u32 :=
@@ -176,6 +180,7 @@ let flag : interface -> u32 :=
     | instance_network -> room.socket_calls + 17
     | tcp              -> room.socket_calls + 18
     | create_socket    -> room.socket_calls + 19
+    | handler          -> room.handler
 
 let {pub} has : bytes -> interface -> bool :=
   | b which -> get (b, flag which) = 1
@@ -312,6 +317,9 @@ let item : bytes -> side -> u32 -> u32 :=
     let _     := scan.forget b at;
     let _     := scan.peek b;
     let start := cells.load4 b places.position;
+    let _     := match from with
+      | exported -> must_be_alone b start 0
+      | _        -> 0;
     let first := scan.word b;
     let _     := scan.take b 58;
     let _     := scan.peek b;
@@ -350,9 +358,45 @@ let package_of : bytes -> side -> u32 -> u32 -> u32 :=
   | b from it start -> match names.spells b it "cli" 0 with
     | true  -> interface_of b from start
     | false -> match from with
-      | exported -> scan.refuse_at 5 start
+      | exported -> handler_interface b it start
       | offered  -> scan.refuse_at 5 start
       | imported -> further_package b it start
+
+let handler_interface : bytes -> u32 -> u32 -> u32 :=
+  | b it start -> (
+    let _  := scan.known b it "http" start;
+    let at := scan.word b;
+    let _  := scan.known b at "handler" start;
+    let _  := count b exported + get (b, flag run) |> must_be_alone b start;
+    flag handler
+  )
+
+// A component that answers requests exports nothing beside the handler.
+let must_be_alone : bytes -> u32 -> u32 -> u32 :=
+  | b start others -> match others + get (b, flag handler) with
+    | 0 -> 0
+    | _ -> scan.refuse_at 5 start
+
+// Take the function that the source has for a handler as the one that the world exports:
+// two numbers and three texts in, and a text out.
+let {pub} take_answer : bytes -> u32 :=
+  | b -> match has b handler with
+    | false -> 0
+    | true  -> (
+      let row := answer_from b 0;
+      let _   := match texts b row with
+        | 3 when words b row * 256 + result b row = 2048 + text_type -> 0
+        | _ -> refuse_word 8 "answer";
+      let to := entry exported 0;
+      let _  := cells.copy b row (row + room.row_size) to;
+      cells.store4 b (room.counts + 4 * number_of exported) 1
+    )
+
+let answer_from : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = count b offered -> refuse_word 7 "answer"
+    | _ when names.spells b (entry offered k |> name b) "answer" 0 -> entry offered k
+    | _ -> answer_from b (k + 1)
 
 // Those that a program can only ask for.
 let further_package : bytes -> u32 -> u32 -> u32 :=
@@ -442,6 +486,7 @@ let versioned : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _ := release b 46;
     let _ := match get (b, at) with
       | 50 when found = flag sockets     -> scan.refuse_at 5 start
+      | 50 when found = flag handler     -> scan.refuse_at 5 start
       | 51 when found - flag network < 4 -> scan.refuse_at 5 start
       | _                                -> digits b (at + 2) 0;
     let _ := match get (b, room.version) with

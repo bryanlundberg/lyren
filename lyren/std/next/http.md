@@ -205,6 +205,59 @@ and the port 80 may stand there or not. `serve` alone answers to every name.
 One worker serves 64 connections at a time, and the next ones wait. A handler runs
 without a pause, so it has the state for itself, and a slow one holds up all others.
 
+### Behind a host of WASI
+
+A host of `wasi:http`, as `wasmtime serve`, has the port and the connections itself. It
+takes a component that answers one request at a time. The same program becomes one, with a
+world that asks for the handler. `lyr` looks for a `{pub} app` in the last file:
+
+```lyren
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+)
+let env.std.(http, http.(get, missing, reply, request))
+
+let {pub} app : request -> reply () / alloc, fail oom :=
+  | (get "/") -> http.text "home"
+  | _         -> missing
+```
+
+```text
+$ cat service.wit
+package example:app@0.1.0;
+
+world service {
+  export wasi:http/handler@0.3.0;
+}
+$ lyr build --world service.wit app.lyr --out app.wasm
+$ wasmtime serve app.wasm
+```
+
+- **The answers are those of `serve`.** `HEAD`, `OPTIONS`, 404, 405 and what a request gets
+  for a wrong path, query, method or body come from the library, so `play` and `talk` still
+  say what the program answers. A body has at most 65,536 bytes here too, and a longer
+  one gets 413 before the host has to pass all of it.
+- **The host reads HTTP.** What concerns only the bytes of a connection is up to it: the
+  length of a head, `Expect`, bodies in pieces, versions and how long a client may take.
+  The component has no parser for requests and no loop.
+- **It keeps no state.** `app` takes a request alone, or `ref ()` beside it as `serve` wants
+  it. A host starts as many components as it likes and drops them when it likes, so one
+  with a state would give a wrong count. `lyr` refuses it and names the type. Keep a
+  state outside, as in a database.
+- **It has no other effects** than `query`, `field`, `alloc`, `fail oom` and `diverge`. A
+  reply without room for it is 503.
+- **Requests wait side by side.** While one waits for its client, the component answers
+  others. The program itself runs without a pause, so a slow one holds up the
+  others of the same component, as behind `serve`.
+- A host drops fields that belong to the connection, as `Keep-Alive`, and writes `Date`.
+
+[handled.lyr](../../../tests/next/world/handled.lyr) is such a program, and
+[its client](../../../tests/next/world/handled_client.lyr) holds the component to `talk`. What
+surrounds the program is in
+[coda/component](../../../coda/component/README.md#a-handler-of-wasihttp).
+
 The server still lacks TLS, HTTP/2, bodies in pieces or as bytes, files and a
 writer for Set-Cookie attributes. Nothing checks which site a form came from, except in
 [a page of env.std.html](html.md#a-page-that-people-use).

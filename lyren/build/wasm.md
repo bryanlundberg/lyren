@@ -80,7 +80,10 @@ let small := profile (name := "small", backend := wasip3 (), optimize := true)
 ~~~
 
 These profiles make commands. A component with functions for other programs comes from
-[`lyr build --world`](next.md#components), which needs the full dialect.
+[`lyr build --world`](next.md#components), which needs the full dialect. So does one that
+answers HTTP requests: a program that calls `http.serve` is a command with its own port in
+each of these profiles, and a world that exports `wasi:http/handler` makes [a component for
+`wasmtime serve`](../std/next/http.md#behind-a-host-of-wasi) of the same `app`.
 
 ### The full dialect
 

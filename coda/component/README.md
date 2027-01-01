@@ -46,6 +46,7 @@ world sums {
 | `import wasi:clocks/monotonic-clock@0.2.N` | `wasi_clocks` ([time and random bits](#time-and-random-bits)) |
 | `import wasi:random/random@0.2.N` | `wasi_random` |
 | `export wasi:cli/run@0.2.N` | Module `main : () -> ()`; succeeds unless trapped/stopped |
+| `export wasi:http/handler@0.3.N` | [A handler](#a-handler-of-wasihttp) around the source's `answer`, and no other export |
 
 All WASI interfaces in a world must share one version (`0.2.N` or `0.3.N`); CLI, filesystem, clock, random, and `ip-name-lookup` work in both, while `network`/`instance-network` apply to 0.2 and `types` to 0.3.
 
@@ -168,6 +169,15 @@ With `ip-name-lookup`, `resolve(N, OP) -> i32` runs a state machine: `resolve(0,
 
 [talk.wat](glue/talk.wat), [sockets.lyr](sockets.lyr), and [notes.wat](glue/notes.wat) keep connection state in private glue memory while streaming payloads directly from/to program memory (included as a whole once any socket function is called; used by [talk.coda](../../tests/compiler/coda/graph/modules/talk.coda) and [ipv6.lyr](../../tests/next/commands/ipv6.lyr)).
 
+## A handler of `wasi:http`
+
+With `export wasi:http/handler@0.3.N` the module gives one function, which `world source` has as `answer: func(a: u32, b: u32, c: string, d: string, e: string) -> string` ([env.std.http.handler](../../lyren/std/next/http/handler.lyr) says what the texts hold). It imports nothing and never waits. [handler.lyr](handler.lyr) writes the component in place of `outer.lyr`. Only the program and the last number of the version differ between two of them, so all other sections are literals: those of [handler_frame.wat](glue/handler_frame.wat), and [handler.wat](glue/handler.wat) in [handler_glue.lyr](handler_glue.lyr). Change the text first and then the literal. The [WASI checks](../../.x/world_tests.lyr) compare each section.
+
+- **Turns**: `handle` is lifted `async` with a callback. Each read of the request and write of the reply that has to wait returns to the host with a waitable set, so up to 16 requests of Wasmtime share an instance and none waits for the client of another. An `async` lift that waited in place would stop them all.
+- **Two memories** (`multi-memory`): the program's own is cleared by `cabi_post_answer` after each step and holds nothing while a request waits. Head, body and reply lie in pages of a second one, which a byte per page marks as taken; it grows with the requests at work and traps only if the host gives no more.
+- **Limits**: the body ends at 65,537 bytes, one more than the program takes. Head and body are checked for UTF-8 here, since a text of the program has to be one. The second number tells the program what was wrong, and the text is empty then.
+- **Cancellation**: a caller that gives up is answered as any other.
+
 ## Time and random bits
 
 `front` programs can import three scalar host calls ([figures.lyr](figures.lyr), component-only):
@@ -200,7 +210,7 @@ Prints one line and exits with status `1` (`N` = byte offset from start of world
 | `W2@N` | Invalid kebab-case lowercase-leading name or length > 96 |
 | `W3@N` | Unsupported WIT type |
 | `W4@N` | Duplicate name/interface, or export starting with `cabi-` |
-| `W5@N` | Unversioned package, unknown interface/version, or mixed WASI 0.2/0.3 versions |
+| `W5@N` | Unversioned package, unknown interface/version, mixed WASI 0.2/0.3 versions, or an export beside `wasi:http/handler` |
 | `W6@N` | Too many functions, inputs, or name bytes |
 | `W7@NAME` | Export missing from module or `world source` |
 | `W8@NAME` | Signature mismatch, or import takes range/hidden length |
@@ -218,6 +228,7 @@ Prints one line and exits with status `1` (`N` = byte offset from start of world
 | [component_main.lyr](component_main.lyr), [room.lyr](room.lyr), [world.lyr](world.lyr), [scan.lyr](scan.lyr) | CLI entry, world storage, WIT lexer/parser |
 | [live.lyr](live.lyr), [waits.lyr](waits.lyr) | Reachability/world checks and WASI 0.3 `async` validation |
 | [outer.lyr](outer.lyr), [part.lyr](part.lyr), [inner.lyr](inner.lyr) | Component wrapper sections, section writer, `front` shared-memory module |
+| [handler.lyr](handler.lyr), [handler_glue.lyr](handler_glue.lyr) | Everything around a program for `wasi:http/handler` |
 | [wasi.lyr](wasi.lyr), [glue.lyr](glue.lyr), [flows.lyr](flows.lyr) | WASI 0.2/0.3 stream/exit interfaces and glue modules |
 | [files.lyr](files.lyr), [file_calls.lyr](file_calls.lyr), [sync_files.lyr](sync_files.lyr), [sync_glue.lyr](sync_glue.lyr) | WASI 0.3/0.2 filesystem bindings and adapters |
 | [sockets.lyr](sockets.lyr), [sync_net.lyr](sync_net.lyr), [interface_types.lyr](interface_types.lyr) | WASI 0.3/0.2 TCP/lookup glue and shared interface types |

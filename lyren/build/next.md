@@ -620,3 +620,9 @@ with 64 MiB and `oom`. World type mismatches report `N40` with a suggested signa
 ([transcript](../../tests/next/world/transcript.txt), [cli/world.lyr](../cli/world.lyr),
 [component compiler](../../coda/component/README.md)). Programs with `main` build WASI
 commands via [`wasip1`/`wasip2`/`wasip3`](wasm.md#the-full-dialect).
+
+A world with `export wasi:http/handler@0.3.N;` makes a [handler of HTTP
+requests](../std/next/http.md#behind-a-host-of-wasi) of the `{pub} app` of the last file, which
+has to state its type. Nothing else can be exported beside it. `lyr` joins `app` to
+`env.std.http.handler` in a file of its own, the `wasi_http_handler.lyr` of a finding
+([cli/http_handler.lyr](../cli/http_handler.lyr)).

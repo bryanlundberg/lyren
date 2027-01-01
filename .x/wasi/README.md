@@ -38,6 +38,14 @@ The replay also bounds the sizes that
 streams does there what [bound.txt](../../tests/compiler/coda/linux/bound.txt) says for Linux
 and Windows, apart from the status of a component of WASI 0.2 and one number of an error.
 
+[world_tests.lyr](../world_tests.lyr) builds worlds with `lyr build --world` and calls
+their functions. [handled.lyr](../../tests/next/world/handled.lyr) answers the requests of
+`wasmtime serve`. Its [client](../../tests/next/world/handled_client.lyr) compares 27 answers
+with those of `http.talk` and then leaves four requests in the middle of a body while
+sixty others have to come back. All bytes around the program have to be those of
+[handler.wat](../../coda/component/glue/handler.wat) and
+[handler_frame.wat](../../coda/component/glue/handler_frame.wat).
+
 [copy_tests.lyr](../copy_tests.lyr) runs `copy.txt` again with
 [a program](../../tests/next/commands/copies.lyr) that goes through the generator.
 In `write empty : ok`, the space before the colon starts an empty argument.

@@ -1,0 +1,240 @@
+// handled_client.lyr COMPONENT : run the component of handled.lyr in `wasmtime serve` and
+// send it the requests that http.talk gets beside it. The status, the body and each field
+// of the library have to be the same. A host writes its own Date and says itself how a
+// connection ends. Then four clients stop in the middle of a body, and sixty others get
+// their answers meanwhile.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(i64, u8, u32),
+  option.(none, some),
+  result.(err, ok),
+  task.(async, future, join, race),
+  text.(bytes, str, string),
+)
+let env.handled.(app)
+let env.std.(
+  host.(argument, tool, with_argument),
+  http,
+  io.(println),
+  net.tcp, process, text, text.ascii,
+  time.(duration),
+  vec,
+)
+
+let main :=
+  | () -> match (argument 0, tcp.listen "127.0.0.1" 0 tcp.port_of) with
+    | (some component, ok (ok port)) -> (
+      let host := future (served component port);
+      let told := future (clients port);
+      println ((race (host, told)).await)
+    )
+    | _                              -> println "handled_client.lyr COMPONENT"
+
+let served : string -> u32 -> string / async, process, alloc, fail oom :=
+  | component port -> (
+    let serve :=
+      tool "wasmtime"
+        |> with_argument "serve"
+        |> with_argument "--addr"
+        |> with_argument "127.0.0.1:${port}"
+        |> with_argument component;
+    match process.output serve with
+      | ok _  -> "the host ended"
+      | err _ -> "no wasmtime"
+  )
+
+let clients : u32 -> string / net, async, state, log, alloc, fail oom, diverge :=
+  | port -> match waited port 200 with
+    | false -> "the host did not start"
+    | true  -> (
+      let same := heads port + bodies port;
+      let (_, others) := (join (future (slow port), future (beside port))).await;
+      "${same} answers are those of http.talk, ${others} came beside slow clients"
+    )
+
+let waited : u32 -> u32 -> bool / net, async, state, alloc, fail oom, diverge :=
+  | _ 0 -> false
+  | port left -> match tcp.connect "127.0.0.1" port (| _ -> ()) with
+    | ok _  -> true
+    | err _ -> (
+      pause 50;
+      waited port (left - 1)
+    )
+
+// Requests without a body, or with a broken head.
+let heads : u32 -> u32 / net, async, state, log, alloc, fail oom, diverge :=
+  | port -> text.lines (one port) (u32 0) """
+    GET /
+    GET /none
+    GET /q?a=%26+b&a=c
+    GET /q
+    GET /q%3Fa
+    GET /host
+    GET /cookie
+    GET /empty
+    GET /status
+    GET /own
+    GET /%zz
+    GET /%00
+    HEAD /
+    HEAD /none
+    OPTIONS /
+    OPTIONS /say
+    OPTIONS /none
+    DELETE /
+    PUT /say
+    POST /say
+    TRACE /
+    PROPFIND /
+    """
+
+let one : u32 -> u32 -> str -> u32 / net, async, state, log, alloc, fail oom, diverge :=
+  | port so_far line -> (
+    let head :=
+      "${line} HTTP/1.1\r\nHost: a.b:1\r\nX-Two: 1\r\nx-two: 2\r\nCookie: a=1\r\n";
+    let whole := "${head}Cookie: b=2\r\n";
+    so_far + compared port line (string.view whole) (str.bytes "")
+  )
+
+let bodies : u32 -> u32 / net, async, state, log, alloc, fail oom, diverge :=
+  | port -> (
+    let most := text.repeat 65536 "a";
+    let more := "${most}a";
+    let say  := "POST /say HTTP/1.1\r\nHost: a\r\n";
+    let bad  := [97, 255, 98];
+    compared port "text" say (str.bytes "h\u{e9} \u{1f600}")
+      + compared port "moved" "POST /moved HTTP/1.1\r\nHost: a\r\n" (str.bytes "x")
+      + compared port "most" say (string.view most |> str.bytes)
+      + compared port "more" say (string.view more |> str.bytes)
+      + compared port "no text" say bad[0..3]
+  )
+
+// 1 if the host answers as http.talk does.
+let compared :
+  u32 -> str -> str -> bytes ->
+    u32 / net, async, state, log, alloc, fail oom, diverge :=
+  | port what head body -> (
+    let desk  := arena 600000;
+    let whole := mut (vec.empty_in desk ());
+    let size  := slice.len body;
+    let text  := "${head}Connection: close\r\nContent-Length: ${size}\r\n\r\n";
+    let _     := vec.append (string.view text |> str.bytes) whole;
+    let _     := vec.append body whole;
+    let (want, _) := http.talk app () (vec.view whole);
+    let got := called port (vec.view whole);
+    match fits (string.view want) (string.view got) with
+      | true  -> 1
+      | false -> (
+        println "${what}: want ${want} got ${got}";
+        0
+      )
+  )
+
+let fits : str -> str -> bool / alloc, fail oom :=
+  | want got -> match (text.cut "\r\n\r\n" want, text.cut "\r\n\r\n" got) with
+    | (some (top, body), some (head, back)) when text.equal body back -> (
+      let small  := ascii.lower head;
+      let known  := "${small}\r\n";
+      let status := text.starts (first_bytes 12 top) head;
+      text.split "\r\n" (
+        | so_far line -> has_field known so_far line
+      ) status (fields_of top)
+    )
+    | _                                                               -> false
+
+let fields_of : str -> str :=
+  | head -> match text.cut "\r\n" head with
+    | some (_, fields) -> fields
+    | none             -> ""
+
+let first_bytes : u32 -> str -> str :=
+  | n text -> match str.slice 0 n text with
+    | ok part -> part
+    | err _   -> text
+
+let has_field : ref string -> bool -> str -> bool / alloc, fail oom :=
+  | _ so_far "Connection: close" -> so_far
+  | known so_far line -> (
+    let small := ascii.lower line;
+    match text.has (string.view "\n${small}\r") (string.view known) with
+      | true  -> so_far
+      | false -> false
+  )
+
+let called : u32 -> bytes -> string / net, async, state, alloc, fail oom, diverge :=
+  | port sent -> match tcp.connect "127.0.0.1" port (
+    | (peer : ref tcp.stream) -> (
+      let desk := arena 600000;
+      let data := mut (vec.empty_in desk ());
+      let _    := tcp.write peer sent;
+      read_all peer data;
+      match str.from_utf8 (vec.view data) with
+        | ok back -> "${back}"
+        | err _   -> "no text"
+    )
+  ) with
+    | ok back -> back
+    | err _   -> "no connection"
+
+let read_all :
+  ref tcp.stream -> mut (vec u8) -> () / net, async, state, alloc, fail oom, diverge :=
+  | peer data -> match tcp.read_into peer 16384 data with
+    | ok n when 0 < n -> read_all peer data
+    | _               -> ()
+
+// Four that promise nine bytes, send three and go after two seconds.
+let slow : u32 -> () / net, async, state, alloc, fail oom, diverge :=
+  | port -> (
+    let _ := (
+      join (
+        future (stuck port),
+        future (stuck port),
+        future (stuck port),
+        future (stuck port),
+      )
+    ).await;
+    ()
+  )
+
+let stuck : u32 -> () / net, async, state, alloc, fail oom, diverge :=
+  | port -> (
+    let _ := tcp.connect "127.0.0.1" port (
+      | (peer : ref tcp.stream) -> (
+        let part := "POST /say HTTP/1.1\r\nHost: a\r\nContent-Length: 9\r\n\r\ntea";
+        let _    := tcp.write peer (str.bytes part);
+        pause 2000
+      )
+    );
+    ()
+  )
+
+// How many of sixty get their answer before the others go.
+let beside : u32 -> u32 / net, async, state, alloc, fail oom, diverge :=
+  | port -> (
+    pause 300;
+    let count := future (many port 60 0);
+    let late  := future (late_count ());
+    (race (count, late)).await
+  )
+
+let late_count : () -> u32 / async :=
+  | () -> (
+    pause 1500;
+    0
+  )
+
+let many : u32 -> u32 -> u32 -> u32 / net, async, state, alloc, fail oom, diverge :=
+  | _ 0 so_far -> so_far
+  | port left so_far -> (
+    let sent := "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n";
+    match text.has "home" (string.view (called port (str.bytes sent))) with
+      | true  -> many port (left - 1) (so_far + 1)
+      | false -> many port (left - 1) so_far
+  )
+
+let pause : i64 -> () / async :=
+  | milliseconds -> process.sleep (duration (nanoseconds := milliseconds * 1000000,))

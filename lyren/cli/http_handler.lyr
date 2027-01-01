@@ -1,0 +1,236 @@
+// lyr build --world WORLD FILE... for a world that exports wasi:http/handler. The last file
+// has a {pub} app, as env.std.http.serve takes it, and no function for the world itself.
+// So lyr writes one more file behind it, whose function answer gives app to
+// env.std.http.handler. coda/component/handler.lyr puts the rest around that.
+//
+// The type of app says how it is called and what it needs. lyr reads that in the source,
+// since app has to state it, and names a state or an effect that no handler can give. What
+// else does not fit is a finding in the file that it writes.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+// Whether a world names the interface outside of a comment. compile_component reads the
+// world for good and refuses an import of it.
+let names_handler : bytes -> u32 -> bool :=
+  | b i -> match size b - i with
+    | 0 -> false
+    | _ when equal_chunk b i "//" 0 2 -> names_handler b (line_end b i)
+    | _ when equal_chunk b i "wasi:http/handler@" 0 18 -> true
+    | _                                                -> names_handler b (i + 1)
+
+// next_coda keeps the functions that a world names. This one has that of the written file.
+let handler_world : bytes :=
+  "package lyren:handler@0.1.0; world handler { export answer: func() -> string; }"
+
+// The unit of the named files and the one that lyr writes, which is the root.
+let handler_files : u32 -> bytes :=
+  | first -> (
+    let count := count_files first 0;
+    let _     := match count with
+      | 0 -> wants "a source file"
+      | _ -> 0;
+    let paths := named_paths first (alloc (4 * count + 4)) 0;
+    let last  := load_word paths (4 * count - 4);
+    let root  := file_beside last "wasi_http_handler.lyr";
+    let _     := store_word paths (4 * count) root;
+    unit_from paths (handler_root root last)
+  )
+
+let file_beside : u32 -> bytes -> u32 :=
+  | path name -> match parent_dir path with
+    | dir when length dir = 0 -> literal name
+    | dir -> cat dir (literal "/") (literal name)
+
+let handler_root : u32 -> u32 -> u32 :=
+  | root path -> (
+    let source := source_file path;
+    let b      := buffer source;
+    let from   := app_type path source b 0;
+    // The first header behind app closes its module.
+    let (_, own, _) := links_through b from (size b) 0 (literal "") false;
+    let module := match length own with
+      | 0 -> module_path root path
+      | _ -> slice own 0 (byte_after (buffer own) 0 10 - 1);
+    let type  := alloc (size b - from + 1);
+    let n     := plain_type b from type 0;
+    let start := behind_arrow type n 0 0;
+    let place := type_place b from;
+    let app   := match equal_chunk type start "ref " 0 4 with
+      | false -> literal "(| asked _ -> app asked)"
+      | true  -> (
+        let stop := behind_arrow type n start 0 - 4;
+        let _    := match keeps_nothing type (start + 4) stop with
+          | true  -> 0
+          | false -> record_bytes type (start + 4) stop |> kept_state path source place;
+        literal "app"
+      );
+    let _ := effects_of type n start 0 |> given_effects path source place type n;
+    append (handler_head 0) (append module (handler_body app))
+  )
+
+// The text in front of the module of app, and the one behind it.
+let handler_head : u32 -> u32 :=
+  | _ -> (
+    let note := literal "// lyr writes this file between app and wasi:http/handler.\n";
+    append note (literal "let env.core.(effect.(diverge), mem.(alloc), ")
+      |> with_text "num.(u32), text.(string))\n"
+      |> with_text "let env.std.http.handler\nlet env."
+  )
+
+let handler_body : u32 -> u32 :=
+  | app -> (
+    let type := "u32 -> u32 -> string -> string -> string -> string / alloc, diverge";
+    literal ".(app)\n\nlet {pub} answer :\n  "
+      |> with_text type
+      |> with_text " :=\n  | method state target fields body ->\n    handler.answered "
+      |> with_word app
+      |> with_text " method state target fields body\n"
+  )
+
+let with_text : bytes -> u32 -> u32 :=
+  | more text -> append text (literal more)
+
+let with_word : u32 -> u32 -> u32 :=
+  | more text -> append text more
+
+// Where the type of app starts.
+let app_type : u32 -> u32 -> bytes -> u32 -> u32 :=
+  | path source b i -> match equal_chunk b i "let {pub} app" 0 13 with
+    | false -> next_app path source b (next_let b (i + 1))
+    | true  -> (
+      let at := behind_blanks b (i + 13);
+      match get (b, at) with
+        | 58 when get (b, at + 1) = 61 -> untyped_app path source (i + 10)
+        | 58 -> at + 1
+        | _  -> next_app path source b (next_let b (i + 1))
+    )
+
+let next_app : u32 -> u32 -> bytes -> u32 -> u32 :=
+  | path source b i -> match i with
+    | 0 -> append path (literal " has no {pub} app for wasi:http/handler.") |> fatal 0 0
+    | _ -> app_type path source b i
+
+// Where a type starts, behind what says something about it.
+let type_place : bytes -> u32 -> u32 :=
+  | b i -> match behind_blanks b i with
+    | at when equal_chunk b at "//" 0 2 -> type_place b (line_end b at)
+    | at -> at
+
+let behind_blanks : bytes -> u32 -> u32 :=
+  | b i -> match get (b, i) with
+    | 32 -> behind_blanks b (i + 1)
+    | 9  -> behind_blanks b (i + 1)
+    | 10 -> behind_blanks b (i + 1)
+    | 13 -> behind_blanks b (i + 1)
+    | _  -> i
+
+// The type on one line, without its comments. Return where it ends.
+let plain_type : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | b i to n -> match get (b, i) with
+    | _ when i = size b           -> n
+    | 58 when get (b, i + 1) = 61 -> n - 1
+    | 47 when get (b, i + 1) = 47 -> plain_type b (line_end b i) to n
+    | x when 32 < x -> (
+      let _ := put (to, n, x);
+      plain_type b (i + 1) to (n + 1)
+    )
+    | _ -> match n with
+      | 0 -> plain_type b (behind_blanks b i) to 0
+      | _ when get (to, n - 1) = 32 -> plain_type b (behind_blanks b i) to n
+      | _ -> (
+        let _ := put (to, n, 32);
+        plain_type b (behind_blanks b i) to (n + 1)
+      )
+
+// Where the next result starts, which stands behind an arrow outside of brackets, or n.
+let behind_arrow : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | type n at depth -> match get (type, at) with
+    | _ when n < at + 3 -> n
+    | 45 when depth * 256 + get (type, at + 1) = 62 -> at + 3
+    | x -> behind_arrow type n (at + 1) (bracket_depth depth x)
+
+let bracket_depth : u32 -> u32 -> u32 :=
+  | depth byte -> match byte with
+    | 40 -> depth + 1
+    | 41 -> depth - 1
+    | _  -> depth
+
+// A reply that leaves the state to the caller has a letter for it.
+let keeps_nothing : bytes -> u32 -> u32 -> bool :=
+  | type from to -> match to - from with
+    | 1 -> true
+    | 2 -> get (type, from) = 40
+    | _ -> false
+
+// Where the effects start, or n.
+let effects_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | type n at depth -> match get (type, at) with
+    | _ when n < at + 3 -> n
+    | 47 when depth = 0 -> at + 2
+    | x                 -> effects_of type n (at + 1) (bracket_depth depth x)
+
+// A name behind a dot, a bracket and a letter for more effects are left to the checker.
+let given_effects : u32 -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | path source at type n from -> match from < n with
+    | false -> 0
+    | true  -> (
+      let to := effect_end type n from;
+      let _  := match handler_gives type from to with
+        | true  -> 0
+        | false -> (
+          let word := record_bytes type from to;
+          let help := "\tIt gives query, field, alloc, fail oom and diverge.";
+          let text := append (literal "A handler of wasi:http does not give ") word;
+          refused_app path source at (with_text help text)
+        );
+      given_effects path source at type n (to + 2)
+    )
+
+let effect_end : bytes -> u32 -> u32 -> u32 :=
+  | type n at -> match get (type, at) with
+    | _ when at = n -> n
+    | 44            -> at
+    | _             -> effect_end type n (at + 1)
+
+let handler_gives : bytes -> u32 -> u32 -> bool :=
+  | type from to -> match true with
+    | _ when to - from < 2 -> true
+    | _ when names_effect type from to "query"    -> true
+    | _ when names_effect type from to "field"    -> true
+    | _ when names_effect type from to "alloc"    -> true
+    | _ when names_effect type from to "fail oom" -> true
+    | _ when names_effect type from to "diverge"  -> true
+    | _ when get (type, from) = 40                -> true
+    | _                                           -> has_path type from to
+
+let names_effect : bytes -> u32 -> u32 -> bytes -> bool :=
+  | type from to word -> match to - from - size word with
+    | 0 -> equal_chunk type from word 0 (size word)
+    | _ -> false
+
+let has_path : bytes -> u32 -> u32 -> bool :=
+  | type from to -> match get (type, from) with
+    | _ when from = to -> false
+    | 46               -> true
+    | _                -> has_path type (from + 1) to
+
+let untyped_app : u32 -> u32 -> u32 -> u32 :=
+  | path source at -> (
+    let help := "\tAs in app : request -> reply () / query, field, alloc, fail oom.";
+    let text := "app has to state its type to answer wasi:http/handler";
+    refused_app path source at (with_text help (literal text))
+  )
+
+let kept_state : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | path source at type -> (
+    let text := literal "A handler of wasi:http keeps no state, and app has one: ";
+    let help := "\tKeep it outside of the component and give app ref () or no state.";
+    append text type |> with_text help |> refused_app path source at
+  )
+
+let refused_app : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | path source at text -> (
+    let row := cat (literal "\x02N40@") (digits at) (literal " ");
+    fatal path source (cat row text (lf 0))
+  )

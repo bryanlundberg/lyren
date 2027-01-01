@@ -1,0 +1,122 @@
+// Components that lyr makes for a world of WIT, in Wasmtime, for the driver in
+// wasi_tests.lyr. handler_tests has a program of env.std.http behind wasi:http/handler.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
+// The host gives texts to the component of a source and gets others back. The tools find
+// the types of the world in it. A world that does not name the title gets no byte of it.
+let world_tests : u32 -> u32 :=
+  | dir -> (
+    let shelf := world_component dir "shelf" "shelf";
+    let _     := ensure (contains (buffer shelf) 0 "The shelf") "A text is lost.";
+    let shown := command dir (literal "wasm-tools\tcomponent\twit\tshelf.wasm");
+    let pick  := "export pick: func(first: bool, a: string, b: string) -> string;";
+    let _     := ensure (contains (buffer shown) 0 pick) "It has other types.";
+    let _     := never (contains (buffer shown) 0 "stdin") "Nobody reads.";
+    let _     := shelf_gives dir "greet(\"\")" "\"Hello, !\"\n";
+    let _     := shelf_gives dir "greet(\"\xc3\xa9\")" "\"Hello, \xc3\xa9!\"\n";
+    let _     := shelf_gives dir "length(\"\xc3\xa9\")" "2\n";
+    let _     := shelf_gives dir "pick(true, \"a\", \"bc\")" "\"a\"\n";
+    let _     := shelf_gives dir "turned(true, 7)" "12\n";
+    let _     := shelf_gives dir "say(\"yes\")"    "said yes\n()\n";
+    let small := world_component dir "shelf" "length";
+    let _     := never (contains (buffer small) 0 "The shelf") "A text that stays.";
+    let _     := ensure (length small < 600) "The component of one function grew.";
+    let _     := world_component dir "exact" "exact";
+    let _     :=
+      invoked dir "exact.wasm" "next(9007199254740990)" "9007199254740991\n";
+    let _ := played_tests dir;
+    handler_tests dir
+  )
+
+// A program of env.std.http inside of a component has the memory of a program.
+let played_tests : u32 -> u32 :=
+  | dir -> (
+    let _ := next_world dir "played";
+    let _ := invoked dir "played.wasm" "played(\"GET /hello?name=you\")"
+      "\"> GET /hello?name=you\\n200 OK\\nhello you\\n\"\n";
+    invoked dir "played.wasm" "played(\"DELETE /hello\")"
+      "\"> DELETE /hello\\n405 Method Not Allowed\\ntry GET, HEAD\\n\"\n"
+  )
+
+// The client runs the component in `wasmtime serve` and compares it with http.talk. All
+// of the component but the program is bytes, which have to be those of the two texts.
+let handler_tests : u32 -> u32 :=
+  | dir -> (
+    let code  := next_world dir "handled" |> buffer;
+    let _     := glued dir code "handler";
+    let parse := "wasm-tools\tparse\t-o\tglue.wasm\t";
+    let text  := literal "coda/component/glue/handler_frame.wat";
+    let _     := command dir (append (literal parse) text);
+    let _ := command dir (literal "wasm-tools\tstrip\t-a\t-o\tbare.wasm\tglue.wasm");
+    let frame := buffer (file (join dir (literal "bare.wasm")));
+    let _     := ensure (same_frame code 8 frame 8 0) "Other bytes around the program.";
+    let files := "tests/next/world/handled.lyr\ttests/next/world/handled_client.lyr";
+    let run   := append (lyr "exec\t--native\t") (literal files);
+    let path  := join dir (literal "handled.wasm");
+    let told  := cat run (literal "\t--\t") path |> command dir;
+    ensure
+      (is told
+        "27 answers are those of http.talk, 60 came beside slow clients\nvalue ()\n")
+      "The handler answers in another way."
+  )
+
+// Section by section. The first two modules of the frame stand for others.
+let same_frame : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | code at frame from modules -> match size frame < from + 3 with
+    | true  -> size code < at + 3
+    | false -> (
+      let (start, n)  := section_length code (at + 1) 0 1;
+      let (begin, n2) := section_length frame (from + 1) 0 1;
+      let kind := get (frame, from);
+      let same := match kind with
+        | 1 when modules < 2 -> get (code, at) = 1
+        | _ -> match get (code, at) * 65536 + n = kind * 65536 + n2 with
+          | true  -> same_bytes code start frame begin n
+          | false -> false;
+      let more := match kind with
+        | 1 -> modules + 1
+        | _ -> modules;
+      match same with
+        | true  -> same_frame code (start + n) frame (begin + n2) more
+        | false -> false
+    )
+
+let same_bytes : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | one i two j n -> match n with
+    | 0 -> true
+    | _ when get (one, i) = get (two, j) -> same_bytes one (i + 1) two (j + 1) (n - 1)
+    | _                                  -> false
+
+// Build a world of tests/next/world.
+let next_world : u32 -> bytes -> u32 :=
+  | dir name -> (
+    let base := append (literal "tests/next/world/") (literal name);
+    let leaf := append (literal name) (literal ".wasm");
+    let asks := append (lyr "build\t--world\t") base;
+    let wit  := cat asks (literal ".wit\t") base;
+    let _    := cat wit (literal ".lyr\t--out\t") leaf |> command dir;
+    let _    := append (literal "wasm-tools\tvalidate\t") leaf |> command dir;
+    file (join dir leaf)
+  )
+
+let shelf_gives : u32 -> bytes -> bytes -> u32 :=
+  | dir call answer -> invoked dir "shelf.wasm" call answer
+
+// Build a world of suite 84 from one of its sources.
+let world_component : u32 -> bytes -> bytes -> u32 :=
+  | dir source world -> (
+    let suite := literal "tests/compiler/coda/api/";
+    let text  := cat suite (literal "worlds/") (literal world);
+    let wit   := file (append text (literal ".wit"));
+    let _     := save (join dir (literal "api.wit")) wit;
+    let named := cat suite (literal "sources/") (literal source);
+    let whole := file (append named (literal ".lyr"));
+    let _     := save (join dir (literal "api.lyr")) whole;
+    let asks  := lyr "build\t--dialect\tfull\t--world\tapi.wit\tapi.lyr\t--out\t";
+    let leaf  := append (literal world) (literal ".wasm");
+    let _     := append asks leaf |> command dir;
+    let _     := append (literal "wasm-tools\tvalidate\t") leaf |> command dir;
+    file (join dir leaf)
+  )
