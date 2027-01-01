@@ -44,7 +44,7 @@ Each lane matches [scalar semantics](README.md#instructions) and [canonical NaN]
 
 ## In the interpreter
 
-Frames allocate 8 bytes/value, storing upper vector halves past frame end—reducing max [memory](README.md#run-a-module) by 6 pages to 210. [vectors.lyr](vectors.lyr) lowers to [number.lyr](number.lyr) and [floats.lyr](floats.lyr) with step costs: `v128`/`ld128`/`st128` = 1; `splat`/`lane`/`set_lane` = 2; `shuffle` = 5; `vand`/`vor`/`vxor` = 9; `vselect` = 13; `vdiv`/`vsqrt` = `1 + 9×lanes`; others = `1 + 3×lanes`.
+Frames allocate 8 bytes/value, storing upper vector halves past frame end—reducing the [pages with storage](README.md#run-a-module) by 6 to 208. [vectors.lyr](vectors.lyr) lowers to [number.lyr](number.lyr) and [floats.lyr](floats.lyr) with step costs: `v128`/`ld128`/`st128` = 1; `splat`/`lane`/`set_lane` = 2; `shuffle` = 5; `vand`/`vor`/`vxor` = 9; `vselect` = 13; `vdiv`/`vsqrt` = `1 + 9×lanes`; others = `1 + 3×lanes`.
 
 ## In the passes
 

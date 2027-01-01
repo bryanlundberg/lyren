@@ -101,26 +101,30 @@ let {pub} has_threads : bytes -> bool :=
   | b -> get (b, places.threads) = 1
 
 // A flat scalar filter may declare up to 15 MiB for its largest inputs.
-// Only the first most_pages pages have storage here. Keep the declared
+// Only the first pages have storage here, see stored_pages. Keep the declared
 // bound for traps. Check the actual ranges before applying start data,
 // before plain actions in races.lyr and before atomic accesses in run.lyr.
-// Threads, vectors and owned objects still need the complete memory.
+// Threads and owned objects still need the complete memory.
 let {pub} page_room : bytes -> u32 :=
   | b -> match has_threads b with
     | true  -> threaded_pages
-    | false -> match last_pages b with
-      | 0 -> 240
-      | n -> most_pages - n
+    | false -> match has_objects b with
+      | true  -> stored_pages b
+      | false -> 240
+
+// How many pages have storage. The upper halves of vectors take some of them.
+let stored_pages : bytes -> u32 :=
+  | b -> most_pages - last_pages b
 
 // After link every admitted page count fits in the low byte.
 let {pub} partial : bytes -> bool :=
-  | b -> most_pages < get (b, places.memory)
+  | b -> stored_pages b < get (b, places.memory)
 
 // Only called for a range inside a memory of at most 240 pages.
-let {pub} resident : u32 -> u32 -> bool :=
-  | at n -> match n with
+let {pub} resident : bytes -> u32 -> u32 -> bool :=
+  | b at n -> match n with
     | 0 -> true
-    | _ -> at + n < most_pages * 65536 + 1
+    | _ -> at + n < stored_pages b * 65536 + 1
 
 // With threads the room for frames has a part of this size for each, the one of the export
 // first.
@@ -169,7 +173,7 @@ let data_fits : bytes -> u32 -> bool :=
     | true  -> true
     | false -> (
       let next := segments.after b at;
-      match resident (segments.address b at) (next - segments.content at) with
+      match resident b (segments.address b at) (next - segments.content at) with
         | false -> false
         | true  -> data_fits b next
     )

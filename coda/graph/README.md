@@ -183,14 +183,14 @@ Program stdout prints first (ending with newline), then answer, then `spent N` i
 | `return A...` / `return_as K A...` | 0 | Signed results (`i64` as two halves); [multi-outcome](owned.md#in-the-interpreter) |
 | `trap` / `stop N` / `race N` / `exhausted` | 0 | Trap / exit status / [thread data race](threads.md#in-the-interpreter) at byte `N` / budget exhausted |
 | `inconclusive fuel` | 0 | Out of fuel or interpreter step limit |
-| `inconclusive room` | 0 | Frame stack > 342,304 B (16 + 8/value; tail calls reuse frames), code/block-table overflow (> 750,000 B code shares 48,000×5 B table), flat memory > 240 pages or use of bytes beyond page 214 (210 pages with [vectors](vectors.md#in-the-interpreter), 191 with [owned](owned.md#in-the-interpreter), less with [threads](threads.md#in-the-interpreter)), or start data overflow |
+| `inconclusive room` | 0 | Frame stack > 342,304 B (16 + 8/value; tail calls reuse frames), code/block-table overflow (> 750,000 B code shares 48,000×5 B table), flat memory > 240 pages or use of bytes beyond page 214 (208 with [vectors](vectors.md#in-the-interpreter)), more than 189 pages with [owned memory](owned.md#in-the-interpreter), less with [threads](threads.md#in-the-interpreter)), or start data overflow |
 | `inconclusive import` / `stream` | 0 | Foreign [import](imports.md) present / `send` to stream other than 1 |
 | `D...`, `P...`, `G...`, `unsupported size` | 1 | Module [refusal](#refusals) (offsets from module start) |
 | `malformed request` / `unknown export` / `wrong number of inputs` | 1 | Request error |
 
-For a scalar module without threads or owned memory, the interpreter can
+For a module without threads or owned memory, the interpreter can
 run a small input even when the module reserves up to 15 MiB for larger
-ones. Only the first 214 pages have storage. The declared size decides
+ones. Only the first 214 pages have storage, or 208 if it has vectors. The declared size decides
 whether an access traps. A valid access beyond the stored prefix gives
 `inconclusive room` before any byte of the action is read or written.
 An empty range at the declared end fits. Start data must fit the prefix
