@@ -160,7 +160,9 @@ lower_full_file() {
         echo ".x/join.sh: lsp_settle refused $file: $settled" >&2
         exit 1
     fi
-    cat "$lower_work/marked" "$lower_work/tree" | "$tools/next_module"
+    # next_module ends before the last byte, so a pipe from a cat with small writes fails.
+    cat "$lower_work/tree" >> "$lower_work/marked"
+    "$tools/next_module" < "$lower_work/marked"
 }
 
 # Lower the module with the name $3 into the directory $1, with the tools of $2. Several
@@ -633,8 +635,7 @@ END {
                 needs = needs "needs " key " " name[j] "\n"
             }
             if (lowered != "") {
-                # Read a kept module directly. Close a failed probe before
-                # the writer publishes the missing file under the same name.
+                # Close a failed probe before the writer publishes this file.
                 cmd = lowered "/" key
                 if (!exists(cmd)) {
                     close(cmd)
@@ -643,8 +644,7 @@ END {
                 }
             } else {
                 cmd = "bash .x/join.sh --lower-file " sq(tools_dir) " " sq(name[i]) deps
-                # Some awk versions return zero from close even if the writer failed.
-                # Signal failure on a line with only an ASCII unit separator, outside S0.
+                # Some awk versions lose the status of the writer. A unit separator tells it.
                 cmd = cmd " || printf " sq("\\n\\037\\n")
             }
             for (;;) {
