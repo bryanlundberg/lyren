@@ -119,6 +119,14 @@ Check names, types, evidence, usage, effects and lifetime obligations before era
 
 Use a versioned internal convention where all participants can rebuild. Flatten arguments and remove known environments only there or behind a preserving wrapper. Stable external boundaries name the target, symbol, calling convention, layout, lifetime, ownership, mutability, release function and failure policy. No unwinding or cancellation across an unprepared frame. Test C calls both ways with two u32 arguments, then a byte tag and four-byte count. At alignment four expect offsets 0 and 4 and size 8. Ignore padding contents. Buffers need an address and length. Retention requires an explicit lifetime or ownership transfer.
 
+The participants that can rebuild are the members of one build. Only they share a memory:
+
+- The driver knows all of them, gives each object its place in the data, and links them with one heap, one layout of failures and one numbering of function values. So owners, functions and failures may cross between them, as they do between the files of one program.
+- A build can have several roots. Each keeps its exports, and all stand in the one image.
+- The identity of the convention is the key of the build. A linker refuses an object with another key, so nobody has to compare versions.
+- The source of a caller writes an ordinary import. `foreign (unit := ...)` is what the splitter makes of it and no form of the language.
+- Artifacts of different builds keep a memory each and meet at their exports, by the external boundaries above.
+
 Write ELF64 directly first. Mach-O objects for arm64 exist too. Relocatable ELF and PE/COFF are follow-on targets. Wasm Core uses numeric signatures and linear memory. Specify component and WASI contracts separately [#75](https://github.com/lyren-lang/lyren/issues/75). Include only reachable code and data in ordinary executables. Keep proof terms, package indexes and compiler state out of them.
 
 The proposed development container has a read-only index with magic, version, target identity and count. Each entry stores kind, flags, offset, stored length, expanded length and content digest. Validate bounds and limits before decoding. Reject unknown mandatory sections and skip unknown optional ones. Load signatures on lookup, transparent bodies on reduction, evidence on rechecking, IR on optimization, code on linking and source maps on demand. See the [artifacts profile](34-artifacts.md).
