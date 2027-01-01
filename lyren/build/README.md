@@ -103,7 +103,7 @@ bytes.
 | Limit of a target (`build`, `test`, `run`, `profile`) | Past it |
 | --- | --- |
 | `2,200,000` bytes (with comments and input records) | Locationless error, or `T1` for file suites |
-| `425,982` tokens | `E5` |
+| `465,982` tokens | `E5` |
 | `16,384` distinct names (including locals and labels) | `E3` |
 | `555,000` instructions before unreachable-code removal | `E6` |
 | `65,536` image instructions (LLVM, Wasm, `lyr profile`) | Error showing instruction count |
