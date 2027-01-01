@@ -393,3 +393,31 @@ let take : mut (option (box u32)) -> option (box u32) / state :=
 [functions](../.x/tests/syntax/bindings/functions.lyr), and
 [MEM.OWN](../.x/tests/ownership/owners/assigned.lyr) those of an owner, also of a place
 that is [empty](../.x/tests/ownership/owners/refilled.lyr).
+
+## Loans in a place
+
+A local `mut` place may hold a shared loan of any type, alone, in an option or in a field
+of a record ([fixed_loans.lyr](fixed_loans.lyr),
+[chapter 26](../.x/spec/26-destruction.md#shared-loans-in-local-storage)):
+
+```lyren
+let pick : ref {q} handle -> ref {q} handle -> ref {q} handle :=
+  | a b -> (
+    let best := mut (ref a);
+    best := ref b;
+    best
+  )
+```
+
+- `p := e;` adds the loans of `e` to those of `p`, and a later use of `p` uses them all.
+  So no owner behind them may move, take a write or end before that use.
+- A write of the whole of `p` in the sequence of steps that makes `p` ends the earlier
+  loans. One in an arm, a loop or a clause keeps them, as does a write of a field. A copy
+  that was read before has the loan itself.
+- `cell.set c e` and `vec.push e v` add loans likewise, and so does a call whose
+  signature stores an input with a region in such a `cell` or `mut` input.
+- An exchange of the loan, a write of one through an input without a named region, and a
+  call that stores one in a `vec` are unsupported `region`.
+- At run time the write is that of a reference. It neither counts nor drops anything.
+  The evaluator makes the name a view of the new owner. It does not evaluate the write of
+  a loan of an owner through a `mut` input or in a field.

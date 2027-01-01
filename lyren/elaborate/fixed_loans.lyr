@@ -1,15 +1,81 @@
-// A record with a shared loan may be a place that changes, as a reader with the bytes that
-// it reads and the numbers that it found:
+// A shared loan may stand in a place that changes, alone, in an option or in a record, as
+// in a reader with the bytes that it reads and the numbers that it found:
 //
 //   let r := mut (reader (source := data, seen := vec.empty ()));
 //
-// Nothing puts another loan where that one is: check_replaced refuses a write and
-// check_exchanged an exchange of a value that may hold a loan, also behind a mut input. So
-// the loans of the name are those of its first value for as long as it lives. A vec, a
-// cell or a box with a loan in it could take on another one, so they do not count.
+// p := e; puts the loans of e into the local p, see take_written, so a later use of p uses
+// them all. check_replaced refuses such a write through an input, where nobody here knows
+// how long the place lives, and check_exchanged refuses an exchange. What holds a vec, a
+// cell or a box with a loan in it does not count.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+
+// Whether a place of this type holds shared loans that it can take on, see take_written.
+let takes_loans : bytes -> u32 -> bool :=
+  | e ty -> match loan_free e ty with
+    | true  -> false
+    | false -> keeps_its_loans e ty
+
+// p := e; puts the loans of e, whose rows start at base, into a local of this computation,
+// counted from one. It keeps those that it had, since another path may not write, unless
+// the write is a step of the scope that names p, see replaces_all. Whether it took them, so
+// that nothing else has to ask what the place keeps.
+let take_written :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e node owner ty base at -> match true with
+    | _ when has_verdict e -> false
+    | _ when owner = 0     -> false
+    | _ when owner - 1 < capture_floor e   -> false
+    | _ when opposite (is_mutable e owner) -> false
+    | _ when opposite (takes_loans e ty)   -> false
+    | _ -> (
+      let _ := match replaces_all b e node owner with
+        | true  -> end_held e 0 base owner
+        | false -> 0;
+      let _ := take_rows e base (loan_count e) (owner, every_argument) at;
+      true
+    )
+
+// Whether p := e; writes the whole of p and stands behind let p := …; in one list of steps.
+// Then it runs each time that the scope goes on, and nothing of the old value stays in p. A
+// copy of it has the loans itself.
+let replaces_all : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node owner -> (
+    let name := binding_name e (owner - 1);
+    match node_kind b (unwrapped b (first_child b node)) = tree_name with
+      | false -> false
+      | true  ->
+        binding_from b e name (name + 20) node bound_nodes |> steps_to b e node
+  )
+
+let steps_to : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node step -> match true with
+    | _ when step = 0    -> false
+    | _ when step = node -> true
+    | _ when opposite (elaborate_step e 0) -> false
+    | _                                    -> next_sibling b step |> steps_to b e node
+
+// The rows of a holder from i up to stop lend nothing any more.
+let end_held : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e i stop holder -> match i < stop with
+    | false -> 0
+    | true  -> (
+      let _ := match loan_holder e i = holder with
+        | true  -> store_half e (loan_row i) place_unused
+        | false -> 0;
+      end_held e (i + 1) stop holder
+    )
+
+// p := x; in let put : mut (ref {q} t) -> ref {q} t -> () / state. Both loans have one
+// region of the signature, as the types of both sides agree, and no loan of a local came in.
+// So the place may keep it, and every caller of put adds it to its own, see stores.lyr.
+let stores_given : bytes -> u32 -> u32 -> bool :=
+  | e found ty -> match true with
+    | _ when opposite (type_kind e found = type_mut)  -> false
+    | _ when opposite (type_kind e ty = type_ref)     -> false
+    | _ when opposite (loan_free e (type_first e ty)) -> false
+    | _ -> region_bound e (type_second e ty)
 
 let keeps_its_loans : bytes -> u32 -> bool :=
   | e ty -> (
@@ -21,6 +87,7 @@ let keeps_its_loans : bytes -> u32 -> bool :=
       | 28 -> loan_free e (type_first e t)
       | _ when loan_free e t -> true
       | 6  -> keeps_its_loans e (type_second e t)
+      | 7  -> keeps_its_loans e (type_first  e t)
       | 16 -> keeps_in_fields e (type_first  e t)
       | 44 -> (
         // The second word of a product has the rest of the components, or zero.

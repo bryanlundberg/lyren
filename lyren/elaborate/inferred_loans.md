@@ -63,9 +63,10 @@ that a read has to give an owner, since a write may free what a borrow still sho
 is a count for each read. Contents behind a counted pointer are owned for the same
 reason, so a growing array never holds borrows.
 
-Lyren can do better, and partly does. A local cell may hold texts, and a local `vec` may
-hold texts and references to numbers: the place [takes on](vec_loans.lyr) each loan that
-goes into it, and a later use of the place is a use of all of them.
+Lyren does better. A local cell, `mut` place or `vec` [takes on](updates.md#loans-in-a-place)
+each loan that goes into it, and a later use of the place is a use of all of them. The
+answers above are those from before
+[#10334](https://github.com/lyren-lang/lyren/issues/10334).
 
 ### A callback gives back the loan that it got
 
@@ -142,11 +143,12 @@ drops the second one while it holds the result gets `rejected ownership`, also w
   them it reads the bodies of other functions, which would make a change within a
   function break its callers. Regions in the signature already do that work, except for
   texts. The largest group is out of its reach.
-- **The smallest change for the largest group** extends what Lyren has: a local `cell`,
-  `mut` place or `vec` takes on every shared loan that is stored in it, as it does for
-  texts ([#10334](https://github.com/lyren-lang/lyren/issues/10334)). That is for the first ten programs of the group. The three with a call need the
-  same for what a [signature says](loans.md#what-a-call-stores) that the call stores.
-  Functions come last, since a place would also have to know what they capture.
+- **The smallest change for the largest group** extended what Lyren had: a local `cell`,
+  `mut` place or `vec` takes on [every shared loan](updates.md#loans-in-a-place) that is
+  stored in it, as it did for texts. The same holds for a `cell` or `mut` place where a
+  [signature says](loans.md#what-a-call-stores) that the call stores the loan, and not
+  yet for a `vec`. Functions come last, since a place would also have to know what they
+  capture.
 - **Signatures stay independent of bodies** under this change. It looks at one body and
   at the signatures of what that body calls.
 - **The message** of `free_type` could name the region as the way out. That alone

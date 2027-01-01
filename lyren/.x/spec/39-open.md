@@ -110,7 +110,6 @@ every thread has stopped. Here the process ends too, but a worker that computes
 
 | Issue | Contract | Cases |
 | --- | --- | --- |
-| [#10334](https://github.com/lyren-lang/lyren/issues/10334) | [Shared loans in local storage](26-destruction.md#shared-loans-in-local-storage) | [Overwrites and escapes](../tests/ownership/borrows/fixed_loans.lyr) |
 | [#9830](https://github.com/lyren-lang/lyren/issues/9830) | [Awaited signals](19-services.md#awaited-signals) | [Delivery and cleanup](../tests/effects/host/cleanup.lyr) |
 | [#9948](https://github.com/lyren-lang/lyren/issues/9948) | [macOS frameworks](35-abi.md#macos-frameworks) | [Import metadata](../tests/abi/link/metadata.lyr) |
 | [#10256](https://github.com/lyren-lang/lyren/issues/10256) | [Linking several roots](32-toolchain.md#linking-several-roots) | [One build, shared dependencies and stale objects](32-toolchain.md#linking-several-roots) |

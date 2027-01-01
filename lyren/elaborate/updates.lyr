@@ -90,7 +90,9 @@ let write_place : bytes -> bytes -> u32 -> u32 -> u32 :=
     let base := loan_count e;
     let ty   := match true with
       | _ when has_verdict e -> 0
-      | _ when place = root  -> lent_type e found
+      | _ when place = root  -> match type_kind e found = type_ref with
+        | true  -> found
+        | false -> lent_type e found
       | _ -> (
         let hidden := hide_parted e (owner - 1);
         let saved  := load_word e cancel_reading;
@@ -129,8 +131,20 @@ let write_place : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when owner - 1 < capture_floor e   -> false
       | _ when opposite (is_mutable e owner) -> false
       | _                                    -> brings_nothing e base (loan_count e);
+    let bare_input := match true with
+      | _ when has_verdict e               -> false
+      | _ when opposite (place = root)     -> false
+      | _ when owner - 1 < capture_floor e -> false
+      | _                                  -> brings_nothing e base (loan_count e);
+    let took := match take_written b e node owner ty base at with
+      | true  -> true
+      | false -> match bare_input with
+        | true  -> stores_given e found ty
+        | false -> false;
     let _ := end_value e base held_by_value false;
-    let _ := check_replaced b e root (second_child b node) ty bare at;
+    let _ := match took with
+      | true  -> counted_effect b e ty at 1
+      | false -> check_replaced b e root (second_child b node) ty bare at;
     let _ := ask_step b e node ty at;
     let _ := match place = root with
       | false -> fill_part b e (owner - 1) place at
@@ -166,7 +180,11 @@ let write_place : bytes -> bytes -> u32 -> u32 -> u32 :=
         let _ := mark_type e place ty;
         let _ := use_elements e index part use at;
         let _ := end_value e base held_by_value false;
-        let _ := add_effect_word e (lent_state b e root found);
+        // A place that holds a shared loan changes itself, and not what it lends.
+        let word := match type_kind e found = type_ref with
+          | true  -> state_within e index
+          | false -> lent_state b e root found;
+        let _ := add_effect_word e word;
         prim type_unit
       )
   )
@@ -260,6 +278,10 @@ let written_access : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> place_access 
         | _ -> fixed_place
     | _ when passes_loan b e place root -> unstated
     | _ -> match type_kind e found with
+      // A place that holds a shared loan gets another one. Nothing writes through it.
+      | 8 when is_mutable e owner -> match place = root with
+        | true  -> mutable_place
+        | false -> read_only_loan
       | 8  -> read_only_loan
       | 28 -> read_only_loan
       | 9  -> free_place e place root owner

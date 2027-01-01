@@ -122,6 +122,6 @@ size and go to one provider. A program that wants it can write the place.
   empty value. No library module needs either.
 - **The library could save half of its requests.** `list.map` and its relatives build
   the list twice. The place does it once, but for items of any type it is
-  `unsupported region`: the item may hold a loan, and a place that changes may not.
-  [#10334](https://github.com/lyren-lang/lyren/issues/10334) asks for just that, so this
-  is a reason for it and needs no issue of its own.
+  `unsupported region`: the item may hold a loan. A local place
+  [takes on loans](../../lyren/elaborate/updates.md#loans-in-a-place) whose type is known,
+  and not yet those that a type letter may stand for.
