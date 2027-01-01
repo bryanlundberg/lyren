@@ -83,16 +83,21 @@ let {pub} write_command : bytes -> u32 -> u32 :=
       | true  -> 0
       | false -> file_calls.calls b file_calls.writing;
     let calls := sockets.taken b;
-    let tcp   := sockets.synchronous b;
-    let poll  := match world.is_async b with
+    let hears := sockets.hears b;
+    let tcp   := match world.is_async b with
+      | true  -> 0
+      | false -> sockets.connects b;
+    let poll := match world.is_async b with
       | true  -> (0, 0)
       | false -> figures.event_of b calls 1;
     let (events, event) := poll;
-    let streams := match wasi.prints b + reads + writes + tcp with
-      | 0              -> (0, 0, 0, 0)
-      | _ when tcp = 1 -> wasi.with_sockets b reads event
-      | _              -> open_streams b reads;
-    let (io, _, _, _) := streams;
+    // `fd_read` and the calls for the input beside other tasks have the same stream.
+    let inputs  := wasi.least_one (reads + hears);
+    let streams := match wasi.prints b + inputs + writes + tcp with
+      | 0                -> (0, 0, 0, 0)
+      | _ when 0 < calls -> awaited_streams b inputs event tcp
+      | _                -> open_streams b inputs;
+    let (io, stdin, _, _) := streams;
     let asked := match world.is_async b with
       | true  -> files.interfaces b
       | false -> sync_files.interfaces b io;
@@ -108,9 +113,9 @@ let {pub} write_command : bytes -> u32 -> u32 :=
       )
       | false -> (
         let pages := cells.load4 b places.memory;
-        let fills := reads + file_calls.calls b file_calls.reading + tcp;
+        let fills := reads + file_calls.calls b file_calls.reading + tcp + hears;
         let page  := match file_calls.taken b with
-          | 0 -> glue.shared b pages (reads + tcp)
+          | 0 -> glue.shared b pages (reads + tcp + hears)
           | _ -> glue.file_rooms b pages fills;
         let (shared, first) := wasi.reached b page reads streams;
         let own := part.made b part.a_core_memory - 1;
@@ -120,7 +125,8 @@ let {pub} write_command : bytes -> u32 -> u32 :=
     let memory := part.made b part.a_core_memory - 1;
     let (asks, reader) := environment.command b (figures.variables b);
     let (numbers, wait, clock) := figures.connect b calls poll;
-    let talks    := sockets.connect b (memory, storage, io) (clock, events, event);
+    let talks := sockets.connect
+      b (memory, storage, io, stdin) (clock, events, event);
     let code     := module b;
     let instance := part.fresh b part.a_core_instance 2 + 1;
     let _        := binary.byte b 2 part.open
@@ -159,6 +165,15 @@ let memory_module : bytes -> u32 :=
       | 0 -> glue.shared b pages 0
       | _ -> glue.rooms b pages
   )
+
+// The same for a program that waits for connections, names or its input. In WASI 0.2 the
+// streams have operations that do not wait then.
+let awaited_streams : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b reads event tcp -> match tcp + sockets.hears b with
+    | 0 -> open_streams b reads
+    | _ -> match world.is_async b with
+      | true  -> open_streams b reads
+      | false -> wasi.with_sockets b reads event tcp
 
 let open_streams : bytes -> u32 -> (u32, u32, u32, u32) :=
   | b reads -> match world.is_async b with

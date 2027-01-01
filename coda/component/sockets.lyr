@@ -15,10 +15,14 @@
 //   tcp_next WHEN              the next event, or 0 when the clock shows this time
 //   resolve N OP               an operation on lookup N, see lookup.lyr
 //   tcp_close N                nothing, but the host forgets the port or the connection
+//   input_receive P COUNT      how many bytes of the standard input came to P. 0 is the end
+//   input_wait WHICH           with 0 as tcp_wait for the input. 1 is as tcp_forget, and 2
+//                              waits for the input alone
 //
-// None but `tcp_next` waits. A result below 0 is the number of Linux for the reason of a
-// failure, and -11 says that there is nothing yet. WASI 0.3 uses glue/talk.wat
-// and WASI 0.2 uses the modules of sync_net.lyr.
+// Only `tcp_next` and `input_wait 2` wait. A result below 0 is the number of Linux for the
+// reason of a failure, and -11 says that there is nothing yet. WASI 0.3 uses
+// glue/events.wat for the waits, glue/talk.wat for connections and glue/hear.wat for the
+// input, and WASI 0.2 the modules of sync_net.lyr. A component has only those that it calls.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put, size)
@@ -48,9 +52,13 @@ let env.package.component.sync_net
 
 let env.package.component.lookup
 
-let {pub} count    := 13
+let {pub} count    := 15
 
 let {pub} resolver := 12
+
+let next           := 9
+
+let hearer         := 13
 
 let name : u32 -> bytes :=
   | k -> match k with
@@ -66,7 +74,9 @@ let name : u32 -> bytes :=
     | 9  -> "tcp_next"
     | 10 -> "tcp_close"
     | 11 -> "tcp_ipv6"
-    | _  -> "resolve"
+    | 12 -> "resolve"
+    | 13 -> "input_receive"
+    | _  -> "input_wait"
 
 // The inputs as preview1.lyr has them, a 4 for an i32 and an 8 for an i64.
 let inputs : u32 -> bytes :=
@@ -80,6 +90,7 @@ let inputs : u32 -> bytes :=
     | 9  -> "8"
     | 11 -> "444444"
     | 12 -> "44"
+    | 13 -> "44"
     | _  -> "4"
 
 let gives : u32 -> bool :=
@@ -89,22 +100,33 @@ let gives : u32 -> bool :=
     | _  -> true
 
 let {pub} available : bytes -> u32 -> bool :=
-  | b k -> match world.is_async b with
-    | true  -> match world.has b world.sockets with
+  | b k -> match true with
+    | _ when hearer - 1 < k -> world.has b world.stdin
+    | _ when k = next       -> waits_for_something b
+    | _ when world.is_async b -> match world.has b world.sockets with
       | false -> false
       | true  -> match k = resolver with
         | true  -> world.has b world.lookup
         | false -> true
-    | false -> match world.has b world.network with
+    | _ -> match world.has b world.network with
       | false -> false
       | true  -> match world.has b world.instance_network with
         | false -> false
         | true  -> sync_available b k
 
+// Each of these gives `tcp_next` something to wait for, and a world for commands has all.
+let waits_for_something : bytes -> bool :=
+  | b -> match world.has b world.stdin with
+    | true  -> true
+    | false -> match world.is_async b with
+      | true  -> world.has b world.sockets
+      | false -> match world.has b world.lookup with
+        | true  -> true
+        | false -> sync_available b 0
+
 let sync_available : bytes -> u32 -> bool :=
   | b k -> match k with
-    | _ when k = resolver             -> world.has b world.lookup
-    | 9 when world.has b world.lookup -> true
+    | _ when k = resolver -> world.has b world.lookup
     | _ -> match world.has b world.tcp with
       | false -> false
       | true  -> world.has b world.create_socket
@@ -137,18 +159,23 @@ let taken_from : bytes -> u32 -> u32 :=
     | _ when k = count -> 0
     | _                -> get (b, room.socket_calls + k) + taken_from b (k + 1)
 
-// The module of inner.lyr knows a function by one letter, and so does glue/talk.wat.
+let called : bytes -> u32 -> u32 :=
+  | b k -> get (b, room.socket_calls + k)
+
+// 1 for a module that has its input from here and else 0.
+let {pub} hears : bytes -> u32 :=
+  | b -> called b hearer + called b (hearer + 1) |> wasi.least_one
+
+// 1 for a module with connections and else 0. A lookup or the input can wait without them.
+let {pub} connects : bytes -> u32 :=
+  | b -> (
+    let waits := called b resolver + called b next;
+    taken b - waits - called b hearer - called b (hearer + 1) |> wasi.least_one
+  )
+
+// The module of inner.lyr knows a function by one letter, and so does its glue.
 let {pub} letter : u32 -> u32 :=
   | k -> 48 + k
-
-// Preview 2 gets the stream methods only for TCP. A standalone
-// lookup can still call tcp_next to wait for its result.
-let {pub} synchronous : bytes -> u32 :=
-  | b -> match world.is_async b with
-    | true  -> 0
-    | false -> wasi.least_one (
-      taken b - get (b, room.socket_calls + resolver) - get (b, room.socket_calls + 9)
-    )
 
 // What talk asks the host for, in this order. Only the call of a port may take long.
 let method : u32 -> bytes :=
@@ -194,62 +221,155 @@ let all_methods : bytes -> u32 -> u32 -> u32 :=
     )
 
 // The core functions of the host for talk have these letters there. The first ones are the
-// methods, and `u` and `B` end what `t` and `A` begin.
-let letters : bytes := "abcdefghijklnopqrstuvwxyzABC"
+// methods, and `u` ends what `t` begins.
+let letters : bytes := "abcdefghijklnopqrstu"
 
-// Put core functions behind the imports of the module and return the first. MEMORY is that of
-// the program, and CLOCK the instance of its clock.
-let {pub} connect : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> u32 :=
+// Those for events.wat. The other modules use the first three for a future alone.
+let waiters : bytes := "vwxyzABC"
+
+// Put core functions behind the imports of the module and return the first. The command has
+// its memory, in WASI 0.2 the instance of that, what wasi.lyr and flows.lyr give first for
+// the streams, and the instance with the standard input. The clock is an instance too.
+let {pub} connect : bytes -> (u32, u32, u32, u32) -> (u32, u32, u32) -> u32 :=
   | b program timing -> match taken b with
     | 0 -> 0
     | _ -> (
-      let (memory, _, _) := program;
-      let (clock, _, _)  := timing;
-      let names := get (b, room.socket_calls + resolver);
-      let (calls, lookup, next) := match world.is_async b with
-        | true  -> asynchronous b memory clock names
-        | false -> sync_net.connect b timing program (synchronous b) names;
+      let parts := (connects b, called b resolver, hears b);
+      let given := match world.is_async b with
+        | true  -> asynchronous b program timing parts
+        | false -> sync_net.connect b timing program parts;
       let _ := binary.number b (taken b) part.open
-        |> given_from b (calls, lookup, next) 0
+        |> given_from b given 0
         |> part.close b part.alias;
       part.fresh b part.a_core_function (taken b)
     )
 
-let asynchronous : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | b memory clock resolves -> (
-      let types  := interface b;
-      let reason := wasi.type_from b types "error-code";
-      let bytes  := flows.own_types b reason;
-      let socket := wasi.type_from b types "tcp-socket";
-      let called := callers b socket;
-      let talk   := glue.talk b;
-      let shared := with_notes b (glue.notes b) types clock;
-      let notes  := part.fresh b part.a_core_memory   1;
-      let place  := part.fresh b part.a_core_function 1;
-      let host   := part.fresh b part.a_function (methods + 1);
-      let _      := binary.byte b (size letters) part.open
-        |> lower_methods b host 0 (notes, place)
-        |> on_type b 3 socket
-        |> sending b bytes  memory
-        |> hearing b called notes
-        |> ending  b (bytes + 2) (notes, place)
-        |> waiting b notes (host + methods)
-        |> part.close b part.canon;
-      let first := part.fresh b part.a_core_function (size letters);
-      let _     := part.text b "\x02\x01" part.open
-        |> binary.byte   b (1 + size letters)
-        |> part.name     b "m"
-        |> binary.byte   b 2
-        |> binary.number b notes
-        |> with_letters  b first 0
-        |> wasi.instantiated b 1 talk (shared + 1)
-        |> part.close b part.core_instance;
-      let given := part.fresh b part.a_core_instance 2 + 1;
-      let names := match resolves with
-        | 0 -> 0
-        | _ -> lookup.connect b given;
-      (given, names, given)
-    )
+// The instances for connections, for names, for the next event and for the input, or 0 for
+// each that the module does not ask for.
+let asynchronous :
+  bytes -> (u32, u32, u32, u32) -> (u32, u32, u32) -> (u32, u32, u32) ->
+    (u32, u32, u32, u32) :=
+  | b (memory, _, reason, stdin) (clock, _, _) (tcp, resolves, reads) -> (
+    let _     := with_notes b (glue.notes b) clock;
+    let notes := part.fresh b part.a_core_memory   1;
+    let place := part.fresh b part.a_core_function 1;
+    let until := part.fresh b part.a_function      1;
+    let (first, events, ends) := with_events b notes until;
+    let calls := match tcp with
+      | 0 -> 0
+      | _ -> with_talk b memory (notes, place) (first, ends);
+    let names := match resolves with
+      | 0 -> 0
+      | _ -> lookup.connect b events;
+    let hearing := match reads with
+      | 0 -> 0
+      | _ -> with_input b memory notes (first, ends) (reason, stdin);
+    (calls, names, events, hearing)
+  )
+
+// The module in which all wait. Return the first of the functions that the host has for it,
+// its instance, and the first of `S`, `E` and `D` of that.
+let with_events : bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | b notes until -> (
+    let code := glue.events b;
+    let _    := binary.byte b (size waiters) part.open
+      |> waiting b notes until
+      |> part.close b part.canon;
+    let first := part.fresh b part.a_core_function (size waiters);
+    let _     := with_memory b notes (size waiters)
+      |> with_letters b waiters first 0
+      |> wasi.instantiated b 1 code (part.made b part.a_core_instance)
+      |> part.close b part.core_instance;
+    let events := part.fresh b part.a_core_instance 2 + 1;
+    let _      := binary.byte b 3 part.open
+      |> wasi.core_export b 0 events "S"
+      |> wasi.core_export b 0 events "E"
+      |> wasi.core_export b 0 events "D"
+      |> part.close b part.alias;
+    (first, events, part.fresh b part.a_core_function 3)
+  )
+
+// Start two instances: what a module takes, with the memory and so many functions, and then
+// the module.
+let with_memory : bytes -> u32 -> u32 -> u32 :=
+  | b notes count ->
+    part.text b "\x02\x01" part.open
+      |> binary.byte   b (1 + count)
+      |> part.name     b "m"
+      |> binary.byte   b 2
+      |> binary.number b notes
+
+// What both modules with streams need of the waits, whose first function this is, and of
+// events.wat, whose `S` and `E` stand in a row.
+let with_waits : bytes -> (u32, u32) -> u32 -> u32 :=
+  | b (first, ends) at ->
+    with_letters b "vwx" first 0 at |> with_letters b "SE" ends 0
+
+let with_talk : bytes -> u32 -> (u32, u32) -> (u32, u32) -> u32 :=
+  | b memory rooms waits -> (
+    let (notes, _)  := rooms;
+    let (_, ends)   := waits;
+    let types    := interface b;
+    let reason   := wasi.type_from b types "error-code";
+    let bytes    := flows.own_types b reason;
+    let socket   := wasi.type_from b types "tcp-socket";
+    let accepted := callers b socket;
+    let talk     := glue.talk b;
+    let _        := binary.byte b methods part.open
+      |> method_names b types 0
+      |> part.close b part.alias;
+    let host := part.fresh b part.a_function methods;
+    let _    := binary.byte b (size letters) part.open
+      |> lower_methods b host 0 rooms
+      |> on_type b 3 socket
+      |> sending b bytes    memory
+      |> hearing b accepted notes
+      |> ending  b (bytes + 2) rooms
+      |> part.close b part.canon;
+    let first := part.fresh b part.a_core_function (size letters);
+    let _     := with_memory b notes (size letters + 6)
+      |> with_letters b letters first 0
+      |> with_letters b "D" (ends + 2) 0
+      |> with_waits   b waits
+      |> wasi.instantiated b 1 talk (part.made b part.a_core_instance)
+      |> part.close b part.core_instance;
+    part.fresh b part.a_core_instance 2 + 1
+  )
+
+// The same for the standard input, whose stream and future the host gives by their numbers.
+// The module also takes the memory of the program, from the instance with that.
+let with_input : bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) -> u32 :=
+  | b memory notes waits (reason, stdin) -> (
+    let types := flows.own_types b reason;
+    let code  := glue.hear b;
+    let _     := binary.byte b 1 part.open
+      |> wasi.function_from b stdin flows.read_name
+      |> part.close b part.alias;
+    let open := part.fresh b part.a_function 1;
+    let _    := binary.byte b 5 part.open
+      |> part.text     b "\x01\x00"
+      |> binary.number b open
+      |> part.text     b "\x01\x03"
+      |> binary.number b notes
+      |> flows.copying b 15 types notes
+      |> on_type       b 19 types
+      |> flows.copying b 22 (types + 2) notes
+      |> on_type       b 26 (types + 2)
+      |> part.close b part.canon;
+    let first := part.fresh b part.a_core_function 5;
+    let _     := part.text b "\x01\x01\x01" part.open
+      |> part.name     b "m"
+      |> binary.byte   b 2
+      |> binary.number b memory
+      |> part.close b part.core_instance;
+    let own := part.fresh b part.a_core_instance 1;
+    let _   := with_memory b notes 10
+      |> with_letters b "irltu" first 0
+      |> with_waits   b waits
+      |> flows.behind b 1 code (own + 1) own
+      |> part.close b part.core_instance;
+    part.fresh b part.a_core_instance 2 + 1
+  )
 
 // The type of a stream of sockets that the component owns.
 let callers : bytes -> u32 -> u32 :=
@@ -263,22 +383,20 @@ let callers : bytes -> u32 -> u32 :=
     own + 1
   )
 
-// Make the memory of talk, and name what it takes from this instance and from the host.
-// Return the instance.
-let with_notes : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b module types clock -> (
+// Make the memory in which all of these modules wait, and name what it gives and the function
+// of the clock.
+let with_notes : bytes -> u32 -> u32 -> u32 :=
+  | b module clock -> (
     let _ := part.text b "\x01\x00" part.open
       |> binary.number b module
       |> binary.byte   b 0
       |> part.close b part.core_instance;
     let shared := part.fresh b part.a_core_instance 1;
-    let _      := binary.byte b (3 + methods) part.open
+    binary.byte b 3 part.open
       |> wasi.core_export b 2 shared "m"
       |> wasi.core_export b 0 shared "a"
-      |> method_names     b types 0
       |> wasi.function_from b clock "wait-until"
-      |> part.close b part.alias;
-    shared
+      |> part.close b part.alias
   )
 
 let method_names : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -347,11 +465,10 @@ let waiting : bytes -> u32 -> u32 -> u32 -> u32 :=
       |> binary.number b until
       |> part.text     b "\x01\x06\x06\x00\x0d"
 
-let with_letters : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b first k at -> match k with
-    | _ when k = size letters -> at
-    | _ ->
-      named b (get (letters, k)) (first + k) at |> with_letters b first (k + 1)
+let with_letters : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b names first k at -> match k with
+    | _ when k = size names -> at
+    | _ -> named b (get (names, k)) (first + k) at |> with_letters b names first (k + 1)
 
 let named : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b letter n at ->
@@ -361,22 +478,23 @@ let named : bytes -> u32 -> u32 -> u32 -> u32 :=
       |> binary.number b n
 
 // Only what the module imports has a number.
-let given_from : bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 :=
+let given_from : bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
   | b modules k at -> match k with
     | _ when k = count -> at
     | _ -> (
-      let (instance, names, events) := modules;
-      let next := match get (b, room.socket_calls + k) with
+      let (instance, names, events, input) := modules;
+      let after := match called b k with
         | 0 -> at
         | _ ->
           part.text b "\x00\x00\x01" at
             |> binary.number b (match k with
-              | 9 -> events
-              | _ when k = resolver -> names
-              | _                   -> instance)
+              | _ when k = next       -> events
+              | _ when k = resolver   -> names
+              | _ when hearer - 1 < k -> input
+              | _                     -> instance)
             |> binary.byte   b 1
             |> binary.byte   b (letter k);
-      given_from b modules (k + 1) next
+      given_from b modules (k + 1) after
     )
 
 // The functions from the first one on, in an instance for the module.

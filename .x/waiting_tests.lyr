@@ -1,0 +1,80 @@
+// Commands whose tasks wait for times, files and the standard input beside each other, for
+// command_tests.lyr. Each way to build one has to do the same.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Check wake order for timers alone, in groups and beside file reads.
+let waiting_commands : u32 -> u32 -> u32 :=
+  | dir home -> (
+    let _      := every_way home "rest" 0 (0, 0) (literal "value ()\n") "";
+    let _      := every_way home "slept" 0 (0, 0) (literal "") "";
+    let pair   := literal "first\nlater\nwon\n1 2 4\n";
+    let _      := every_way home "paired" 0 (0, 0) pair "";
+    let batch  := literal "now\nfirst\nsecond\nlate\nvalue ((), 3, 5000000000, 4)\n";
+    let _      := every_way home "batches" 0 (0, 0) batch "";
+    let winner := literal "last\nvalue 13\n";
+    let _      := every_way home "deadlines" 0 (0, 0) winner "";
+    let _      := short_command home "timers" 2720 (3264, 3200);
+    let lines  := literal "first\nsecond\nwon\n0\n1\n2\n3\n4\n5\n";
+    let _      := every_way home "timers" 0 (0, 0) lines "";
+    let _      := short_command home "twice" 4672 (5632, 5568);
+    let names  := literal "b2 once\nb2 twice\na1 once\na1 twice\na1 b2\n";
+    let both   := append names (literal "won4 once\nwon4 twice\nwon4\nvalue ()\n");
+    let _      := every_way home "twice" 0 (0, 0) both "";
+    let _      := hears_beside home "host" "./";
+    let _      := hears_beside home "one"  "wasmtime run -C cache=n ";
+    let _      := heard_component dir home "two" 8448 "sync_hear" "sync_take";
+    let _      := heard_component dir home "three" 8064 "hear" "events";
+    let _      := command home (command_line "beside" "host");
+    let native := append (literal "./") (command_path "host" "beside" "");
+    let _      := reads_beside home native;
+    let _      := command home (command_line "beside" "one");
+    let _      := opened_module "one" "beside" |> reads_beside home;
+    let _      := command home (command_line "beside" "two");
+    let _      := opened_module "two" "beside" |> reads_beside home;
+    let _      := command home (command_line "beside" "three");
+    opened_module "three" "beside" |> reads_beside home
+  )
+
+// The shell writes two pieces and the program reads both beside a clock.
+let hears_beside : u32 -> bytes -> bytes -> u32 :=
+  | home profile runner -> (
+    let _      := command home (command_line "hears" profile);
+    let ending := match is (literal profile) "host" with
+      | true  -> ""
+      | false -> ".wasm";
+    let first := literal "sh\t-c\t(sleep 0.2; printf 'hello'; ";
+    let last  := literal "sleep 0.2; printf ' world') | ";
+    let line  := cat first last (literal runner);
+    let given := append line (command_path profile "hears" ending);
+    let clock := literal "given up 0\ntick 3\ntick 2\ntick 1\n";
+    let text  := append clock (literal "11 bytes\nend\nvalue ()\n");
+    ends_with_texts home given 0 0 text ""
+  )
+
+// A component has no connections for that, and all of its adapter is that of the texts.
+let heard_component : u32 -> u32 -> bytes -> u32 -> bytes -> bytes -> u32 :=
+  | dir home profile bound first second -> (
+    let _    := hears_beside home profile "wasmtime run -C cache=n ";
+    let path := command_path profile "hears" ".wasm";
+    let _    := valid_within home path bound;
+    let code := buffer (file (join home path));
+    let _    := never (contains code 0 "wasi:sockets/") "Unused connections.";
+    let _    := glued dir code first;
+    glued dir code second
+  )
+
+let opened_module : bytes -> bytes -> u32 :=
+  | profile name ->
+    append (literal "wasmtime\trun\t-C\tcache=n\t--dir\t.\t")
+      (command_path profile name ".wasm")
+
+// The file has 14 bytes. One that is not there has an error at both times.
+let reads_beside : u32 -> u32 -> u32 :=
+  | home line -> (
+    let _    := save (join home (literal "short")) (literal "Hello, World!\n");
+    let text := literal "14 bytes\n14 bytes\n";
+    let _    := ends_with_texts home (append line (literal "\tshort")) 0 0 text "";
+    let none := literal "error 2\nerror 2\n";
+    ends_with_texts home (append line (literal "\tmissing")) 0 0 none ""
+  )

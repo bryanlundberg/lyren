@@ -28,8 +28,13 @@ let socket_send      := 128
 
 let socket_forget    := 129
 
-// Only a program for Linux has the import that owns this number too.
+// Only a program for Linux has the imports that own these numbers too. The last two are
+// for the standard input, see input_waits.lyr.
 let socket_resolve := 164
+
+let socket_hear    := 165
+
+let socket_hears   := 166
 
 let socket_pending := 4294967285
 
@@ -47,7 +52,9 @@ let socket_types : u32 -> (bytes, bytes) :=
     | 127 -> ("ipi",    "i")
     | 128 -> ("i2i",    "i")
     | 164 -> ("ii",     "i")
-    | _   -> ("ii",     "")
+    | 165 -> ("oi",     "i")
+    | 166 -> ("i",      "i")
+    | _   -> ("ii", "")
 
 let socket_name : u32 -> bytes :=
   | id -> match id with
@@ -63,6 +70,8 @@ let socket_name : u32 -> bytes :=
     | 127 -> "rt_receive"
     | 128 -> "rt_send_peer"
     | 164 -> "rt_resolve"
+    | 165 -> "rt_hear"
+    | 166 -> "rt_wait_input"
     | _   -> "rt_forget_peer"
 
 let socket_origin : u32 -> host_origin :=
@@ -80,6 +89,8 @@ let socket_origin : u32 -> host_origin :=
     | 128 -> host_component ("wasi_sockets", "tcp_send")
     | 129 -> host_component ("wasi_sockets", "tcp_forget")
     | 164 -> host_component ("wasi_sockets", "resolve")
+    | 165 -> host_component ("wasi_sockets", "input_receive")
+    | 166 -> host_component ("wasi_sockets", "input_wait")
     | _   -> host_own
 
 // The first socket import writes the module name. The rest reuse that
@@ -215,14 +226,21 @@ let socket_registered :
     let done  := ir_new_block e f 0 0 at;
     let _     := ir_end_jump f poll 0 0;
     let _     := ir_enter_block f poll;
-    let args  := ir_vlist_push e f peer at;
-    let arity := match socket_receive - 1 < part with
-      | true  -> (
+    let first := match part = socket_hear with
+      | true  -> addr
+      | false -> peer;
+    let args  := ir_vlist_push e f first at;
+    let arity := match true with
+      | _ when part < socket_receive -> 1
+      | _ when part = socket_hear    -> (
+        let _ := ir_vlist_push e f count at;
+        2
+      )
+      | _ -> (
         let _ := ir_vlist_push e f addr  at;
         let _ := ir_vlist_push e f count at;
         3
-      )
-      | false -> 1;
+      );
     let answer := emit_rt_call_n e f part args arity 1 at;
     let _      := host_when e f (socket_is e f answer socket_pending) wait done;
     let _      := ir_enter_block f wait;
@@ -266,19 +284,27 @@ let file_line :
     | _           -> 0
 
 // An empty read completes without waiting, even on an idle stream.
-let socket_receive_bytes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f peer addr count at -> (
+let socket_receive_bytes :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f part peer addr count at -> (
     let read   := ir_new_block e f 0 0 at;
     let done   := ir_new_i32_block e f 1;
     let _      := ir_end_test e f count read 0 0 done (ir_vlist_push e f count at) 1;
     let _      := ir_enter_block f read;
-    let answer := socket_ready e f socket_receive peer addr count at;
+    let answer := socket_ready e f part peer addr count at;
     let _      := ir_end_jump f done (ir_vlist_push e f answer at) 1;
     let _      := ir_enter_block f done;
     ir_blk_args_vstart f done
   )
 
 let socket_interest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f part peer action at -> match part = socket_hear with
+    | false -> socket_peer_interest e f part peer action at
+    | true  -> match action = socket_wait with
+      | true  -> input_interest e f 0 at
+      | false -> input_interest e f 1 at
+
+let socket_peer_interest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f part peer action at -> (
     let which := match true with
       | _ when part = socket_connected -> 2

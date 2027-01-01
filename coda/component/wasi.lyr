@@ -44,13 +44,14 @@ let {pub} has_streams : bytes -> u32 :=
 // input, of the standard output and of the error output, where a number without a meaning
 // is 0. READS is 1 for a program that reads.
 let {pub} interfaces : bytes -> u32 -> (u32, u32, u32, u32) :=
-  | b reads -> with_sockets b reads 0
+  | b reads -> with_sockets b reads 0 0
 
 // A TCP socket also supplies streams. Its nonblocking operations use
-// the pollable that belongs to the same interface as the clock's.
-let {pub} with_sockets : bytes -> u32 -> u32 -> (u32, u32, u32, u32) :=
-  | b reads event -> (
-    let tcp    := least_one event;
+// the pollable that belongs to the same interface as the clock's. With no TCP a program
+// that waits for its input beside other tasks has such operations for that alone.
+let {pub} with_sockets : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b reads event tcp -> (
+    let hears  := least_one event - tcp;
     let inputs := least_one (reads + tcp);
     let writes := least_one (prints b + file_calls.calls b file_calls.writing + tcp);
     let errors := types_of b 1
@@ -58,7 +59,8 @@ let {pub} with_sockets : bytes -> u32 -> u32 -> (u32, u32, u32, u32) :=
       |> resource b
       |> asked b "wasi:io/error@0.";
     let error   := type_from b errors "error";
-    let streams := 5 + 6 * (inputs + writes) + 14 * tcp
+    let own     := 5 * (1 + inputs + writes);
+    let streams := 5 + 6 * (inputs + writes) + 14 * tcp + 6 * hears
       |> types_of b
       |> outer_type b error
       |> exported b "error"
@@ -66,7 +68,8 @@ let {pub} with_sockets : bytes -> u32 -> u32 -> (u32, u32, u32, u32) :=
       |> stream_error b
       |> input_stream  b inputs
       |> output_stream b writes (5 + 5 * inputs)
-      |> socket_streams b event
+      |> socket_streams b (event * tcp)
+      |> input_events   b (event * hears) own
       |> asked b "wasi:io/streams@0.";
     let stdin := match reads with
       | 0 -> 0
@@ -215,6 +218,20 @@ let socket_streams : bytes -> u32 -> u32 -> u32 :=
         |> part.text b "\x01\x6a\x01\x77\x01\x04"
         |> stream_method b "[method]output-stream.check-write" 11 20 21
         |> stream_method b "[method]output-stream.flush" 11 13 22
+
+// A read that does not wait, and its event. The types start at `first`.
+let input_events : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b event first at -> match event with
+    | 0 -> at
+    | _ ->
+      outer_type b event at
+        |> exported b "pollable"
+        |> same_as b first
+        |> part.text b "\x01\x69"
+        |> binary.byte b (first + 1)
+        |> exported b "[method]input-stream.read"
+        |> function b 9
+        |> stream_method b "[method]input-stream.subscribe" 6 (first + 2) (first + 3)
 
 let stream_method : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b name self result type at ->

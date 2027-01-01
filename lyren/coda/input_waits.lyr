@@ -5,7 +5,9 @@
 //
 // A program for a processor puts descriptor 0 into the table of net_waits.lyr. A command of
 // WASI Preview 1 keeps a word for the round at rounds_event: 1 if some task waits for the
-// input, and 2 behind a poll that found some.
+// input, and 2 behind a poll that found some. In a component input_receive of wasi_sockets
+// says whether some has come, and the wait for it is one of sockets.lyr. All reads of such
+// a program go that way then, since the bytes of a second stream would be lost to the first.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -24,11 +26,11 @@ let input_most_high := 20116
 let lower_heard : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f arg at -> match true with
     | _ when 0 < replay_mode f            -> (unsupported e missing_effect_set at, 0)
-    | _ when in_component f               -> (unsupported e missing_expression at, 0)
+    | _ when opposite (st_stops f)        -> lower_filled b e f (input_source f) arg at
+    | _ when in_component f               -> lower_filled b e f fill_heard arg at
     | _ when opposite (input_plain b arg) -> (unsupported e missing_expression at, 0)
     | _ when opposite (input_plain b (next_sibling b arg)) ->
       (unsupported e missing_expression at, 0)
-    | _ when opposite (st_stops f) -> lower_filled b e f fill_input arg at
     | _ -> (
       let most := lower_scalar b e f arg at;
       let wait := ir_empty_block_at e f at;
@@ -42,6 +44,42 @@ let lower_heard : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       let _ := ir_enter_block f read;
       lower_filled b e f fill_input arg at
     )
+
+// What a read without `async` takes.
+let input_source : bytes -> file_source :=
+  | f -> match input_shared f with
+    | true  -> fill_alone
+    | false -> fill_input
+
+// Whether some task of a component waits for the input.
+let input_shared : bytes -> bool :=
+  | f -> match in_component f with
+    | true  -> 3 < load_word f st_clock_off
+    | false -> false
+
+// Such a read holds up all tasks, and waits for the input and no other event.
+let input_alone : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr count at -> (
+    let poll   := ir_empty_block_at e f at;
+    let wait   := ir_empty_block_at e f at;
+    let done   := ir_empty_block_at e f at;
+    let _      := ir_end_jump f poll 0 0;
+    let _      := ir_enter_block f poll;
+    let args   := command_pair e f addr count;
+    let answer := emit_rt_call_n e f socket_hear args 2 1 at;
+    let _      := host_when e f (socket_is e f answer socket_pending) wait done;
+    let _      := ir_enter_block f wait;
+    let _      := input_interest e f 2 at;
+    let _      := ir_end_jump f poll 0 0;
+    let _      := ir_enter_block f done;
+    answer
+  )
+
+let input_interest : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f which at -> (
+    let args := ir_vlist_push e f (emit_const32 e f which at) at;
+    emit_rt_call_n e f socket_hears args 1 1 at
+  )
 
 let input_plain : bytes -> u32 -> bool :=
   | b node -> match node_kind b (unwrapped b node) with

@@ -164,10 +164,21 @@ With `front`, the program leaves bytes `0..11` to the host (`next_coda` manages 
 | `tcp_close` | `(N) -> ()` | Close listener or connection |
 | `tcp_wait` / `tcp_forget` | `(N, WHICH) -> i32` / `()` | Register (`0` = retry now) or cancel event (`WHICH`: `0` read/accept, `1` write, `2` connect; forgetting drops pending connect) |
 | `tcp_next` | `(i64) -> i32` | Wait for next event or [clock](#time-and-random-bits) deadline (`0` = poll only) |
+| `input_receive` | `(PLACE, COUNT) -> i32` | [Bytes of the standard input](#the-input-beside-other-waits) that have come (`0` = end); never waits |
+| `input_wait` | `(WHICH) -> i32` | `0` registers as `tcp_wait`, `1` forgets, `2` waits for the input alone |
 
 With `ip-name-lookup`, `resolve(N, OP) -> i32` runs a state machine: `resolve(0, 0)` allocates `N`; `OP` feeds ≤ 254 name bytes; `256` starts lookup (returns `tcp_next` event or `0` if done); `257` returns count or negative error; `260+` reads 18 bytes/address (tag `0`=IPv4/`1`=IPv6, octets or LE pairs from byte 2); `258` cancels; `259` finishes ([lookup.wat](glue/lookup.wat), [resolve.coda](../../tests/compiler/coda/graph/modules/resolve.coda)).
 
-[talk.wat](glue/talk.wat), [sockets.lyr](sockets.lyr), and [notes.wat](glue/notes.wat) keep connection state in private glue memory while streaming payloads directly from/to program memory (included as a whole once any socket function is called; used by [talk.coda](../../tests/compiler/coda/graph/modules/talk.coda) and [ipv6.lyr](../../tests/next/commands/ipv6.lyr)).
+[events.wat](glue/events.wat) has the one waitable set and `tcp_next`. [talk.wat](glue/talk.wat) has the connections, [lookup.wat](glue/lookup.wat) the names and [hear.wat](glue/hear.wat) the input, and a component contains and imports only what its program calls. They share the private memory of [notes.wat](glue/notes.wat). [talk.wat](glue/talk.wat) streams payloads directly from/to program memory (included as a whole once any function for connections is called; used by [talk.coda](../../tests/compiler/coda/graph/modules/talk.coda) and [ipv6.lyr](../../tests/next/commands/ipv6.lyr)).
+
+## The input beside other waits
+
+`input_receive` and `input_wait` give the standard input to a program whose tasks wait for it beside connections, names and times, all in `tcp_next`. The world needs `stdin` and the clock, and no `wasi:sockets`. Such a program must not call `fd_read` as well, since that opens a second stream.
+
+- **WASI 0.3**: [hear.wat](glue/hear.wat) lets the host read up to 32,768 bytes ahead into the memory of `notes.wat` and copies them to the program (`multi-memory`). The read stays pending until bytes come, so a task that gives up cancels nothing and loses nothing. A read of no bytes would be simpler, but Wasmtime 52 answers it at once, even without input.
+- **WASI 0.2**: [sync_hear.wat](glue/sync_hear.wat) subscribes to `get-stdin` in the list of `sync_poll.wat` and reads without waiting, through `sync_bytes.wat` beside connections and else through [sync_take.wat](glue/sync_take.wat).
+
+[hears.coda](../../tests/compiler/coda/graph/modules/hears.coda) waits for two bytes that way: 2,067 bytes as a component of WASI 0.3 and 2,580 of WASI 0.2.
 
 ## A handler of `wasi:http`
 

@@ -198,6 +198,10 @@ won
 
 - **The clock never goes back.** It is the one of `now`, so a change of the date moves no
   deadline.
+- **The input can come later.** [`input.read_into`](../std/next/host.md) lets the other tasks go
+  on until there are bytes, as [hears.lyr](../../tests/next/commands/hears.lyr) shows. In all
+  three profiles a read that is given up has taken nothing. The plain `read_input_into`
+  holds up all tasks.
 - **No task waits for a file.** One that asks for a file as a task on Linux does, as
   [beside.lyr](../../tests/next/commands/beside.lyr), reads all of it when it goes on, and no
   other task runs meanwhile.

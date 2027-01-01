@@ -172,7 +172,9 @@ as in a program for a processor, and `main` is polled [in rounds](suspension.md#
   cancellation calls `tcp_forget`.
 
 - A command of Preview 1 that [waits for its input](input_waits.lyr) asks `poll_oneoff`
-  for that and the clock in one call.
+  for that and the clock in one call. A component registers with `input_wait`, and its
+  rounds end in `tcp_next` too. It reads its input in one way only, so a read without
+  `async` takes the same stream there and waits for that alone.
 
 So any nesting of `join`, `race` and scopes works, with timers, connections and files
 beside each other. A file still comes as a whole in the turn of its task.
