@@ -26,7 +26,7 @@ to 65,535 bytes. The last proof passes, a false proof of the same length
 gets E38 at the final `refl`, and one extra space gives E39 at byte 65,535.
 
 The [audit and export](../../../lyren/compiler/dependent/modules.md#audit-request)
-requests check a fresh unit through an axiom near the end of a 131,071-byte
+requests check a fresh unit through an axiom near the end of a 1,048,575-byte
 payload. The report and export require the exact grant. A checked prefix,
 an extra byte and malformed counts fail. The [CLI tests](../../../lyren/build/tests/export.lyr)
 export both `menger` and `dilworth` with their imports.

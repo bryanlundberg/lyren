@@ -186,13 +186,16 @@ The report carries no authority to admit an axiom or skip a body.
 
 The driver sends `L` for an audit or `E` for an [export](export.md), then the
 decimal byte count of the joined unit, LF, that unit, one space and the
-policy. The unit, space and policy together take at most 131,071 bytes.
+policy. The unit, space and policy together take at most 1,048,575 bytes, as the
+joined unit of a check does.
 The space becomes the end marker for the source. A missing digit, LF or
 space gives E69. An oversized count or payload gives E39.
 
 Neither request accepts a checked prefix or uses the ordinary proof cache.
-Each checks every body, including opaque ones, in one arena. Longer inputs
-leave less space for records and can still reach E39 during checking.
+Each checks every body, including opaque ones, in one arena of 8 MB, and keeps all
+proofs until the end, since the ledger follows them. Longer inputs leave less space for
+records. E39 names the limit that stopped it: no space for records, a source that is too
+long, or no number left for a step of the kernel, which has about 8,000 of them.
 The driver looks up a given imported file's policy at most once per audit.
 Every invocation checks the unit again with the current permissions.
 The ledger is an invocation report, not a serialized proof or an executable

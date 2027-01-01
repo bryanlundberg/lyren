@@ -74,7 +74,7 @@ let term_under : bytes -> u32 -> u32 -> u32 -> u32 :=
 // Keep one word across recursive calls. A second word reduces the depth
 // available to long clauses. Zero means distinct. An ordinary head means
 // search the prefix, including the final label of an unscanned pair.
-// Even arena.wide fits in 22 bits. Above the repeated binder's address,
+// A quarter of an address fits in 22 bits. Above that of the repeated binder,
 // store the original input's one-based index in the high ten bits.
 // If the index does not fit, keep the ordinary head.
 let input_stride : u32 := 4194304
@@ -84,17 +84,17 @@ let {super} input_head : bytes -> u32 -> u32 :=
     | 12 -> scan_inputs b head 12
     | 46 -> scan_inputs b head 46
     | 11 when 0 < first b head -> scan_inputs b head 11
-    | _                        -> head
+    | _                        -> head / 4
 
 // Save the first conflict, but diagnose it only if checking reaches that
 // binder. Neither the table nor a reference into it survives this call.
 let scan_inputs : bytes -> u32 -> u32 -> u32 :=
   | b head kind -> match binder_count b head kind 0 with
-    | n when n < 24 -> head
+    | n when n < 24 -> head / 4
     | n -> (
       let width := 2 * n + 1;
       match arena.scratch_words b width with
-        | 0     -> head
+        | 0     -> head / 4
         | table -> (
           let (term, prior) := first_duplicate b head n table width;
           pack_duplicate b head term prior
@@ -154,8 +154,8 @@ let pack_duplicate : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b head term prior -> match term with
     | 0 -> 0
     | _ -> match input_index b head prior 1 with
-      | index when index < 1024 -> index * input_stride + term
-      | _                       -> head
+      | index when index < 1024 -> index * input_stride + term / 4
+      | _                       -> head / 4
 
 // Follow written inputs, including anonymous arrows, to the original name.
 let input_index : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -271,12 +271,12 @@ let {super} unique_input : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b head term id -> match id with
     | 0               -> 0
     | _ when head = 0 -> id
-    | _ when 0 < head / input_stride -> match head % input_stride = term with
+    | _ when 0 < head / input_stride -> match head % input_stride = term / 4 with
       | true  -> duplicate_name b id (head / input_stride) term
       | false -> id
-    | _ -> match find_name b head term id with
+    | _ -> match find_name b (head * 4) term id with
       | 0     -> id
-      | prior -> duplicate_name b id (input_index b head (first b prior) 1) term
+      | prior -> duplicate_name b id (input_index b (head * 4) (first b prior) 1) term
 
 // E33 keeps word 36 clear so mismatch never treats an offset as a type.
 // A declaration sets the high bit of word 40. Neither a source offset nor

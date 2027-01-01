@@ -120,7 +120,7 @@ let {super} nest : bytes -> u32 :=
   )
 
 // E39 has no type at 36. Record 63 preserves its detail at 40 for cli_error.
-let exhausted : bytes -> u32 -> u32 -> u32 :=
+let {super} exhausted : bytes -> u32 -> u32 -> u32 :=
   | b detail pos -> match failed b with
     | true  -> 0
     | false -> (
@@ -161,23 +161,24 @@ let {super} leave : bytes -> u32 -> u32 :=
 // Share immutable records with position, byte 2 and obligation zero.
 // Check [base, cursor) on both probes to prevent stale hits after rollback.
 let {super} shared : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b kind x y z -> match size b with
-    | 3953292 -> (
-      let h := (kind * 2654435761 + x) * 2246822519 + y * 3266489917 + z;
+  | b kind x y z -> match is_wide b with
+    | true  -> (
+      let table := data_size b;
+      let h     := (kind * 2654435761 + x) * 2246822519 + y * 3266489917 + z;
       let (index, other) := match kind with
-        | 2 -> ((h + x / 8192) % 8192, 3904136 + h / 524288 * 4)
-        | 26 when y < 1000000000 -> (h / 524288, 3904136 + h / 4 % 8192 * 4)
+        | 2 -> ((h + x / 8192) % 8192, table + h / 524288 * 4)
+        | 26 when y < 1000000000 -> (h / 524288, table + h / 4 % 8192 * 4)
         | 26 -> (h / 4 % 8192, 0)
         | 69 -> (h / 524288, 0)
         | _  -> (h % 8192, 0);
-      probe b (3904136 + index * 4) other kind x y z
+      probe b (table + index * 4) other kind x y z
     )
-    | _       -> node b kind 0 x y z
+    | false -> node b kind 0 x y z
 
 let probe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b slot other kind x y z -> (
     let p    := load32 b 20;
-    let top  := load32 b 3900016;
+    let top  := oldest b;
     let cand := load32 b slot;
     match cand - top < p - top with
       | false -> save_shared b slot p kind x y z
@@ -208,7 +209,7 @@ let shared_words : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     | _                  -> false
 
 // A scope (30) keeps its allocation round in bytes 2 and 3. Slot 52
-// advances by 2^18, leaving the tag and obligation bytes separate.
+// advances by 2^18 or 2^19, leaving the tag and obligation bytes separate.
 let {super} node : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b kind pos x y z -> (
     let p := load32 b 20;
@@ -232,8 +233,9 @@ let {super} node : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // A record can end here, a multiple of 20 bytes after the first record.
 let {super} blocks : bytes -> u32 :=
   | b -> match size b with
+    | 8049156 -> 7992584
     | 3953292 -> 3896720
-    | _       -> size b - 7416
+    | n       -> n - 7416
 
 // The last module that closed, or zero. It names the one before it, see modules.lyr.
 let {super} modules : bytes -> u32 :=
@@ -304,12 +306,40 @@ let {pub} buckets : bytes -> u32 :=
 // The byte length of the arena without its hash-consing and memo tables.
 let {super} data_size : bytes -> u32 :=
   | b -> match size b with
+    | 8049156 -> 8000000
     | 3953292 -> 3904136
-    | _       -> size b
+    | n       -> n
 
-// The room of a checker, which needs four MiB of memory. It includes the 32 KiB
-// hash-consing table and 16 KiB of memo tables.
+// The room of a checker in the editor and in tools, which needs four MiB of memory. It
+// includes the 32 KiB hash-consing table and 16 KiB of memo tables.
 let {pub} wide : u32    := 3953292
+
+// The room of lyr check with the same tables. An audit or an export keeps every proof
+// of the unit in it. A program uses one of the two sizes, so its tests of them go.
+let {pub} roomy : u32   := 8049156
+
+// Whether the arena has the tables behind its records.
+let {super} is_wide : bytes -> bool :=
+  | b -> match size b with
+    | 8049156 -> true
+    | 3953292 -> true
+    | _       -> false
+
+// The first record of the unit, for an arena with tables.
+let oldest : bytes -> u32 :=
+  | b -> match size b with
+    | 8049156 -> load32 b 7995880
+    | _       -> load32 b 3900016
+
+// How far apart the rounds in slot 52 are: more than the records that the arena holds.
+let {super} round_step : bytes -> u32 :=
+  | b -> match size b with
+    | n when n < roomy -> 262144
+    | _                -> 524288
+
+// The last round for both steps. Nobody may go on from here, since a later one could
+// wrap and name an earlier one again.
+let {super} last_round := 4294443008
 
 // Room for small tests without those tables. A checker with it repeats work.
 let {super} narrow : u32   := 964136
@@ -381,25 +411,25 @@ let {super} zero_inferred : bytes -> u32 -> bool :=
 let {super} reject_at : bytes -> u32 -> u32 -> u32 :=
   | b reason p -> reject b reason (at_pos b p)
 
-// The wide arena holds 1,024 derivation slots at 3936904 (12 bytes each),
-// 512 check slots at 3949192 (8 each) and the generation word at 3953288.
+// The wide arena holds 1,024 derivation slots at (size b - 16388) (12 bytes each),
+// 512 check slots at (size b - 4100) (8 each) and the generation word at (size b - 4).
 // Index by word address. A stride of five visits every slot in both tables.
 let {super} memo_begin : bytes -> u32 :=
-  | b -> match size b with
-    | 3953292 -> (
-      let next := load32 b 3953288 + 1;
+  | b -> match is_wide b with
+    | true  -> (
+      let next := load32 b (size b - 4) + 1;
       match true with
         | _ when load32 b 52 = 5242880 -> (
-          let _ := clear_words b 3936904 3953288;
-          store32 b 3953288 1
+          let _ := clear_words b (size b - 16388) (size b - 4);
+          store32 b (size b - 4) 1
         )
-        | _ when next < 5242880 -> store32 b 3953288 next
+        | _ when next < 5242880 -> store32 b (size b - 4) next
         | _ -> (
-          let _ := clear_words b 3936904 3953288;
-          store32 b 3953288 1
+          let _ := clear_words b (size b - 16388) (size b - 4);
+          store32 b (size b - 4) 1
         )
     )
-    | _       -> 0
+    | false -> 0
 
 // Lend the unused end of the arena to a walk that allocates no records.
 // The first allocation invalidates the table. Leave the cursor in place
@@ -453,16 +483,16 @@ let {super} relevant_scope : bytes -> u32 -> u32 -> u32 :=
     | _                           -> scope
 
 let {super} memo_derive_get : bytes -> u32 -> u32 :=
-  | b term -> match size b with
-    | 3953292 -> (
-      let slot := 3936904 + term / 4 % 1024 * 12;
+  | b term -> match is_wide b with
+    | true  -> (
+      let slot := (size b - 16388) + term / 4 % 1024 * 12;
       match load32 b (slot + 8) with
-        | _ when 0 < load32 b slot - term     -> 0
-        | stamp when stamp = load32 b 3953288 -> load32 b (slot + 4)
-        | stamp when stamp = load32 b 52      -> load32 b (slot + 4)
-        | _                                   -> 0
+        | _ when 0 < load32 b slot - term          -> 0
+        | stamp when stamp = load32 b (size b - 4) -> load32 b (slot + 4)
+        | stamp when stamp = load32 b 52           -> load32 b (slot + 4)
+        | _                                        -> 0
     )
-    | _       -> 0
+    | false -> 0
 
 // Encode type k as sort_code + k for constant k < 10^9, above all addresses.
 let {super} sort_code := 1000000000
@@ -475,7 +505,7 @@ let {super} memo_derive_save : bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let (value, stamp) := match permanent_type b res with
         | 0  -> (res, load32 b 52)
-        | ty -> (ty,  load32 b 3953288);
+        | ty -> (ty, load32 b (size b - 4));
       memo_derive_put b term value stamp
     )
 
@@ -528,30 +558,30 @@ let keeps : bytes -> u32 -> u32 -> bool :=
 
 // Whether the term lies in the permanent region of this recheck_from call.
 let in_perm : bytes -> u32 -> bool :=
-  | b term -> match size b with
-    | 3953292 -> (
+  | b term -> match is_wide b with
+    | true  -> (
       let perm := load32 b 44;
-      let top  := load32 b 3900016;
+      let top  := oldest b;
       match perm with
         | 0 -> false
         | _ -> term - top < perm - top
     )
-    | _       -> false
+    | false -> false
 
 let memo_derive_put : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b term val stamp -> match size b with
-    | 3953292 -> (
-      let slot := 3936904 + term / 4 % 1024 * 12;
+  | b term val stamp -> match is_wide b with
+    | true  -> (
+      let slot := (size b - 16388) + term / 4 % 1024 * 12;
       let _    := store32 b slot term;
       let _    := store32 b (slot + 4) val;
       store32 b (slot + 8) stamp
     )
-    | _       -> 0
+    | false -> 0
 
 let {super} memo_check : bytes -> u32 -> u32 -> bool -> bool :=
-  | b term scope save -> match size b with
-    | 3953292 -> (
-      let slot  := 3949192 + term / 4 % 512 * 8;
+  | b term scope save -> match is_wide b with
+    | true  -> (
+      let slot  := (size b - 4100) + term / 4 % 512 * 8;
       let stamp := check_stamp b scope;
       match save with
         | true  -> (
@@ -563,13 +593,13 @@ let {super} memo_check : bytes -> u32 -> u32 -> bool -> bool :=
           | true  -> load32 b (slot + 4) = stamp
           | false -> false
     )
-    | _       -> false
+    | false -> false
 
 // Closed formation uses the generation below first_round. An open pair
 // uses its scope's birth round and record index, independent of later rewinds.
 let check_stamp : bytes -> u32 -> u32 :=
   | b scope -> match scope with
-    | 0 -> load32 b 3953288
+    | 0 -> load32 b (size b - 4)
     | _ -> load32 b scope / 65536 * 262144 + scope / 20
 
 // A list or an obligation can go on with a younger record.

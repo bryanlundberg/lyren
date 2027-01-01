@@ -9,6 +9,7 @@ let env.s0.mem.(alloc, bytes, size, slice)
 let theorem_group := (
   | late_errors
   | policy_units
+  | long_units
   | export_units
   | number_units
   | residue_units
@@ -21,6 +22,7 @@ let verify_theorems : bytes -> bytes -> u32 :=
   | dir cli -> (
     let _ := run_group dir cli late_errors;
     let _ := run_group dir cli policy_units;
+    let _ := run_group dir cli long_units;
     let _ := run_group dir cli export_units;
     let _ := run_group dir cli number_units;
     let _ := run_group dir cli residue_units;
@@ -37,6 +39,7 @@ let run_group : bytes -> bytes -> theorem_group -> u32 :=
         let _ := match group with
           | late_errors   -> late_error dir cli
           | policy_units  -> policy_cases dir cli
+          | long_units    -> long_cases dir cli
           | export_units  -> export_numerals dir cli
           | number_units  -> number_cases dir cli
           | residue_units -> residue_cases dir cli
@@ -48,8 +51,8 @@ let run_group : bytes -> bytes -> theorem_group -> u32 :=
       | _ -> expect_exit pid 0 "theorems"
   )
 
-// An audit or export fits exactly when the unit, space and policy do.
-// Check a grant at the far end. The policy must never enter the source.
+// An audit or export needs the exact grant, no matter how long the unit is. The policy
+// must never enter the source.
 let policy_cases : bytes -> bytes -> u32 :=
   | dir cli -> (
     let _     := prefix_cases dir cli;
@@ -60,23 +63,34 @@ let policy_cases : bytes -> bytes -> u32 :=
     let deny  := append_bytes unit " root.no";
     let audit := "L131063\n";
     let emit  := "E131063\n";
-    let row   := "root.ok\tnat\troot.ok\t-\n";
     let proof := "lyren export 1\nnat\naxiom 1 ok\nend 2 1\n";
-    let _     := request_reply dir cli audit allow 0 row;
+    let _     := request_reply dir cli audit allow 0 granted_row;
     let _     := request_reply dir cli emit  allow 0 proof;
     let _     := request_reply dir cli audit deny  1 "E69@131058\n";
-    let _     := request_reply dir cli emit  (append_bytes unit  " ") 1 "E69@131058\n";
-    let _     := request_reply dir cli audit (append_bytes allow "x") 1 "E39@0\n";
+    let _     := request_reply dir cli emit (append_bytes unit " ") 1 "E69@131058\n";
     let _     := request_reply dir cli "K1\nE131063\n" allow 1 "E69@0\n";
     let _     := request_reply dir cli "D" unit 1 "E39@65535\n";
-    let wrong := append_bytes pad "let mismatch : 1 = 2 := refl ";
-    let error := "E38@131066 Expected (1 = 2), found (1 = 1).\n";
-    let _     := request_reply dir cli "E131070\n" wrong 1 error;
     let short := "let ok := 1 ";
     let _     := request_reply dir cli "E\n" " " 1 "E69@0\n";
     let _     := request_reply dir cli "L11\n" "let ok := 1x" 1 "E69@0\n";
     let _     := request_reply dir cli "L11x" short 1 "E69@0\n";
-    request_reply dir cli "E4294967307\n" short 1 "E39@131070\n"
+    request_reply dir cli "E4294967307\n" short 1 too_long
+  )
+
+let granted_row : bytes := "root.ok\tnat\troot.ok\t-\n"
+
+let too_long : bytes := "E39@1048575 (source exceeds 1048575 bytes).\n"
+
+// The unit, a space and the policy fit exactly. A claim at the far end is still read.
+let long_cases : bytes -> bytes -> u32 :=
+  | dir cli -> (
+    let pad   := fill_with (alloc 1048546) " " 0 1048546;
+    let allow := append_bytes pad "let ok : nat := axiom root.ok";
+    let _     := request_reply dir cli "L1048567\n" allow 0 granted_row;
+    let _     := request_reply dir cli "L1048567\n" (append_bytes allow "x") 1 too_long;
+    let wrong := append_bytes pad "let mismatch : 1 = 2 := refl ";
+    let error := "E38@1048570 Expected (1 = 2), found (1 = 1).\n";
+    request_reply dir cli "E1048574\n" wrong 1 error
   )
 
 // x and y both reduce to 7. Their proofs use different grants, and a

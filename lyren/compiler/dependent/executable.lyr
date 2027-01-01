@@ -1,9 +1,10 @@
 // Only this entry prints a rejection as a line of its own and an expanded
 // preview, so the editor and goal units that link display.lyr leave them out.
 
-// The arena of the checker needs four MiB. The budget of a program grows with its memory,
-// and the interpreter of Coda runs this tool with 13 at most.
-let env.memory := 13
+// The arena of the checker needs eight MiB. An audit and an export keep every proof of
+// the unit in it and take up to three more behind it. One size for all requests lets the
+// optimizer settle each test of it. The budget of a program grows with its memory.
+let env.memory := 15
 
 let env.core.bool.(false, true)
 let env.core.num.(u32)
@@ -29,7 +30,7 @@ let env.package.dependent.specialize.(specialize)
 // dependent, as one that imports modules is.
 let main : u32 -> u32 :=
   | _ -> (
-    let b     := alloc arena.wide;
+    let b     := alloc arena.roomy;
     let mode  := request b (read 0);
     let known := load32 b (arena.accepted b);
     match mode with
@@ -85,8 +86,6 @@ let request : bytes -> u32 -> u32 :=
 // after the source even for an empty policy.
 let joined_bytes := 1048576
 
-let policy_bytes := 131071
-
 // Require digits and LF. Check the bound before the next multiplication
 // so a long count cannot wrap to a smaller unit or prefix.
 let byte_count : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -95,7 +94,7 @@ let byte_count : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | true  -> (
       let count := n * 10 + (digit - 48);
       match count < limit with
-        | false -> arena.reject b 39 (limit - 1)
+        | false -> arena.exhausted b 6 (limit - 1)
         | true  -> match read 0 with
           | 10   -> count
           | next -> byte_count b limit reason count next
@@ -170,8 +169,8 @@ let automatic_request : bytes -> u32 -> u32 -> u32 :=
 // Write the audit ledger or the export only after that check succeeds.
 let policy_request : bytes -> u32 -> u32 -> u32 :=
   | b mode known -> (
-    let unit := byte_count b policy_bytes 69 0 (read 0);
-    let n    := read_unit b known;
+    let unit := byte_count b joined_bytes 69 0 (read 0);
+    let n    := ingest_up_to b joined_bytes 0;
     let _    := check_policy_request b unit n;
     match mode with
       | _ when failed b -> cli_error b mode
@@ -186,7 +185,7 @@ let check_policy_request : bytes -> u32 -> u32 -> u32 :=
   | b unit n -> match true with
     | _ when failed b -> 0
     | _ when 0 < load32 b (arena.accepted b) -> arena.reject b 69 0
-    | _ when policy_bytes < n                -> arena.reject b 39 0
+    | _ when joined_bytes - 1 < n            -> arena.exhausted b 6 (joined_bytes - 1)
     | _ when n < unit + 1             -> arena.reject b 69 0
     | _ when arena.source b unit = 32 -> declarations.check_with_policy b unit n
     | _                               -> arena.reject b 69 0

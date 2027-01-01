@@ -121,7 +121,8 @@ no evidence that the value is itself a type.
 Each slot holds the full term address and a stamp. Closed formation uses
 a generation below `first_round`. An open pair uses the round when its
 scope (30) was allocated plus the scope's record index. The round is a
-multiple of 2^18 and the index is smaller. A live outer scope keeps its
+multiple of 2^18 in an arena of 4 MB and of 2^19 in the one of `lyr check` with 8 MB. The
+index is smaller, since a record has 20 bytes. A live outer scope keeps its
 stamp when an inner check releases scratch. A scope rebuilt at that
 address has a new round, even if it binds the same key. A reset to the
 first round clears the tables. [Cases 236–241](../../../tests/compiler/evidence/mutations.md)
