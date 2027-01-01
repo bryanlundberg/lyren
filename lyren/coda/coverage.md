@@ -298,6 +298,8 @@ all paths from `main` and every export before `optimize`, including cleanup.
 Inlining can hide a call to the allocator. Validate the physical bounds again
 [after lowering and linking](../.x/spec/31-cost.md#validation-and-display).
 A pass must preserve the guarantee even when it changes the calls.
+The checker passes the bound of a loop on together with the contract that
+needs it. Without a contract `next_coda` asks for no count.
 
 | Quantity | How it is counted |
 | --- | --- |

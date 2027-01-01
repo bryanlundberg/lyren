@@ -436,10 +436,13 @@ Steps 1 to 6 are in [Program mode](README.md), followed by
 [program_refusals.txt](../../tests/compiler/coda/next/program_refusals.txt) or
 [refusals.txt](../../tests/compiler/coda/next/refusals.txt). The acceptance column is the aim that a step was
 given. Its tests are listed in the [suite guide](../../tests/compiler/coda/next/README.md).
+There is no step for an ownership input. The passes of section 5 find every owner
+from the tree and the marks in `M`, and [suite 93](../../tests/compiler/coda/next/entry_refusals.lyr)
+checks a partial move through them. The bounds of loops come with the
+[resource contracts](coverage.md#bounds) that read them.
 
 | Step | Adds | Acceptance | State |
 | --- | --- | --- | --- |
-| 0 | `lsp_settle` `E` input + loop-bound counts ([coverage.md](coverage.md#bounds)) | Suite 75 unchanged; reader test observes partial field move | [Suite 93](../../tests/compiler/coda/next/entry_refusals.lyr) checks partial moves through `M`. The proposed extra inputs remain open in [#8665](https://github.com/lyren-lang/lyren/issues/8665) |
 | 1 | Section 7 failures, `exit` (`send`/`stop`) | Prelude failures match generator text/status; `attempt` catches them | Done |
 | 2a | Layout + frame arrays/cells/`mut`/captures (tail recursion only) | `turn` runs 10M turns in 1 frame; Ch. 24 size/stride parity | Done. A `u24`, `u40`, `u48` or `u56` has its own bytes ([#8404](https://github.com/lyren-lang/lyren/issues/8404)) |
 | 2b | Frame recursion | Deep array recursion takes failure edge without trapping | Done as [recursion beside frames](recursion.md): the program ends with status 3. A catchable `fail stack_full` waits for its capacity and charges ([#10014](https://github.com/lyren-lang/lyren/issues/10014)) |
