@@ -9,6 +9,7 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 let env.package.graph.places
 let env.package.graph.cells
+let env.package.graph.decisions
 let env.package.graph.words
 let env.package.graph.names
 let env.package.graph.code
@@ -18,6 +19,7 @@ let env.package.graph.guest_marks
 let env.package.graph.nest
 let env.package.graph.tally
 let env.package.graph.outgoing
+let env.package.graph.shares
 let env.package.graph.starts
 let env.package.graph.imports
 let env.package.graph.extrema.(lesser)
@@ -46,41 +48,6 @@ let most_blocks      := 20
 
 // The most instructions of any kind.
 let most_code := 120
-
-// A function that needs a feature of the processor keeps its numbers in vectors. A call
-// empties every vector register, and it splits each pair of vectors that shares one. So
-// such a function may have so many times the instructions for the same weight.
-let vector_share := 8
-
-// A function that computes with floats has them in the same registers, one in each. So a
-// caller that goes on with its own floats behind the call pays for them in the same way.
-let float_share := 2
-
-// The share of a function whose code starts at a place and ends at another one.
-let share_of : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b f at stop -> match names.needs b f with
-    | 0 -> match computes b at stop with
-      | true  -> float_share
-      | false -> 1
-    | _ -> vector_share
-
-// Whether there is an operation on floats that is more than another view of their bits. One
-// that makes a float of an integer alone keeps nothing for others in those registers.
-let computes : bytes -> u32 -> u32 -> bool :=
-  | b at stop -> match at with
-    | _ when at = stop -> false
-    | _                -> computes_in b (code.after_list b at) stop
-
-let computes_in : bytes -> u32 -> u32 -> bool :=
-  | b at stop -> (
-    let next := code.after     b at;
-    let op   := code.operation b at;
-    match op with
-      | _ when next = at    -> computes b (code.after_ending b at) stop
-      | _ when op - 54 < 4  -> computes_in b next stop
-      | _ when op - 46 < 16 -> true
-      | _                   -> computes_in b next stop
-    )
 
 // The most blocks of a function that calls become a part of. The lowerers keep a list of
 // the values that each block needs, and in a large function these lists get long.
@@ -243,6 +210,7 @@ let choose_by : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :
     let _ := cells.store4 b times_here  times;
     let _ := cells.store4 b blocks_here max_blocks;
     let _ := cells.store4 b work_left   work;
+    let _ := decisions.choose b;
     let _ := mark_all b count prefer_leaves;
     let _ := outgoing.measure b needed count;
     let _ := match prefer_leaves with
@@ -316,20 +284,26 @@ let keep_in_loop : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
       | true  -> heavy
       | false -> (heavy + 3) / 4;
     match keep with
-      | false -> names.set_mark b f 0
+      | false -> drop b f decisions.copies
       | true  -> match mark with
-        | 0 -> names.set_mark b f 0
-        | _ when most_loop_blocks < mark  -> names.set_mark b f 0
-        | _ when most_loop_weight < heavy -> names.set_mark b f 0
+        | 0 -> drop b f decisions.heavy
+        | _ when most_loop_blocks < mark  -> drop b f decisions.heavy
+        | _ when most_loop_weight < heavy -> drop b f decisions.heavy
         | _ -> (
           let start := code.blocks b at + 2;
           match guest_marks.has_fast_return b start mark heavy most_cold_weight with
-            | false -> names.set_mark b f 0
+            | false -> drop b f decisions.heavy
             | true  -> (
               let _ := put (b, weights + f, loop_w);
               names.set_mark b f (mark + guest_marks.in_loops)
             )
         )
+  )
+
+let drop : bytes -> u32 -> decisions.reason -> u32 :=
+  | b f why -> (
+    let _ := decisions.drop b f why;
+    names.set_mark b f 0
   )
 
 // Add up what the calls bring and what goes with them.
@@ -384,7 +358,7 @@ let demote_above : bytes -> u32 -> u32 -> u32 :=
         | _ when get (b, weights + f) < weight + 1     -> 0
         | _ when outgoing.copies b needed f = 0        -> 0
         | _ when guest_marks.in_loops - 1 < mark       -> 0
-        | _ when cells.load b (loop_calls + 2 * f) = 0 -> names.set_mark b f 0
+        | _ when cells.load b (loop_calls + 2 * f) = 0 -> drop b f decisions.budget
         | _ -> keep_in_loop b at f (get (b, weights + f)) mark true;
       demote_above b weight (left - 1)
     )
@@ -400,7 +374,7 @@ let forget : bytes -> u32 -> u32 -> u32 :=
         | false -> 0
         | true  -> match outgoing.copies b needed f with
           | 0 -> 0
-          | _ -> names.set_mark b f 0;
+          | _ -> drop b f decisions.budget;
       forget b weight (left - 1)
     )
 
@@ -418,7 +392,7 @@ let mark_all : bytes -> u32 -> bool -> u32 :=
       let _     := put (b, weights + f, 0);
       let share := match count with
         | _ when scaled b most_blocks < count -> 1
-        | _                                   -> share_of b f (list + 2) next;
+        | _                                   -> shares.of b f (list + 2) next;
       let max_w := match prefer_leaves with
         | true  -> most_loop_weight * share
         | false -> scaled b most_ever * share;
@@ -426,7 +400,7 @@ let mark_all : bytes -> u32 -> bool -> u32 :=
         | _ when scaled b most_blocks < count -> 0
         | _ -> weigh_blocks b f share max_w (list + 2) 0 count count 0 false;
       let _ := match own with
-        | 0 -> 0
+        | 0 -> decisions.unfit b at (scaled b most_blocks)
         | _ -> (
           let work  := (next - at) / 2 + 16 * count;
           let raw_w := (own - 1) / share + 1;
@@ -584,6 +558,13 @@ let forward : bytes -> u32 -> u32 -> u32 -> way :=
 // the lower ones. A function of one block always fits. It is often the place of a table, and
 // what comes later can do little with a function that does not know such numbers.
 let {pub} function : bytes -> u32 -> u32 :=
+  | b reached -> (
+    let count := choose_calls b reached;
+    let _     := decisions.calls b reached count;
+    count
+  )
+
+let choose_calls : bytes -> u32 -> u32 :=
   | b reached -> (
     let _ := guest_marks.find_loops b reached;
     let (count, load, guests) := blocks b reached 0 0 0 0;

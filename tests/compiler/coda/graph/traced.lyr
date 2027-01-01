@@ -12,6 +12,22 @@ let traced_line : bytes -> bytes -> u32 :=
     let module := module_file dir (part line 1) (part line 2);
     let asks   := part line 3;
     let told   := expected dir "optimize" asks module |> traced dir asks module;
+    check_list line told
+  )
+
+// The same for the optimizer that says why it left something as it is, see
+// ../../../../coda/graph/decisions.md. Its list stands in front of that of the places.
+let decided_line : bytes -> bytes -> u32 :=
+  | dir line -> (
+    let module := module_file dir (part line 1) (part line 2);
+    let asks   := part line 3;
+    let plain  := expected dir "optimize" asks module;
+    let lists  := listed_by dir "decisions" 2 asks module plain;
+    check_list line (slice lists 0 (list_end lists 0))
+  )
+
+let check_list : bytes -> bytes -> u32 :=
+  | line told -> (
     match says told (part line 4) 0 0 with
       | true  -> 0
       | false -> fail (append_bytes line (append_bytes "\ngot\n" told))
@@ -20,11 +36,16 @@ let traced_line : bytes -> bytes -> u32 :=
 // Ask for the list. What comes behind it has to be the answer of the usual optimizer, and
 // a refusal comes alone. Return the list with an empty line, or the refusal.
 let traced : bytes -> bytes -> bytes -> (u32, bytes) -> bytes :=
-  | dir request module (plain, wanted) -> (
-    let status := append_bytes "wide " request |> asked dir "origins" module "";
+  | dir request module wanted -> listed_by dir "origins" 1 request module wanted
+
+// The same for a tool with so many lists, each with an empty line.
+let listed_by :
+  bytes -> bytes -> u32 -> bytes -> bytes -> (u32, bytes) -> bytes :=
+  | dir tool lists request module (plain, wanted) -> (
+    let status := append_bytes "wide " request |> asked dir tool module "";
     let answer := append_bytes dir "answer" |> load_within 4194304;
     let stop   := match status with
-      | 0 -> list_end answer 0
+      | 0 -> lists_end answer lists 0
       | _ -> 0;
     let _    := require (plain = status) (append_bytes "another end: " request);
     let rest := slice answer stop (size answer);
@@ -33,6 +54,11 @@ let traced : bytes -> bytes -> bytes -> (u32, bytes) -> bytes :=
       | 0 -> answer
       | _ -> slice answer 0 stop
   )
+
+let lists_end : bytes -> u32 -> u32 -> u32 :=
+  | text left at -> match left with
+    | 0 -> at
+    | _ -> list_end text at |> lists_end text (left - 1)
 
 // The place behind the first empty line.
 let list_end : bytes -> u32 -> u32 :=

@@ -1,0 +1,43 @@
+// How many times as many instructions a function may have for the same weight, by what it
+// computes with. embed.lyr asks for that.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.code
+
+let env.package.graph.names
+
+// A function that needs a feature of the processor keeps its numbers in vectors. A call
+// empties every vector register, and it splits each pair of vectors that shares one. So
+// such a function may have so many times the instructions for the same weight.
+let vector_share := 8
+
+// A function that computes with floats has them in the same registers, one in each. So a
+// caller that goes on with its own floats behind the call pays for them in the same way.
+let float_share := 2
+
+// The share of a function whose code starts at a place and ends at another one.
+let {pub} of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f at stop -> match names.needs b f with
+    | 0 -> match computes b at stop with
+      | true  -> float_share
+      | false -> 1
+    | _ -> vector_share
+
+// Whether there is an operation on floats that is more than another view of their bits. One
+// that makes a float of an integer alone keeps nothing for others in those registers.
+let computes : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match at with
+    | _ when at = stop -> false
+    | _                -> computes_in b (code.after_list b at) stop
+
+let computes_in : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> (
+    let next := code.after     b at;
+    let op   := code.operation b at;
+    match op with
+      | _ when next = at    -> computes b (code.after_ending b at) stop
+      | _ when op - 54 < 4  -> computes_in b next stop
+      | _ when op - 46 < 16 -> true
+      | _                   -> computes_in b next stop
+    )

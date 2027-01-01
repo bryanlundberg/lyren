@@ -56,6 +56,11 @@ in place of each line feed:
 NAME | MODULE | EDIT | REQUEST | LIST
 ```
 
+The one that says [why a pass left something as it is](../../../../coda/graph/decisions.md)
+has two lists in front of its answer. [decisions.txt](decisions.txt) has the first one for a
+[module](modules/decided.coda) with a moved product, reads and a call that must stay, and a
+function with too many copies. A tool with room for two lines says `lines 2 of 9`.
+
 ## Short records
 
 With the index limited to 512 records, run `all lanes` on

@@ -16,6 +16,10 @@ let env.package.graph.places
 
 let env.package.graph.cells
 
+let env.package.graph.comparisons
+
+let env.package.graph.decisions
+
 let env.package.graph.words
 
 let env.package.graph.homes
@@ -173,7 +177,7 @@ let hoist_header : bytes -> u32 -> u32 -> u32 :=
   | b h stamp -> (
     let found := rings.way_in b h;
     match found with
-      | 0 -> 0
+      | 0 -> 0 * decisions.loop b h decisions.entry
       | _ -> (
         let p := found - 1;
         match flow.ending b p |> code.operation b with
@@ -182,19 +186,31 @@ let hoist_header : bytes -> u32 -> u32 -> u32 :=
             let first := steady.inspect b total;
             let calls := steady_calls.function b (p, h, stamp, first) total 0;
             match steady.inspect b total with
-              | steady.calls       -> rings.let_go b total + calls
-              | steady.quiet_calls -> rings.let_go b total + calls
+              | steady.calls       -> call_stays b h total + calls
+              | steady.quiet_calls -> call_stays b h total + calls
               | steady.stable   -> (
                 let shifted := remaining.shift b p h stamp;
-                hoist_loop b p reads total calls + shifted
+                done b p true total (hoist_loop b p reads total calls) + shifted
               )
               | steady.unstable -> (
                 let shifted := remaining.shift b p h stamp;
-                hoist_loop b p wholes total calls + shifted
+                done b p false total (hoist_loop b p wholes total calls) + shifted
               )
           )
-          | _                            -> 0
+          | _                            -> 0 * decisions.loop b h decisions.entry
       )
+  )
+
+let call_stays : bytes -> u32 -> u32 -> u32 :=
+  | b h total -> (
+    let _ := decisions.loop b h decisions.caller;
+    rings.let_go b total
+  )
+
+let done : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b p reading total found -> (
+    let _ := decisions.turned b p total reading;
+    found
   )
 
 // Move whole instructions first, including fixed reads in a stable loop.
@@ -267,7 +283,7 @@ let try_hoist : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let hoist_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b p at v right room -> match cells.load b (stand.hoist_dest + 2 * v) with
-    | 0 -> match fused_test b (code.operation b at) at v with
+    | 0 -> match comparisons.is_tested b (code.operation b at) at v with
       | true  -> 0
       | false -> hoist_op b p v (cells.load b (at + 2)) (cells.load b right) room
     | _ -> 0
@@ -406,24 +422,6 @@ let small : bytes -> u32 -> u32 :=
         | 0 when cells.load4 b (at + 2) < most_factor -> cells.load4 b (at + 2)
         | _                                           -> 0
     )
-
-// Leave comparisons beside checks and switches for flag fusion.
-let fused_test : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b op at v -> match comparison op with
-    | false -> false
-    | true  -> (
-      let next := code.after     b at;
-      let kind := code.operation b next;
-      match kind with
-        | 24 -> cells.load b (next + 2) = v
-        | 31 -> cells.load b (next + 2) = v
-        | _  -> false
-    )
-
-let comparison : u32 -> bool :=
-  | op -> match op - words.first_comparison < 4 with
-    | true  -> true
-    | false -> op - 51 < 3
 
 // Reserve the whole move before appending anything. A unary instruction
 // names its one input twice, just like a square.

@@ -1,0 +1,453 @@
+// The module decisions.lyr for a tool that says in front of its answer why hoist.lyr and
+// embed.lyr leave something as it is, see decisions.md. Nothing here changes the code.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.comparisons
+
+let env.package.graph.flow
+
+let env.package.graph.guest_marks
+
+let env.package.graph.outgoing
+
+let env.package.graph.names
+
+let env.package.graph.origins
+
+let env.package.graph.places
+
+let env.package.graph.rings
+
+let env.package.graph.sink
+
+let env.package.graph.stand
+
+let env.package.graph.steady
+
+let env.package.graph.text
+
+let env.package.graph.words
+
+// Why a candidate of a pass stayed as it is, or that it did not:
+//
+//     done      it was moved, or written in place of the call
+//
+// What the pass may not do:
+//
+//     acts      it writes, traps, or calls
+//     memory    it reads, and no proof says that the same is there in each turn
+//     varies    an input of it changes in the loop
+//
+// What it could do and what would not pay:
+//
+//     tested    a comparison stands right in front of the test that reads it
+//     caller    a call stays in the loop, so each value that lives across it needs a place
+//     heavy     the function does much more than a call
+//     copies    its copies would bring too much code
+//     cold      it only pays in a loop, and this call is in none
+//
+// Where a limit is reached:
+//
+//     full      so many values have moved out of this loop
+//     blocks    the function has too many blocks
+//     budget    the module may not grow any more
+//     crowded   the caller would get too many blocks
+//
+// And forms that the pass does not know:
+//
+//     entry     no single block leads into the loop by a jump
+//     turns     the function has a loop or calls itself
+//     feature   the function needs a feature of the processor that the caller does not ask for
+let {pub} reason := (
+  | done
+  | acts
+  | memory
+  | varies
+  | tested
+  | caller
+  | heavy
+  | copies
+  | cold
+  | full
+  | blocks
+  | budget
+  | crowded
+  | entry
+  | turns
+  | feature
+)
+
+let {pub} taken := 65536
+
+// A byte for each function: why it does not take the place of a call. Behind them stand the
+// word of the pass, the function at hand, how many lines there were, how many more there
+// would be, the place of the pass in the request, and the sums.
+let first := outgoing.start - taken
+
+let word  := first + places.name_room
+
+let own   := word + 4
+
+let lines := word + 8
+
+let lost  := word + 12
+
+let turn  := word + 16
+
+// For each reason how often it came in a loop, and behind those how often for a call.
+let sums := word + 20
+
+let end  := sums + 128
+
+// Each request says at most so much. What is left is counted, and the sums have all.
+let most_lines := 20000
+
+let number_of : reason -> u32 :=
+  | why -> match why with
+    | done    -> 0
+    | acts    -> 1
+    | memory  -> 2
+    | varies  -> 3
+    | tested  -> 4
+    | caller  -> 5
+    | heavy   -> 6
+    | copies  -> 7
+    | cold    -> 8
+    | full    -> 9
+    | blocks  -> 10
+    | budget  -> 11
+    | crowded -> 12
+    | entry   -> 13
+    | turns   -> 14
+    | feature -> 15
+
+let spelled : u32 -> bytes :=
+  | n -> match n with
+    | 0  -> "done"
+    | 1  -> "stays legality acts"
+    | 2  -> "stays legality memory"
+    | 3  -> "stays legality varies"
+    | 4  -> "stays cost tested"
+    | 5  -> "stays cost caller"
+    | 6  -> "stays cost heavy"
+    | 7  -> "stays cost copies"
+    | 8  -> "stays cost cold"
+    | 9  -> "stays limit full"
+    | 10 -> "stays limit blocks"
+    | 11 -> "stays limit budget"
+    | 12 -> "stays limit crowded"
+    | 13 -> "stays shape entry"
+    | 14 -> "stays shape turns"
+    | _  -> "stays shape feature"
+
+let {pub} begin : bytes -> u32 :=
+  | b -> cells.clear b first end
+
+let {pub} enter : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b line at f -> (
+    let _ := words_to b line at 0 |> cells.store4 b turn;
+    let _ := cells.store4 b word at;
+    cells.store4 b own f
+  )
+
+// The place of a pass in the request, from 1 on. The word of the mode has none.
+let words_to : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from at n -> match from with
+    | _ when from = at -> n
+    | _ -> match get (b, from) with
+      | 32 -> words_to b (from + 1) at (n + 1)
+      | _  -> words_to b (from + 1) at n
+
+let {pub} choose : bytes -> u32 :=
+  | b -> cells.clear b first (first + places.name_room)
+
+let {pub} drop : bytes -> u32 -> reason -> u32 :=
+  | b f why -> put (b, first + f, number_of why)
+
+let {pub} unfit : bytes -> u32 -> u32 -> u32 :=
+  | b at most -> (
+    let list  := code.blocks b at;
+    let count := cells.load b list;
+    let f     := cells.load b at;
+    let why   := match most < count with
+      | true  -> blocks
+      | false -> match goes_back b f (list + 2) 0 count with
+        | true  -> turns
+        | false -> heavy;
+    drop b f why
+  )
+
+// Whether an edge leads to its own block or to one before it, or a call to the function.
+let goes_back : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b f at n count -> match n = count with
+    | true  -> false
+    | false -> (
+      let (last, own) := code.after_list b at |> ending_of b f;
+      let (way, left) := code.first_edge b last;
+      match own with
+        | true  -> true
+        | false -> match leads_back b way left n with
+          | true  -> true
+          | false -> goes_back b f (code.after_ending b last) (n + 1) count
+    )
+
+let ending_of : bytes -> u32 -> u32 -> (u32, bool) :=
+  | b f at -> (
+    let open := code.next_open b at;
+    let next := code.after     b open;
+    match code.operation b open with
+      | 21 when cells.load b (open + 2) = f -> (code.ending b next, true)
+      | 25 when next = open                 -> (open, cells.load b (open + 2) = f)
+      | _ when next = open -> (open, false)
+      | _                  -> ending_of b f next
+  )
+
+let leads_back : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b way left n -> match left with
+    | 0 -> false
+    | _ when cells.load b way < n + 1 -> true
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      leads_back b following rest n
+    )
+
+// The functions with a mark had their turn, and `count` says whether the calls go.
+let {pub} calls : bytes -> u32 -> u32 -> u32 :=
+  | b reached count -> match is_known b with
+    | false -> 0
+    | true  -> calls_from b reached 0 count
+
+let calls_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k count -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n := flow.nth b reached k;
+      let _ := guest_marks.enter b n;
+      let _ := flow.start b n
+        |> code.after_list b
+        |> calls_in b n (flow.ending b n) count;
+      calls_from b reached (k + 1) count
+    )
+
+let calls_in : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n last count at -> (
+    let open := code.next_open b at;
+    match open with
+      | _ when open = last -> 0
+      | _ -> (
+        let _ := match code.operation b open with
+          | 21 -> why_call b open count |> say_call b n open
+          | _  -> 0;
+        code.after b open |> calls_in b n last count
+      )
+  )
+
+let why_call : bytes -> u32 -> u32 -> u32 :=
+  | b open count -> (
+    let f := cells.load b (open + 2);
+    match guest_marks.regular b open f with
+      | 0 -> match names.mark b f with
+        | 0 -> get (b, first + f)
+        | mark when guest_marks.in_loops - 1 < mark -> number_of cold
+        | _ -> match names.needs b f with
+          | 0 -> number_of crowded
+          | _ -> number_of feature
+      | _ when count = 0 -> number_of budget
+      | _                -> 0
+  )
+
+// An import has no body, so no pass asks about it.
+let say_call : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n open why -> (
+    let f := cells.load b (open + 2);
+    match is_import b f why with
+      | true  -> 0
+      | false -> match starts_line b 64 n open why with
+        | false -> 0
+        | true  -> (
+          let _ := text.show " @";
+          let _ := names.print b f;
+          ends_line b open why
+        )
+  )
+
+// A function with a body that lost its mark has a reason.
+let is_import : bytes -> u32 -> u32 -> bool :=
+  | b f why -> match names.mark b f + why with
+    | 0 -> true
+    | _ -> false
+
+let {pub} loop : bytes -> u32 -> reason -> u32 :=
+  | b h why -> (
+    let at := flow.start b h |> code.after_list b;
+    match starts_line b 0 h at (number_of why) with
+      | false -> 0
+      | true  -> (
+        let _ := text.show " loop";
+        ends_line b at (number_of why)
+      )
+  )
+
+let {pub} turned : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b p total reads -> turned_from b p total reads 0
+
+let turned_from : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b p total reads k -> match k with
+    | _ when k = total -> 0
+    | _ -> (
+      let n    := rings.member b k;
+      let list := flow.start b n;
+      let v    := flow.first_value b n + cells.load b list;
+      let _    := each b (n, p) reads (code.after_list b list) (flow.ending b n) v;
+      turned_from b p total reads (k + 1)
+    )
+
+// A literal only moves with who reads it, and a charge belongs to its block.
+let each : bytes -> (u32, u32) -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | b (n, p) reads at last v -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let op := code.operation b at;
+      let _  := match op with
+        | 0 -> 0
+        | _ when words.is_charge op -> 0
+        | _ -> (
+          let why := why_stays b p reads at v;
+          match starts_line b 0 n at why with
+            | false -> 0
+            | true  -> (
+              let _ := text.show " loop ";
+              let _ := rings.member b 0 |> text.decimal;
+              ends_line b at why
+            )
+        );
+      each b (n, p) reads (code.after b at) last (v + code.defined b at)
+    )
+
+// The same questions as in hoist.lyr, behind its last round.
+let why_stays : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b p reads at v -> match code.defined b at with
+    | 0 -> number_of acts
+    | _ when sink.is_moved b v -> number_of done
+    | _ -> match steady.fixed_read b at with
+      | true  -> match reads with
+        | true  -> why_operands b p at v (at + 2)
+        | false -> number_of memory
+      | false -> match sink.movement_at b at with
+        | sink.moves_one -> why_operands b p at v (at + 2)
+        | sink.moves_two -> why_operands b p at v (at + 4)
+        | sink.stays     -> match code.width_of_load b at with
+          | 0 -> number_of acts
+          | _ -> number_of memory
+
+let why_operands : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p at v right -> (
+    let x := cells.load b (at + 2) |> sink.operand_cost b p;
+    let y := cells.load b right |> sink.operand_cost b p;
+    match true with
+      | _ when sink.max_per_loop - 1 < x + y -> number_of varies
+      | _ when comparisons.is_tested b (code.operation b at) at v -> number_of tested
+      | _                                                         -> number_of full
+  )
+
+let {pub} sees_all : bytes -> bool :=
+  | _ -> true
+
+// embed.lyr also serves `nest`, whose loops have rules of their own.
+let is_known : bytes -> bool :=
+  | b -> text.is_word b (cells.load4 b word) "nest" |> opposite
+
+let opposite : bool -> bool :=
+  | true  -> false
+  | false -> true
+
+// Count a candidate. Return whether there is room for its line, and if so write the pass,
+// its place among those of the request, the function and the place.
+let starts_line : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b kind n at why -> (
+    let sum := sums + kind + 4 * why;
+    let _   := cells.store4 b sum (cells.load4 b sum + 1);
+    match cells.load4 b lines < most_lines with
+      | false -> (
+        let _ := cells.store4 b lost (cells.load4 b lost + 1);
+        false
+      )
+      | true  -> (
+        let _ := cells.store4 b lines (cells.load4 b lines + 1);
+        let _ := cells.load4 b word |> show_word b;
+        let _ := write 32;
+        let _ := cells.load4 b turn |> text.decimal;
+        let _ := text.show " @";
+        let _ := cells.load4 b own |> names.print b;
+        let _ := write 32;
+        let _ := text.decimal n;
+        let _ := write 46;
+        let _ := flow.start b n |> code.after_list b |> index_of b at 0 |> text.decimal;
+        true
+      )
+  )
+
+let show_word : bytes -> u32 -> u32 :=
+  | b at -> match get (b, at) with
+    | 32 -> 0
+    | x  -> (
+      let _ := write x;
+      show_word b (at + 1)
+    )
+
+// The index of an instruction in its block, without the literals.
+let index_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at index from -> match from with
+    | _ when from = at -> index
+    | _ -> match code.is_literal b from with
+      | true  -> code.after b from |> index_of b at index
+      | false -> code.after b from |> index_of b at (index + 1)
+
+let ends_line : bytes -> u32 -> u32 -> u32 :=
+  | b at why -> (
+    let _ := write 32;
+    let _ := spelled why |> text.show;
+    let _ := text.show " from";
+    let _ := origins.show b at;
+    write 10
+  )
+
+// The sums, how many lines there were or how many of all, and an empty line.
+let {pub} finish : bytes -> u32 :=
+  | b -> (
+    let _    := show_sums b "sum loops " 0  0;
+    let _    := show_sums b "sum calls " 64 0;
+    let told := cells.load4 b lines;
+    let _    := text.show    "lines ";
+    let _    := text.decimal told;
+    let _    := match cells.load4 b lost with
+      | 0 -> 0
+      | n -> (
+        let _ := text.show " of ";
+        text.decimal (told + n)
+      );
+    let _ := write 10;
+    write 10
+  )
+
+let show_sums : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b what kind n -> match n with
+    | 16 -> 0
+    | _  -> (
+      let _ := match cells.load4 b (sums + kind + 4 * n) with
+        | 0   -> 0
+        | sum -> (
+          let _ := text.show what;
+          let _ := spelled n |> text.show;
+          let _ := write 32;
+          let _ := text.decimal sum;
+          write 10
+        );
+      show_sums b what kind (n + 1)
+    )
