@@ -16,6 +16,10 @@ let reads_only    := 1
 
 let reads_writes  := 2
 
+// The loan of a mut input whose call has not started, chapter 26. Other accesses may read
+// its place and none may write there. activate_loan makes it one that writes.
+let reserved := 3
+
 // An access that its pointer or loan has no permission for, one through a
 // pointer whose storage ended, and one through a pointer that a conflicting
 // access ended. The checker leaves the last two to the unsafe boundary.
@@ -349,10 +353,59 @@ let lent_argument : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         lend_part b v (read_place b v argument) permission value
       | _ when opposite (reachable v (held_at v (lent_value v value))) -> value
       | _ when permission = 0 -> lacking v lacking_loan at
-      | _ when node           -> derive_node v value value_loan permission at
-      | _ when owned_storage v value -> derive_node v value value_loan permission at
+      | _ when node           -> reserve_loan v value permission at
+      | _ when owned_storage v value -> reserve_loan v value permission at
       | _                            -> lacking v lacking_loan at
   )
+
+let reserve_loan : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v value permission at -> match permission = reads_writes with
+    | false -> derive_node v value value_loan permission at
+    | true  -> derive_node v value value_loan reserved   at
+
+// The call starts, so the loan that it reserved takes effect. That is an access that
+// writes, which ends every other loan of the place. One that another input still has is a
+// conflict, see keeps_loans.
+let activate_loans : bytes -> u32 -> u32 -> u32 :=
+  | v index at -> match run_halted v with
+    | true  -> 0
+    | false -> match index = run_binding_count v with
+      | true  -> 0
+      | false -> (
+        let _ := activate_loan v index at;
+        activate_loans v (index + 1) at
+      )
+
+let activate_loan : bytes -> u32 -> u32 -> u32 :=
+  | v index at -> (
+    let loan    := run_binding_value v index;
+    let storage := value_first  v loan;
+    let node    := value_second v loan;
+    match true with
+      | _ when opposite (loan_node v loan) -> 0
+      | _ when opposite (node_permission v loan = reserved) -> 0
+      | _ when opposite (node_lives v loan) -> broken v broken_conflict at
+      | _ -> match admits_access v node storage true at with
+        | false -> 0
+        | true  -> (
+          let made := new_node v (value_loan + reads_writes * 256) storage node at;
+          store_word v (run_binding_row index + 4) made
+        )
+  )
+
+// Whether the loans that went into a call from this binding on still hold.
+let keeps_loans : bytes -> u32 -> u32 -> u32 :=
+  | v index at -> match index = run_binding_count v with
+    | true  -> 0
+    | false -> (
+      let loan := run_binding_value v index;
+      let kept := match loan_node v loan with
+        | true  -> node_lives v loan
+        | false -> true;
+      match kept with
+        | true  -> keeps_loans v (index + 1) at
+        | false -> broken v broken_conflict at
+    )
 
 // What a part of a tuple holds. A pattern may bind the loan ref x there and derive a
 // pointer from it, which has to find the place of x. So the loan is a node as well.

@@ -43,7 +43,10 @@ This run gives `value 7`. With `let y := x;` before the write it stops as
   an access of one conflict with a pointer to the other. Lending a scalar field or
   element to a `ref` or `mut` input keeps its path, including the index evaluated once
   at the call. A `mut` loan counts as a write of the place it takes, even if the callee
-  never writes. A push, a pop and a move count as writes of the whole.
+  never writes. It is only reserved while the other arguments run, so they may read the
+  place, also through a pointer, and the write counts when the call starts
+  ([RUN.PTR.042–044](../.x/tests/evaluation/units/pointer_calls.lyr)). A push, a pop and a move
+  count as writes of the whole.
 - **Names in patterns.** `n` of `some n` is a copy with a scope of its own, by
   [chapter 26](../.x/spec/26-destruction.md). A pointer to it lasts as long as the arm, and a
   write of the option does not reach it.
