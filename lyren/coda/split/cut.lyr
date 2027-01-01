@@ -147,7 +147,7 @@ let ct_parse_decls : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | ibuf c m d at left end -> match left with
     | 0 -> at
     | _ -> (
-      let (refs, text, after) := ct_decl_fields ibuf at end m;
+      let (refs, text, after) := ct_decl_fields ibuf at end;
       let next := match after with
         | 0 -> 0
         | _ when ct_stub_flags refs -> (
@@ -168,7 +168,8 @@ let ct_parse_decls : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let r := ct_decl_row d;
       let _ := store_word c r refs;
       let _ := store_word c (r + 4) (at + 5);
-      let _ := store_word c (r + 8) text;
+      let _ := store_word c (r + 8)  m;
+      let _ := store_word c (r + 12) text;
       ct_parse_decls ibuf c m (d + 1) next (left - 1) end
     )
 
@@ -208,7 +209,7 @@ let ct_seed_decls : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 let ct_body_refs : bytes -> bytes -> u32 -> u32 :=
   | ibuf c dr -> (
-    let text := load_word c (dr + 8) / 512;
+    let text := load_word c (dr + 12);
     text + load_word ibuf (text - 4)
   )
 
@@ -245,12 +246,12 @@ let ct_gused_add : bytes -> bytes -> u32 -> u32 -> bool :=
   | ibuf c off len -> ct_name_op ibuf c ct_gused_hash 0 off len true
 
 // The global set uses tag zero. A module's private set uses its index
-// plus one. Every spelling is shorter than the 4 MiB interface buffer,
-// so its length fits below the tag and the key fits in a word.
+// plus one. Every spelling is shorter than name_room, so its length fits
+// below the tag and the key fits in a word.
 let ct_name_op :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
   | ibuf c table tag off len ins -> (
-    let key := tag * cut_ibuf_limit + len;
+    let key := tag * name_room + len;
     let h   := sp_hash ibuf off len (2166136261 + tag * 2654435761);
     // Check the usual first slot directly. Full handles collisions.
     let first := table + (h % ct_name_limit) * 8;
@@ -355,7 +356,7 @@ let ct_binding_index : bytes -> bytes -> u32 -> u32 -> u32 :=
           let tag   := match true with
             | _ when flags % 2 = 1       -> 0
             | _ when ct_stub_flags flags -> 0
-            | _                          -> load_word c (row + 8) % 512 + 1;
+            | _                          -> load_word c (row + 8) + 1;
           let head := ct_binding_bucket ibuf ct_binding_heads count (base + 4)
             (load_word ibuf base) tag;
           ct_link_binding c head (ct_binding_heads + (count + i) * 4) left
@@ -373,8 +374,8 @@ let ct_drain_keys : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let key  := load_word c pos;
       let off  := load_word c (key - 4);
       let word := load_word c key;
-      let len  := word % cut_ibuf_limit;
-      let tag  := word / cut_ibuf_limit;
+      let len  := word % name_room;
+      let tag  := word / name_room;
       let head := ct_binding_bucket ibuf ct_binding_heads count off len tag;
       let _    := ct_candidates ibuf c tid count (load_word c head) 16;
       ct_drain_keys ibuf c tid count (pos + 4)
@@ -389,7 +390,7 @@ let ct_candidates : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when left = 0 -> 0
     | _ -> (
       let i := link - 1;
-      let m := load_word c (ct_decl_row i + 8) % 512;
+      let m := load_word c (ct_decl_row i + 8);
       let _ := match true with
         | _ when m = tid -> false
         | _ when load_word c (ct_mod_row m + 40) = 0 -> false
@@ -440,7 +441,7 @@ let ct_pull_decls_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> b
         | false -> opposite (get (c, flag) = ct_private_refs);
       match skip with
         | true  -> (
-          let rest := ct_public_left c dr (step * 12) left;
+          let rest := ct_public_left c dr (step * ct_decl_size) left;
           let next := i + (left - rest) * step;
           ct_pull_decls_from ibuf c m next step rest changed
         )

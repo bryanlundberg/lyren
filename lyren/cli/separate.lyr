@@ -117,6 +117,7 @@ let sep_location : bytes -> u32 -> sep_origin :=
 let sep_collect_mods : bytes -> bytes -> (bytes, u32, u32) :=
   | files cut -> (
     let mcnt := sep_count_mods files 0 0;
+    let _    := check_modules mcnt;
     let mods := alloc (mcnt * sep_stride);
     // Parse the same parts that exceeded the joined limit. Restoring a comment
     // here could put an individual file over the limit before it exports a name.
@@ -346,7 +347,7 @@ let sep_group_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let sep_request : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | mods mcnt pkg_hdr ifaces_blob m first stop -> (
     let mark := sep_u32 mcnt;
-    let rows := sep_targets mods m stop first mark;
+    let rows := sep_targets mods m stop first [] |> in_turn [mark];
     let req  := [mark, sep_u32 (length pkg_hdr), pkg_hdr, ifaces_blob, ..rows];
     let err  := scratch_file 0;
     let run  := start_tool_onto "next_split" "B" req err;
@@ -362,14 +363,14 @@ let sep_request : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // retry that group and leave the untouched rows for the next batch.
 // The high bit is never part of a record address. A failed group will
 // not restart the same batch for every remaining target.
-let sep_targets : bytes -> u32 -> u32 -> u32 -> u32 -> [u32] :=
-  | mods m stop first mark -> match m with
-    | _ when m = stop -> [mark]
+// The rows stand from the last one to the first.
+let sep_targets : bytes -> u32 -> u32 -> u32 -> [u32] -> [u32] :=
+  | mods m stop first rows -> match m with
+    | _ when m = stop -> rows
     | _ -> (
-      let at   := m * sep_stride;
-      let rest := sep_targets mods (m + 1) stop first mark;
+      let at := m * sep_stride;
       match load_word mods (at + 16) / 2 % 2 with
-        | 1 -> rest
+        | 1 -> sep_targets mods (m + 1) stop first rows
         | _ -> (
           let _ := match m < first with
             | true  -> store_word mods (at + 24) 2147483648
@@ -379,7 +380,9 @@ let sep_targets : bytes -> u32 -> u32 -> u32 -> u32 -> [u32] :=
             | 0 -> load_word mods (at + 4)
             | _ -> literal "";
           let close := load_word mods (at + 8);
-          [sep_u32 m, sep_u32 (length close), close, sep_u32 (length src), src, ..rest]
+          let size  := sep_u32 (length close);
+          let more  := [src, sep_u32 (length src), close, size, sep_u32 m, ..rows];
+          sep_targets mods (m + 1) stop first more
         )
     )
 

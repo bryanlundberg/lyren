@@ -111,7 +111,7 @@ Extra CLI files before the entry file take precedence over import lookup (e.g.
 `N30` in [tests/next](../../tests/next/)). The last file has no header; if it uses
 `env.package` or a [scope](../elaborate/modules.md#scopes) like `{super}`, the driver
 prepends `let env.package := ...` without shifting diagnostic lines ([cli/unit.lyr](../cli/unit.lyr)).
-A command may name at most 512 files. It refuses more before it reads any.
+A command may name at most 4,096 files. It refuses more before it reads any.
 
 Pruning and limits ([cli/joined.lyr](../cli/joined.lyr), [cli/named.lyr](../cli/named.lyr)):
 - Unused typed declarations, unused import items, and comment-only lines are pruned from
@@ -127,14 +127,14 @@ Pruning and limits ([cli/joined.lyr](../cli/joined.lyr), [cli/named.lyr](../cli/
   when the group checker exhausts its [4,096 declarations](tests/separate_declarations.lyr)
   or `lsp_settle` its [steps](tests/separate_steps.lyr).
   Each file and its cut with imported interfaces must still fit, including
-  the limit of 160 closed modules per cut. The splitter and linker have 512 slots for
-  a program with up to 511 imported files. The native cache key includes
+  the limit of 160 closed modules per cut. The splitter and linker have 4,096 slots for
+  a program with up to 4,095 imported files. The native cache key includes
   the splitter, linker and retained file boundaries for multi-file units
   so a hit needs no parse. [Moving one newline](tests/separate_cache.lyr)
   across a boundary can exceed a per-file limit even when the joined
   bytes, file count and paths stay the same. The evaluator
   still requires one joined image.
-- Whole-unit cap: `3,000,000` bytes and `511` imported modules (exit `1`, no location).
+- Whole-unit cap: `3,000,000` bytes and `4,096` modules (exit `1`, no location).
 
 For separate compilation each module contributes an interface to
 `next_split`. The [extractor](../coda/split/extract.lyr) recovers linked

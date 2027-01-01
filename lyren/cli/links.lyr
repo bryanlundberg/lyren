@@ -342,8 +342,8 @@ let unmet : bytes -> u32 -> bytes -> u32 -> u32 :=
     | _ -> (
       let end := line_end lines i;
       let now := match i with
-        | _ when is_builtin_import lines i end      -> found
-        | _ when has_line known 0 lines i (end - i) -> found
+        | _ when is_builtin_import lines i end    -> found
+        | _ when has_name known lines i (end - i) -> found
         | _ when i = found -> end + 1
         | _                -> write_part lines lines i (end + 1) found;
       unmet lines (end + 1) known now
@@ -370,6 +370,73 @@ let is_s0_import : bytes -> u32 -> u32 -> bool :=
         get (lines, i) * 65536 + get (lines, i + 1) * 256 + get (lines, i + 2);
       head = 7548974
     )
+
+// The names of modules that the search of unit.lyr has met, each once. The first word
+// says where they end, and behind it stand the heads of the buckets. A name has the
+// place of the next one in its bucket, its length and its bytes.
+let name_buckets := 4096
+
+let names_first  := 4 * name_buckets + 4
+
+// A set with the lines of a text that ends in zero.
+let names_of : bytes -> bytes :=
+  | lines -> (
+    let names := alloc (names_first + 4 * size lines + 1024);
+    let _     := store_word names 0 names_first;
+    with_names names lines 0
+  )
+
+let with_names : bytes -> bytes -> u32 -> bytes :=
+  | names lines i -> match get (lines, i) with
+    | 0 -> names
+    | _ -> (
+      let end := line_end lines i;
+      let now := with_name names lines i (end - i);
+      match get (lines, end) with
+        | 0 -> now
+        | _ -> with_names now lines (end + 1)
+    )
+
+let with_name : bytes -> bytes -> u32 -> u32 -> bytes :=
+  | names text i n -> match has_name names text i n with
+    | true  -> names
+    | false -> (
+      let end  := load_word names 0;
+      let room := match end + n + 8 < size names with
+        | true  -> names
+        | false -> (
+          let more := alloc (2 * (end + n + 8));
+          let _    := write_part names more 0 end 0;
+          more
+        );
+      let head := name_head text i n;
+      let _    := store_word room end (load_word room head);
+      let _    := store_word room (end + 4) n;
+      let _    := write_part text room i (i + n) (end + 8);
+      let _    := store_word room head end;
+      let _    := store_word room 0 (end + 8 + n);
+      room
+    )
+
+let has_name : bytes -> bytes -> u32 -> u32 -> bool :=
+  | names text i n -> name_from names (load_word names (name_head text i n)) text i n
+
+let name_from : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
+  | names at text i n -> match at with
+    | 0 -> false
+    | _ -> match load_word names (at + 4) = n with
+      | false -> name_from names (load_word names at) text i n
+      | true  -> match equal_chunk names (at + 8) text i n with
+        | true  -> true
+        | false -> name_from names (load_word names at) text i n
+
+let name_head : bytes -> u32 -> u32 -> u32 :=
+  | text i n -> 4 * (name_hash text i (i + n) 0 % name_buckets) + 4
+
+let name_hash : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | text i end hash -> match i = end with
+    | true  -> hash
+    | false -> name_hash text (i + 1) end (hash * 31 + get (text, i))
 
 // Whether one of the lines from i on has the n bytes of text at place.
 let has_line : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
