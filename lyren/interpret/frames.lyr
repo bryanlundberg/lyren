@@ -266,10 +266,49 @@ let release : bytes -> bytes -> u32 -> u32 -> u32 :=
     | 0 -> release_from b v base at
     | _ -> 0
 
+// The call of these arguments does not start, so its caller still has all of them.
+let release_unstarted : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v base at -> match load_word v run_next with
+    | 0 -> release_rest b v base at
+    | _ -> 0
+
 // Drop what each owner from the top down to base still holds, in reverse
 // order of acquisition, and pop those bindings. A lent temporary has its
-// call's frame as its owner.
+// call's frame as its owner, but it ends behind the call: what moved into the
+// callee ends before it, as chapter 26 says of owners without a name.
 let release_from : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v base at -> (
+    let count := run_binding_count v;
+    let _     := match lent_over_owner v base count false with
+      | true  -> end_owners b v base count at
+      | false -> 0;
+    release_rest b v base at
+  )
+
+// Whether a temporary that the call only borrows was made behind an owner.
+let lent_over_owner : bytes -> u32 -> u32 -> bool -> bool :=
+  | v base end found -> match end = base with
+    | true  -> false
+    | false -> match run_binding_state v (end - 1) with
+      | 1 when found -> true
+      | 4            -> lent_over_owner v base (end - 1) true
+      | _            -> lent_over_owner v base (end - 1) found
+
+let end_owners : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v base end at -> match end = base with
+    | true  -> 0
+    | false -> (
+      let index := end - 1;
+      let _     := match run_binding_state v index = held_owner with
+        | false -> 0
+        | true  -> (
+          let _ := drop_value b v (run_binding_value v index) at;
+          set_held v index held_moved
+        );
+      end_owners b v base index at
+    )
+
+let release_rest : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v base at -> match run_binding_count v = base with
     | true  -> 0
     | false -> (
@@ -281,7 +320,7 @@ let release_from : bytes -> bytes -> u32 -> u32 -> u32 :=
         | _ -> 0;
       let _ := end_arenas v (held_arenas v index) at;
       let _ := put4 (v, 16, index);
-      release_from b v base at
+      release_rest b v base at
     )
 
 let plain_u32s : bytes -> u32 -> u32 -> bool :=

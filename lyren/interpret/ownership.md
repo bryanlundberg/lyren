@@ -17,7 +17,8 @@ bindings in reverse acquisition order; views never drop.
   failure types.
 - **Argument passing & temporaries.** `ref`/`mut` inputs borrow places as views; other
   inputs move. Temporaries lent to `ref`/`mut` (or enclosing a lent
-  [part](#parts-of-temporaries)) belong to and drop with the callee's frame. A lent
+  [part](#parts-of-temporaries)) belong to the callee's frame, but drop
+  behind the inputs that moved into it. A lent
   number or truth value lasts until the body around the call ends, as [Chapter
   26](../.x/spec/26-destruction.md) says, so a partial application may keep it, see
   [kept_numbers.lyr](kept_numbers.lyr). If a returned loan keeps another temporary
