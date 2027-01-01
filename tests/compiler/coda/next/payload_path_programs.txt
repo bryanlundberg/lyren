@@ -240,3 +240,129 @@ let main :=
       let z := burn 0;
       cell.get got.cells[0] * 1000 + cell.get got.cells[1] + z
     )
+
+=== payload_widest
+// Payloads of every kind in one failure. Its columns are those of the widest one, and
+// they change places on the way, since step gives two words and can raise another failure.
+let why := (
+  | slow u32
+  | fast u64
+  | never
+)
+
+let escape := (
+  | plain
+  | count  u32
+  | wide   u64
+  | pair   (u32, f32)
+  | named  str
+  | both   (u64, f64)
+  | flag   bool
+  | far    (str, u32)
+  | nested why
+  | maybe  (option u64)
+  | huge   u128
+  | last   u8
+)
+
+let stop : u32 -> u32 / fail escape :=
+  | 0  -> fail plain
+  | 1  -> fail (count 11)
+  | 2  -> fail (wide  18446744073709551615)
+  | 3  -> fail (pair (7, 1.5))
+  | 4  -> fail (named "text")
+  | 5  -> fail (both (9, 2.25))
+  | 6  -> fail (flag true)
+  | 7  -> fail (far ("far", 8))
+  | 8  -> fail (nested (fast 4294967297))
+  | 9  -> fail (nested never)
+  | 10 -> fail (maybe (some 12))
+  | 11 -> fail (maybe none)
+  | 12 -> fail (huge  340282366920938463463374607431768211455)
+  | 15 -> fail (last  255)
+  | n  -> n
+
+let step : u32 -> (u32, u64) / fail u32, fail escape :=
+  | 30 -> fail (u32 91)
+  | n  -> (
+    let x := stop n;
+    (x + 1, u64 n + 1)
+  )
+
+let shown : escape -> u64 :=
+  | plain           -> 1
+  | count n         -> 100 + u64 n
+  | wide n          -> n
+  | pair (a, b)     -> match b < 1.75 with
+    | true  -> u64 a
+    | false -> 0
+  | named s         -> u64 (str.len s)
+  | both (a, b)     -> match 2.0 < b with
+    | true  -> a
+    | false -> 0
+  | flag b          -> match b with
+    | true  -> 21
+    | false -> 20
+  | far (s, n)      -> u64 (str.len s) * 100 + u64 n
+  | nested (slow n) -> u64 n
+  | nested (fast n) -> n
+  | nested never    -> 33
+  | maybe (some n)  -> n
+  | maybe none      -> 34
+  | huge n          -> u64 (n >> 64)
+  | last n          -> u64 n
+
+let run : u32 -> u64 :=
+  | n -> match with attempt (step n) with
+    | ok (a, b)     -> u64 a * 1000 + b
+    | err (inl n)   -> u64 n
+    | err (inr why) -> shown why
+
+let main :=
+  | () -> (
+    (run 0, run 1, run 2, run 3, run 4, run 5, run 6, run 7, run 8, run 9),
+    (run 10, run 11, run 12, run 13, run 14, run 15, run 16, run 30),
+  )
+
+=== payload_widest_owners
+// The same with owners in the payloads. The one in step ends on the way.
+let escape := (
+  | plain
+  | held (box u32)
+  | owned (string, u64)
+  | wide u64
+  | many (box u64, box u32)
+  | last u32
+)
+
+let stop : u32 -> u32 / alloc, fail oom, fail escape :=
+  | 0  -> fail plain
+  | 1  -> fail (held (box 5))
+  | 2  -> fail (owned ("n ${u32 3}", 77))
+  | 3  -> fail (wide 9)
+  | 4  -> fail (many (box 6, box 7))
+  | 5  -> fail (last 8)
+  | n  -> n
+
+let step : u32 -> (u32, u64) / alloc, fail oom, fail escape :=
+  | n -> (
+    let kept := box (n + 1);
+    let x    := stop n;
+    let box k := kept;
+    (x + k, u64 n + 1)
+  )
+
+let shown : escape -> string / alloc, fail oom :=
+  | plain                 -> "plain"
+  | held (box n)          -> "held ${n}"
+  | owned (s, n)          -> "owned ${s} ${n}"
+  | wide n                -> "wide ${n}"
+  | many (box a, box b)   -> "many ${a} ${b}"
+  | last n                -> "last ${n}"
+
+let run : u32 -> string / alloc, fail oom :=
+  | n -> match with (attempt escape) (step n) with
+    | ok (a, b) -> "ok ${a} ${b}"
+    | err e     -> shown e
+
+let main := | () -> with attempt (run 0, run 1, run 2, run 3, run 4, run 5, run 6)
