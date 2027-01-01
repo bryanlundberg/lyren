@@ -120,7 +120,6 @@ See the [decision and case index](../.x/spec/39-open.md#implementation-questions
 | `cast h t`, `transport`, `ua` and `glue` in a program, `RUN.PROG.148` | Erase only checked integer reindexing. Keep computing maps explicit | [#10255](https://github.com/lyren-lang/lyren/issues/10255) |
 | Conversions to `float 16` and to `float 128` | Handle destination widths symmetrically | [#9352](https://github.com/lyren-lang/lyren/issues/9352) |
 | Rounding with a mode that the source names | Lower each rounding mode and flags | [#9353](https://github.com/lyren-lang/lyren/issues/9353) |
-| Numeral patterns at a float | Round once at the subject type and compare by IEEE equality | [#10074](https://github.com/lyren-lang/lyren/issues/10074) |
 | `decimal p s` | Keep arithmetic exact until an explicit rounding operation | [#9354](https://github.com/lyren-lang/lyren/issues/9354) |
 | `mem.reserve`, pinned places | Check layouts and carry the original release duty | [#9317](https://github.com/lyren-lang/lyren/issues/9317) |
 | `ref_cell` | Check guard lifetimes and report conflicts | [#9316](https://github.com/lyren-lang/lyren/issues/9316) |

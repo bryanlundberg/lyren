@@ -1,0 +1,92 @@
+// A numeral as a pattern of a floating type, chapter 53. It is rounded once, as an
+// expression is, and matches each value that ieee.equal says equals it. So 0.0 takes both
+// zeros, and no numeral takes a NaN.
+//
+// The numeral keeps its value as a key: a type of the format whose words are those of the
+// rounded number, without the sign of a zero. Two numerals that are equal have the same
+// key, so coverage.lyr finds the second arm taken. The marks go to that filter only if it
+// asks for them, see elaborate_unproved.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let check_float_pattern : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e numeral t -> (
+    let number := unsigned_number b numeral;
+    let width  := node_end b number - node_start b number;
+    let at     := node_start b numeral;
+    match true with
+      | _ when 4096 < width -> exhausted e limit_steps at
+      | _ when elaborate_steps e (width * width / 32 + 512) at -> (
+        let _   := clear_words b (digits_base - 4096) digits_base;
+        let _   := mark_type e numeral t;
+        let key := read_literal b e numeral number;
+        let _   := mark_type e numeral key;
+        let _   := store_word e elaborate_unproved 1;
+        close_arms e
+      )
+      | _                                                      -> 0
+  )
+
+// What read_literal found, for a numeral whose type is marked.
+let float_key : bytes -> bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 :=
+  | b e numeral words exponent -> (
+    let t    := resolve e (noted_type e numeral);
+    let at   := node_start b numeral;
+    let kind := type_kind e t;
+    match kind - type_f16 with
+      | 0 -> narrow_key b e numeral kind 256 32768      words exponent
+      | 1 -> narrow_key b e numeral kind 58  2147483648 words exponent
+      | 2 -> narrow_key b e numeral kind 59  2147483648 words exponent
+      | _ -> match node_kind b numeral = tree_prefix with
+        | true  -> wide_key e kind words exponent 1 at
+        | false -> wide_key e kind words exponent 0 at
+  )
+
+let narrow_key :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 :=
+  | b e numeral kind word sign words exponent -> (
+    let (low, high) := literal_format b numeral word words exponent;
+    let at   := node_start b numeral;
+    let zero := match word with
+      | 59 -> match low with
+        | 0 -> high % sign = 0
+        | _ -> false
+      | _  -> low % sign = 0;
+    match zero with
+      | true  -> new_type e kind 0   0    0 at
+      | false -> new_type e kind low high 0 at
+  )
+
+// Float 128 keeps 113 of the 128 bits, ties to even. Its greatest exponent is 16383, and
+// the numbers below the normal ones keep fewer bits, which nothing here counts.
+let wide_key :
+  bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | e kind words exponent sign at -> (
+    let (high, second, third, last) := words;
+    let kept := last / 32768 * 32768;
+    let lost := last - kept;
+    let up   := match true with
+      | _ when lost < 16384 -> 0
+      | _ when 16384 < lost -> 32768
+      | _                   -> last / 32768 % 2 * 32768;
+    let d := kept + up;
+    let c := third + carried d up;
+    let g := second + carried c (carried d up);
+    let a := high + carried g (carried c (carried d up));
+    // A carry out of the highest word leaves a one and zeros.
+    let power := match a with
+      | 0 -> exponent + 1
+      | _ -> exponent;
+    match true with
+      | _ when high = 0 -> new_type e kind 0 0 0 at
+      | _ when one_exponent + 16383 < power ->
+        new_type e kind 0 0 (new_type e kind 0 0 (4 + sign) at) at
+      | _ when power < one_exponent - 16382 -> unsupported e missing_pattern at
+      | _ -> new_type e kind a g (new_type e kind c d (power * 2 + sign) at) at
+  )
+
+let carried : u32 -> u32 -> u32 :=
+  | sum more -> match sum < more with
+    | true  -> 1
+    | false -> 0

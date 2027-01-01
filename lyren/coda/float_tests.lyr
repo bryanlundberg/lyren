@@ -1,0 +1,65 @@
+// A numeral as a pattern. One of a floating type matches as ieee.equal does, see
+// lyren/elaborate/float_patterns.lyr. It is a constant and no NaN, so for the formats that
+// Coda has no comparison of, its bits are enough: a zero takes both signs, and any other
+// number has one form.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let coda_test_numeral :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f head t vstart at -> match true with
+    | _ when is_tall e t           -> tall_test_numeral b e f head t vstart at
+    | _ when coda_is_multiword e t -> multiword_test_numeral b e f head t vstart at
+    | _ when coda_is_int e t   -> (
+      let lit := lower_numeral b e f head t at;
+      (emit_binary e f op_eq (ir_vlist_at f vstart) lit at, 1)
+    )
+    | _ when coda_is_quad e t  -> float_test_quad b e f head vstart at
+    | _ when coda_is_float e t -> (float_test b e f head t vstart at, 1)
+    | _                        -> (unsupported e missing_pattern (node_start b head), 0)
+
+let float_test : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f head t vstart at -> (
+    let given := ir_vlist_at f vstart;
+    match coda_is_half e t with
+      | false -> (
+        let wanted := lower_float_numeral b e f head t at;
+        match elaborate_failed e with
+          | true  -> 0
+          | false -> emit_binary e f op_feq given wanted at
+      )
+      | true  -> (
+        let (bits, _) := float_numeral_words b e f head 256 at;
+        match bits % 32768 with
+          | 0 -> (
+            let size := emit_binary e f op_and given (emit_const32 e f 32767 at) at;
+            emit_binary e f op_eq size (emit_const32 e f 0 at) at
+          )
+          | _ -> emit_binary e f op_eq given (emit_const32 e f bits at) at
+      )
+  )
+
+let float_test_quad :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f head vstart at -> (
+    let (low, second) := float_numeral_words b e f head quad_word at;
+    let third := load_word f flt_top_off;
+    let top   := load_word f (flt_top_off + 4);
+    let upper := ir_vlist_at f (vstart + 1);
+    let zero  := match true with
+      | _ when 0 < low    -> false
+      | _ when 0 < second -> false
+      | _ when 0 < third  -> false
+      | _                 -> top % 2147483648 = 0;
+    let size := match zero with
+      | false -> upper
+      | true  ->
+        emit_binary e f op_and upper (emit_const64 e f 4294967295 2147483647 at) at;
+    let high := match zero with
+      | false -> emit_const64 e f third top at
+      | true  -> emit_const64 e f 0     0   at;
+    let same := emit_binary e f op_eq (ir_vlist_at f vstart)
+      (emit_const64 e f low second at) at;
+    (emit_binary e f op_and same (emit_binary e f op_eq size high at) at, 2)
+  )

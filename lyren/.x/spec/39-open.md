@@ -113,7 +113,6 @@ separately from the cases exercised by this stage.
 | [#10015](https://github.com/lyren-lang/lyren/issues/10015) | [Providers in a program](25-placement.md#providers-in-a-program) | [Delegation and release](../tests/ownership/resources/blocks.lyr) |
 | [#10270](https://github.com/lyren-lang/lyren/issues/10270) | [Raw pointer results](35-abi.md#raw-pointer-results) | [Extents](../tests/abi/link/metadata.lyr) |
 | [#8763](https://github.com/lyren-lang/lyren/issues/8763) | [Byte order of lanes](35-abi.md#byte-order-of-lanes) | [Encoding, decoding and bounds](../tests/evaluation/lanes/memory.lyr) |
-| [#10074](https://github.com/lyren-lang/lyren/issues/10074) | [Floating numerals](53-coverage.md#floating-numerals) | [Rounding and overlap](../tests/types/matches/boundaries.lyr) |
 | [#8625](https://github.com/lyren-lang/lyren/issues/8625) | [Read-only file views](19-services.md#read-only-file-views) | [Scoped file access](../tests/effects/host/opened.lyr) |
 | [#10047](https://github.com/lyren-lang/lyren/issues/10047) | [Source correspondence](45-inspection.md#source-correspondence) | [Origins](../tests/inspection.jsonl) |
 | [#10201](https://github.com/lyren-lang/lyren/issues/10201) | [S0 filter memory](s0/README.md#filter-memory-and-module-capacity) | [Graph capacity](../../../coda/graph/README.md#graph-capacity) |

@@ -212,8 +212,7 @@ for products and sums. See [whole rows](../tests/types/matches/usefulness.lyr),
 [empty alternatives](../tests/types/matches/results.lyr). The checker
 uses the checked bound for `fin` and compares decoded text literals
 within their [structural cases](../tests/types/matches/literals.lyr).
-The [floating cases](../tests/types/matches/boundaries.lyr)
-include an executable guard. Floating patterns themselves still report
-`unsupported pattern` ([#10074](https://github.com/lyren-lang/lyren/issues/10074)).
+The [floating cases](../tests/types/matches/boundaries.lyr) run
+each row of the table above beside an equivalent guard.
 Diagnostics that list joint predecessors still require implementation
 work. A stage limitation cannot serve as evidence for a rejection.
