@@ -92,7 +92,8 @@ let placed_origins : bytes -> bytes -> u32 :=
     let _     := origin_lines files parts table 0 0 0;
     let last  := last_place files parts 0 0;
     let room  := alloc (size list + 24 * space_count list 0 0);
-    let n     := origin_rows (list, table, last) room 0 0;
+    let unit  := buffer (joined_source files);
+    let n     := origin_rows (list, table, last, unit) room 0 0;
     append (origin_files files 0) (record_bytes room 0 n)
   )
 
@@ -175,9 +176,9 @@ let origin_line : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // The lines from i on, written into room from at on.
-let origin_rows : (bytes, bytes, u32) -> bytes -> u32 -> u32 -> u32 :=
+let origin_rows : (bytes, bytes, u32, bytes) -> bytes -> u32 -> u32 -> u32 :=
   | texts room i at -> (
-    let (list, _, _) := texts;
+    let (list, _, _, _) := texts;
     match get (list, i) with
       | 0 -> at
       | _ -> (
@@ -192,11 +193,11 @@ let origin_rows : (bytes, bytes, u32) -> bytes -> u32 -> u32 -> u32 :=
 
 // The ranges behind the name, a space in front of each. A range is two offsets or the word
 // `none`, and the first one can stand behind the bytes of the code. One behind the last file has no source. Some pass of the compiler wrote it.
-let origin_row : (bytes, bytes, u32) -> bytes -> (u32, u32) -> u32 -> u32 :=
+let origin_row : (bytes, bytes, u32, bytes) -> bytes -> (u32, u32) -> u32 -> u32 :=
   | texts room (i, end) at -> match i < end with
     | false -> at
     | true  -> (
-      let (list, table, last) := texts;
+      let (list, table, last, unit) := texts;
       let stop := word_stop list (i + 1) end;
       match is_offset list (i + 1) stop with
         | false -> (
@@ -208,10 +209,25 @@ let origin_row : (bytes, bytes, u32) -> bytes -> (u32, u32) -> u32 -> u32 :=
           let to    := row_offset list (stop + 1) close 0;
           let next  := match last < to with
             | true  -> origin_copy " none" room 0 5 at
-            | false -> origin_range table room (from, to) at;
+            | false -> origin_range table room (code_start unit from to, to) at;
           origin_row texts room (close, end) next
         )
     )
+
+// Chapter 45 starts a range at the first byte of its code. That of a block starts behind
+// the parenthesis, so step over the blanks and comments there.
+let code_start : bytes -> u32 -> u32 -> u32 :=
+  | unit i end -> match i + 1 < end with
+    | false -> i
+    | true  -> match get (unit, i) with
+      | 9  -> code_start unit (i + 1) end
+      | 10 -> code_start unit (i + 1) end
+      | 13 -> code_start unit (i + 1) end
+      | 32 -> code_start unit (i + 1) end
+      | 47 -> match get (unit, i + 1) with
+        | 47 -> code_start unit (line_end unit i) end
+        | _  -> i
+      | _  -> i
 
 // The bytes of the code are one word with a line between both numbers.
 let is_offset : bytes -> u32 -> u32 -> bool :=

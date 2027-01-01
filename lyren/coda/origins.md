@@ -126,7 +126,6 @@ The two programs agree, but both offsets of the clause move by 27 bytes.
 - Version 1 has no source snapshot identity. Use the retained build inputs
   to establish it. A place without offsets cannot by itself tell a reader
   whether the target supplied a complete mapping.
-- Some block bodies include leading blanks in their spans.
 - An instance does not name its types or the calls that asked for it.
 - Only the lowerer for `x64_linux` lists the bytes of a place. On macOS a linker places the
   code, so the list there has the places without their bytes, as for a program that calls
