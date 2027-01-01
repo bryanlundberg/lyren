@@ -98,10 +98,12 @@ That changes once F2 supplies facts. The checker accepts a program that keeps a
 raw alias of a `mut` input, as in this callee:
 
 ```lyren full
-let env.core.effect.(state)
-let env.core.mem.(mut)
-let env.core.num.(u32)
-let env.core.ptr.(ptr, ptr_mut, unsafe)
+let env.core.(
+  effect.(state),
+  mem.(mut),
+  num.(u32),
+  ptr.(ptr, ptr_mut, unsafe),
+)
 
 let both : mut u32 -> ptr_mut u32 -> u32 / state, unsafe :=
   | x p -> (
