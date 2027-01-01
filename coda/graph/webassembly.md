@@ -148,11 +148,11 @@ Size optimizations double per-work cost against the [tool budget](README.md#refu
 
 | Tool | Full optimizations up to | Max accepted work |
 | --- | ---: | ---: |
-| `compile` | 650,000 | 1,600,000 |
+| `compile` | 650,000 | 1,900,000 |
 | `compile_component` | 600,000 | 780,000 |
 | `compile_wasi` | 400,000 | 520,000 |
 
-Playground's full-dialect checker has 1,250,000 work (2/3 of budget); this lowerer has 344,000.
+Playground's full-dialect checker has more than 1,600,000 work since January 2027, so `compile` asks for 15 MiB and the steps of that; this lowerer has 344,000.
 
 ## A program that stays short
 
