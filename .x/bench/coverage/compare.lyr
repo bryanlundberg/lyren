@@ -209,25 +209,41 @@ let collect_cases :
   ref plan -> ref (list (list string)) -> list case_row ->
     result (list case_row) string / alloc, diverge, fail oom, fs.read :=
   | _ nil found -> ok (list.reverse found)
-  | asked (cons (cols, rest)) found -> match cols with
-    | cons (name, cons (suite, cons (family, cons (src, cons (mem, cons (inp, _))))))
-      when ¬(text.equal (string.view name) "case")
-        ∧ wanted asked.names (string.view name) ->
-          match read_want asked.root (string.view name) with
-            | err why -> err why
-            | ok want -> (
-              let one := case_row (
-                name   := "${name}",
-                suite  := "${suite}",
-                family := "${family}",
-                source := "${src}",
-                memory := parse_u32 (string.view mem),
-                input  := "${inp}",
-                want   := want,
-              );
-              collect_cases asked rest (cons (one, found))
-            )
-    | _ -> collect_cases asked rest found
+  | asked (cons (cols, rest)) found -> match read_case asked cols with
+    | err why        -> err why
+    | ok none        -> collect_cases asked rest found
+    | ok (some case) -> collect_cases asked rest (cons (case, found))
+
+// The case of a row, or none for the heading, a short row and a case that nobody asked for.
+let read_case :
+  ref plan -> ref (list string) ->
+    result (option case_row) string / alloc, fail oom, fs.read :=
+  | asked (cons (name, cons (suite, rest)))
+    when ¬(text.equal (string.view name) "case")
+      ∧ wanted asked.names (string.view name) ->
+        match read_want asked.root (string.view name) with
+          | err why -> err why
+          | ok want -> ok (case_of name suite rest want)
+  | _ _ -> ok none
+
+let case_of :
+  ref string -> ref string -> ref (list string) -> string ->
+    option case_row / alloc, fail oom :=
+  | name suite (cons (family, cons (src, rest))) want -> match rest with
+    | cons (mem, cons (inp, _)) ->
+      some (
+        case_row (
+          name   := "${name}",
+          suite  := "${suite}",
+          family := "${family}",
+          source := "${src}",
+          memory := parse_u32 (string.view mem),
+          input  := "${inp}",
+          want   := want,
+        )
+      )
+    | _                         -> none
+  | _ _ _ _ -> none
 
 let read_want : ref string -> str -> result string string / alloc, fail oom, fs.read :=
   | root name -> match fs.read_to_string "${root}/${bench_dir}/want/${name}" with
