@@ -1,0 +1,77 @@
+// Counts of shifts that only a run tells, for wishes.lyr and spots.lyr. x86-64 takes them
+// from rcx. A value that lives on there has to wait elsewhere for each shift, so others get
+// that register last, and the count itself asks for it if the function has only one.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.arch.bank
+
+let env.package.machine.tables
+
+let env.package.machine.constants
+
+let env.package.machine.lasts
+
+// Look at an operation on two words.
+let {pub} note : bytes -> u32 -> u32 :=
+  | b at -> match bank.count_spot with
+    | 0 -> 0
+    | _ -> match is_shift b at with
+      | false -> 0
+      | true  -> (
+        let mine := cells.load b (at + 4) + 1;
+        match cells.load b tables.shift_count with
+          | 0 -> cells.store b tables.shift_count mine
+          | had when had = mine -> 0
+          | _                   -> cells.store b tables.shift_count tables.many_counts
+      )
+
+let is_shift : bytes -> u32 -> bool :=
+  | b at -> match code.operation b at - 11 < 3 with
+    | false -> false
+    | true  -> match cells.load b (at + 4) |> constants.is_known b with
+      | true  -> false
+      | false -> true
+
+// The only count of a function can stay in that register. Two would take turns there.
+let {pub} wish : bytes -> u32 :=
+  | b -> match cells.load b tables.shift_count with
+    | 0 -> 0
+    | n when n = tables.many_counts -> 0
+    | n -> cells.store b (tables.wishes + 2 * (n - 1)) bank.count_spot
+
+// Whether a shift between instruction i, at at, which defines v, and the last use of v in
+// its block takes the count from another value.
+let {pub} are_crossed : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at v i -> match at with
+    | 0 -> true
+    | _ -> (
+      let stop := cells.load4 b tables.lasts_block |> flow.ending b;
+      spans b (code.after b at) stop (i + 1) (lasts.of b v)
+    )
+
+let spans : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at stop i last -> match at < stop with
+    | false -> false
+    | true  -> match true with
+      | _ when last < i + 1  -> false
+      | _ when is_shift b at -> true
+      | _                    -> spans b (code.after b at) stop (i + 1) last
+
+// Whether shifts take their counts from a spot in this function.
+let {pub} use : bytes -> u32 -> bool :=
+  | b spot -> match bank.is_taken_by_shifts spot with
+    | false -> false
+    | true  -> 0 < cells.load b tables.shift_count
+
+// Whether the spot for counts is free in such a function.
+let {pub} is_open : bytes -> bool :=
+  | b -> match use b bank.count_spot with
+    | false -> false
+    | true  -> get (b, tables.taken + bank.count_spot) = 0

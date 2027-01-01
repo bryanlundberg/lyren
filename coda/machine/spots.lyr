@@ -25,6 +25,8 @@ let env.package.machine.tables
 let env.package.machine.pairs
 let env.package.machine.needs
 let env.package.machine.lasts
+
+let env.package.machine.counts
 let env.package.machine.wishes
 let env.package.machine.weights
 let env.package.machine.remat
@@ -266,7 +268,7 @@ let choose : bytes -> u32 -> u32 -> u32 -> u32 -> wishes.trait -> u32 :=
 // second one does the same where the two can change sides.
 let wished : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v at i kind -> (
-    let wish := wishes.of b v |> unless_contested b v at i;
+    let wish := wishes.of b v |> unless_contested b v at i |> unless_counting b v at i;
     match at * changes_first 0 with
       | 0 -> wish
       | _ when is_free b kind wish -> wish
@@ -281,6 +283,16 @@ let unless_contested : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | true  -> match get4 (b, tables.definitions + 4 * v) with
       | 0 -> 0
       | _ -> match wishes.crosses_product b at v i with
+        | true  -> 0
+        | false -> wish
+
+// The same for the register that a shift takes its count from, unless v is that count.
+let unless_counting : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v at i wish -> match counts.use b wish with
+    | false -> wish
+    | true  -> match cells.load b tables.shift_count = v + 1 with
+      | true  -> wish
+      | false -> match counts.are_crossed b at v i with
         | true  -> 0
         | false -> wish
 
@@ -604,6 +616,7 @@ let free_down : bytes -> u32 -> u32 :=
       | s -> s
     | _ when get (b, tables.taken + spot) = 1 -> free_down b (spot - 1)
     | _ when is_contested b spot              -> free_down b (spot - 1)
+    | _ when counts.use b spot                -> free_down b (spot - 1)
     | _                                       -> spot
 
 let is_contested : bytes -> u32 -> bool :=
@@ -618,9 +631,11 @@ let free_kept : bytes -> u32 -> u32 :=
     | _ when get (b, tables.taken + spot) = 1 -> free_kept b (spot + 1)
     | _                                       -> spot
 
-// The first free register that was left out, or 0.
+// The first free register that was left out, or 0. One move around a shift costs less than
+// what a product does to its two.
 let free_contested : bytes -> u32 -> u32 :=
   | b spot -> match spot with
+    | 1 when counts.is_open b                 -> bank.count_spot
     | _ when bank.last_free < spot            -> 0
     | _ when get (b, tables.taken + spot) = 1 -> free_contested b (spot + 1)
     | _ when is_contested b spot              -> spot
