@@ -72,8 +72,8 @@ export function createCard() {
     clearTimeout(timer)
     const mine = ++turn
     const key = [name, type, source].join('\0')
+    let html = ''
     if (key !== shown) {
-      let html = ''
       try {
         const { module, words } = await (parts ??= load())
         const lang = Uint8Array.of(document.documentElement.lang === 'ja' ? 1 : 0)
@@ -87,6 +87,10 @@ export function createCard() {
       }
       if (mine !== turn) return
       if (!html) return hide()
+    }
+    const bounds = rect()
+    if (!bounds) return hide()
+    if (key !== shown) {
       const fresh = !shown
       card.innerHTML = html
       card.classList.toggle('fresh', fresh)
@@ -95,7 +99,7 @@ export function createCard() {
       shown = key
     }
     describe(node)
-    place(rect())
+    place(bounds)
   }
 
   card.addEventListener('pointerenter', () => clearTimeout(timer))
