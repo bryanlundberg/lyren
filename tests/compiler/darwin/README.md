@@ -29,8 +29,8 @@ It prints a line for each suite and `Darwin suites passed.` at the end. A failed
 suite shows all its messages and the runner goes on with the others. Names behind
 the two directories select suites, such as `tables loaded`. The second directory
 must be new. The unit, the table and the object of each program stay there.
-`coda_next`, `coda_limits` and `coda_api` run only if you name them, or with the word `every`, which
-stands for all suites.
+`coda_next`, `coda_limits`, `coda_api`, `evidence`, `binders` and `theorems` run only if you
+name them, or with the word `every`, which stands for all suites.
 
 | Suite | Program | What it checks |
 | --- | --- | --- |
@@ -46,6 +46,7 @@ stands for all suites.
 | `manifest`, `native`, `linker` | [wasi_tests.lyr](../../../.x/wasi_tests.lyr) | Its offline modes: wrong configurations, failed native tests, artifacts that stay and literal arguments, and a linker of the workspace |
 | `coda_limits` | [limits.lyr](../coda/next/limits.lyr) | Suite 93 for host calls and limits |
 | `coda_next`, `coda_api` | [replay.lyr](../coda/next/replay.lyr), [replay.lyr](../coda/api/replay.lyr) | Suites 75 and 84, see [sources through Coda](#sources-through-coda) |
+| `evidence`, `binders`, `theorems` | [replay.lyr](../evidence/replay.lyr), [rows.lyr](../evidence/rows.lyr), [proofs.lyr](../evidence/proofs.lyr) | Suites 20, 35 and 92, see [the dependent checker](#the-dependent-checker) |
 
 The last suites were written for Linux, where a linker and a lowerer write a
 program. Here both write an object. So [linked.lyr](linked.lyr) stands in their
@@ -364,6 +365,19 @@ The job on a Mac runs these three weekly and on manual runs. To run them locally
 
 ```bash
 "$run/replay" "$work" "$(mktemp -d)" coda_next coda_limits coda_api
+```
+
+## The dependent checker
+
+[evidence.files](evidence.files), [binders.files](binders.files) and
+[theorems.files](theorems.files) list the sources of
+[suites 20, 35 and 92](../evidence/README.md). The same stand-ins for the compiler and the
+lowerer build the checker and the [changed evidence](../evidence/mutations.md) from
+the checkout. So a change to the kernel can be replayed here before CI runs it on Linux.
+`darwin_units.lyr` compiles these three there as well.
+
+```bash
+"$run/replay" "$work" "$(mktemp -d)" evidence binders theorems
 ```
 
 ## Programs with threads
