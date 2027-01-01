@@ -96,6 +96,7 @@ For the bootstrap compiler, go directly to the [S0 revision 7 contract](s0/).
 - [53 · Pattern coverage](53-coverage.md)
 - [54 · Refactoring without losing evidence](54-refactoring.md)
 - [55 · Laws and open goals](55-laws-and-goals.md)
+- [56 · Values behind a dictionary](56-dynamic-dispatch.md)
 - [Coda execution and validation](../../../coda/.x/spec/semantics.md)
 
 ## How to use a contract

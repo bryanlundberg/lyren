@@ -56,6 +56,48 @@ reordering, reciprocal substitution, flushing or assumption of finite
 inputs. Proofs about fast results must cover both permitted outcomes.
 Record contraction decisions for reproducibility.
 
+A `fast` format also gives up the bits of a NaN that arithmetic makes. Such a NaN
+has any sign and any fraction that is not zero. So a proof about a fast result
+covers "it is a NaN" and nothing about its word, and `bits.u64` of it can differ
+between two targets. A NaN that the program loads or builds keeps its bits, as in the
+strict formats. The type of a number or a buffer says which stores are free in this
+way. No build option, target or module can do so, and strict results never change
+([#6408](https://github.com/lyren-lang/lyren/issues/6408)).
+
+### Rounding and flags
+
+`env.std.num.rounding` names how an inexact result takes one of its two neighbors:
+`half_to_even`, `half_from_zero`, `half_to_zero`, `from_zero`, `to_zero`, `up` and
+`down`. The [decimals of the library](../../std/next/exact.md#decimals) use the same
+type. An operation that takes a mode takes it as its first input and as an ordinary
+value, so a program can choose it while it runs. A mode known at compile time
+selects one instruction sequence and leaves no test.
+
+| Path, with T a floating format | Inputs after the mode | Result |
+| --- | --- | --- |
+| `num.T.rounded.add`, `sub`, `mul`, `div` | `T`, `T` | The exact result of `x + y`, `x - y`, `x * y` or `x / y`, rounded once |
+| `num.T.rounded.sqrt`, `num.T.rounded.fma` | `T` / `T`, `T`, `T` | The same for the root and for `x * y + z` |
+| `num.T.rounded.from` | A number of any integer, rational, decimal or floating type | The number in `T`, rounded once |
+| `num.T.rounded.parse` | `ref str` | `result T problem`, as `T.parse`, with one rounding of the exact decimal |
+
+With `half_to_even` each of them equals the operation without a mode. For example,
+`f64.rounded.add down 0.1 0.2` is `0.3` and with `up` it is `0.30000000000000004`.
+The exact sum of the two words is the middle of both, and the tie goes to the even one.
+Overflow follows the mode: `to_zero` stops at the largest finite number.
+An exact sum of zero from two nonzero numbers is `-0` with `down` and `0` otherwise.
+
+`num.T.rounded.to` is for an integer `T`: it takes a mode and a number of a floating,
+rational or decimal type, rounds to a whole number and checks the range, with
+`fail out_of_range`. The four [conversions](#shifts-and-numeric-conversions) are names for
+it: `trunc` is `to_zero`, `floor` is `down`, `ceil` is `up` and `nearest` is
+`half_to_even`. Ties away from zero are `i32.rounded.to half_from_zero x`.
+
+`num.T.checked.add` and its neighbors take the same inputs as those under `rounded`
+and give `(T, flags)`, where `flags` is a product of five truths: `invalid`,
+`by_zero`, `overflow`, `underflow` and `inexact`. The first component is that of
+`rounded`. No flag outlives the call. See the
+[cases](../tests/types/arithmetic/rounding.lyr).
+
 ### Square root
 
 `env.core.arith.sqrt` is a [declared operation](17-library.md#declared-words)
@@ -99,6 +141,54 @@ scale. Reject implicit loss of precision. Check coefficient overflow
 after rounding. Do not identify fixed decimal with IEEE decimal floating
 point. The latter is outside this profile.
 
+### Working with decimals
+
+`decimal p s` has the size and alignment of the [integer](24-layout.md#fixed-integer-storage)
+`int w` with the least `w` that holds its coefficients, so `decimal 9 2` takes four bytes
+and `decimal 38 s` sixteen. Its operations stand in `env.std.num.decimal`.
+
+| Operation | Type | Result |
+| --- | --- | --- |
+| Literal | `decimal p s` where it is expected | The exact value. `12.505` is an error at `decimal 9 2`, and so is `10000000` |
+| `x + y`, `x - y` | `decimal p s` for both inputs and the result | Exact. A coefficient out of range is `fail out_of_range`, which a proof of the range removes |
+| `decimal.mul x y` | `decimal p s -> decimal q t -> decimal (p + q) (s + t)` | Exact and total. Refuse it where `p + q` exceeds 38 |
+| `decimal.round mode x` | To the `decimal q t` that is expected, `fail out_of_range` | Round once to `t` places, then check the digits |
+| `decimal.mul_rounded mode x y`, `decimal.div_rounded mode x y` | The same | The exact product or quotient, rounded once. Division also has `fail zero_divisor` |
+| `decimal.of n`, `rational x` | From an integer, `fail out_of_range` / to `rational` | Exact |
+| `decimal.round mode r` | From `rational` or a float | As above. A float that is no number is `out_of_range` |
+
+`x * y` is an error for decimals. Its result would have the scale of its inputs, so it
+would have to round, and no operator rounds a decimal unasked. The message offers
+`decimal.mul` for the exact product and `decimal.mul_rounded` for one rounding.
+
+```lyren
+let env.core.(
+  effect.(fail),
+  failure.(out_of_range),
+  num.(decimal),
+)
+let env.std.num.(
+  decimal,
+  rounding.(half_to_even),
+)
+
+let tax : decimal 9 2 -> decimal 5 4 -> decimal 9 2 / fail out_of_range :=
+  | price rate -> decimal.mul_rounded half_to_even price rate
+
+let main : () -> decimal 9 2 / fail out_of_range :=
+  | () -> tax 12.50 0.0825
+```
+
+The exact product is `1.031250`, and the result `1.03`.
+
+A decimal whose scale is only known while the program runs is the record
+`num.scaled.scaled` of a coefficient and its places. It is the present
+[library record](../../std/next/exact.md#decimals), which gives the name `decimal` to
+this type when the checker has it. Until then the record keeps its name. See the
+[cases](../tests/types/arithmetic/decimals.lyr).
+
+### Storage without requests
+
 In no_alloc admit fixed storage, compile-time materialization or a proven
 bound on all scratch and result sizes. Reject possible dynamic growth,
 including intermediate growth before rational normalization. Explicit
@@ -129,6 +219,21 @@ integer types and f64, unless the table says less:
 `u32.leading_zeros 40` is 26 and `u64.leading_zeros 40` is 58. `f64.parse` gives the
 nearest number, and the even one of two. `f64.bytes_le 1.5` is
 `[0, 0, 0, 0, 0, 0, 248, 63]`. `i8.bits (-1)` is 255 and `i8.of_bits 128` is -128. For the digits in `"${n}"` see [numbers in text](#numbers-in-text).
+
+### Types without a word of their own
+
+`f16` and `f128` are words of `env.core.num` beside `f32` and `f64`. They are
+transparent names of `float 16` and `float 128`, and `env.std.num.f16` and
+`env.std.num.f128` are modules with the same operations. So `f16 x` is an exact
+conversion and `f16.round x` rounds once.
+
+`uint w` and `int w` have one module each, `env.std.num.uint` and `env.std.num.int`,
+whose operations take the width as an implicit input. `uint.trunc x : uint 24` finds
+it in the expected type, `uint.trunc {w := 24} x` writes it, and a generic function
+passes its own. A word such as `u24` or `u128` is a transparent name of `uint w`, so
+`u24.trunc x` is `uint.trunc {w := 24} x`. The eight common widths are no exception
+and keep their modules. An operation with an array of octets exists where the width
+is a multiple of eight. See the [cases](../tests/types/arithmetic/named_formats.lyr).
 
 ## Numbers in text
 

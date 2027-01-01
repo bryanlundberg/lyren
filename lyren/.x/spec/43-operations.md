@@ -160,7 +160,7 @@ does no URL decoding.
 | [Packed sets and sequences](../../std/next/succinct.md) | provider and shape or input, then queries by shared loan | [Membership, rank, select and range laws](46-library-laws.md#packed-sets-and-sequences). Construction may fail with `oom`. Queries allocate nothing. |
 | `str.from_utf8`, `str.slice`, [`str.slice_at`](14-data.md#views-and-evidence) | bytes / indices + `ref str` (+ evidence) | `result (ref str) index` / `ref str` |
 | `str.chars`, `str.graphemes`, [`str.lines`](49-unicode.md#lines-and-their-endings), [`str.line_spans`](49-unicode.md#the-span-invariant) | `ref str` (+ `line_endings`) | `iter[char]` / `iter[ref str]` (pinned Unicode / `lf_crlf`) / `iter[line_span]` |
-| `mem.reserve`, `mem.release` | layout / `owned_block[R]`, `mut provider[R]` | `result owned_block[R] alloc_error` / `()` (provider effects) |
+| [`mem.reserve`, `mem.release`](#blocks-of-a-provider) | `layout`, `ref provider[R]` / `owned_block[R]` | `result owned_block[R] oom` / `()` (provider effects) |
 | `io.flush`, [`fs.glob`](../../std/fs/README.md#matching-names), `net.accept` | writer / `ref str, ref str` / listener | `result () io_error` / `result (list str) io_error` (`fs.read, alloc, fail oom`) / `result stream net_error` |
 | `net.url.parse`, `sync.send` | `ref str` / `A, mut sender[A]` | `net.url.url / fail net.url.problem`; `result () (A,send_error) / async, state r` |
 | `simd.load`, `simd.store` | `ref`/`mut slice[A,N]` | `lanes[A,N]` / `()` at [element alignment](35-abi.md#portable-lane-access) ([simd.bitmask and other lane ops](35-abi.md#lane-operations)) |
@@ -183,6 +183,65 @@ token has an empty name. Apply `text.trim` to both parts, drop pairs with
 two empty parts and keep every other character literally.
 `value_of : str -> ref (list (string, string)) -> option string / alloc, fail oom`
 gives the first exact match, including an empty value, or `none`.
+
+## Blocks of a provider
+
+A program that builds its own collection asks a provider for bytes. The
+[provider](25-placement.md#what-the-provider-observes) sees a layout, so a layout is a
+value, and the size can be found while the program runs:
+
+| Operation under `env.core.mem` | Type | Answer |
+| --- | --- | --- |
+| `mem.layout_of a` | `layout` | The size and alignment of one `a`, as `mem.size_of a` and `mem.align_of a` give them |
+| `mem.layout_for a n` | `result layout out_of_range` | `n` slots of `a` at their stride. An overflow ends here, before any request |
+| `mem.layout size align` | `result layout out_of_range` | Bytes without a type. The alignment has to be a power of two, and the size rounded up to it has to fit `index` |
+| `mem.reserve shape r` | `result (owned_block {r}) oom / state r` | One request to the provider `r` with exactly this layout |
+| `mem.release block` | `() / state r` | Gives the block back now |
+| `mem.slots_of a block` | `result (mut (slice (slot a))) out_of_range` | The block as places without values, by an exclusive loan. It fails if the block is too small for one `a` or aligned too weakly |
+| `mem.pointer_of block` | `ptr u8` | The address, for [raw access](23-provenance.md) under `unsafe` |
+
+* `reserve` names its provider, as `vec.empty_in r ()` does, and lends it shared, since a
+  provider changes inside. The provider of a surrounding `with alloc r` is not asked.
+* An `owned_block {r}` is an owner that moves. It keeps its origin, its layout and its
+  provider, so a drop gives the block back without another input, and `mem.release` is that
+  drop with a name. Neither destroys a payload. A block whose slots still hold values with
+  a [duty](26-destruction.md#storage-obligations) is an error at its end, as for the slots
+  of a `vec` that somebody else has filled.
+* The region in the type is the whole check that a block goes back to where it came
+  from. Two arenas have two regions, and nothing is compared while the program runs.
+* A slot that is written becomes a value by the rules of
+  [partial initialization](25-placement.md#destination-passing). Nothing reads a slot before.
+* A pinned place is a block that nobody moves, so `pin` of a loan of its slots needs no
+  other storage.
+
+```lyren
+let env.core.(
+  effect.(attempt, state),
+  failure.(oom, out_of_range),
+  mem.(arena, mem),
+  num.(u32),
+  result.(err, ok),
+)
+
+let main : () -> u32 :=
+  | () -> (
+    let r := arena 2;
+    match mem.layout_for u32 2 with
+      | err _    -> 0
+      | ok shape -> match mem.reserve shape r with
+        | err _ -> 1
+        | ok b  -> (
+          let full := mem.reserve (mem.layout_of u32) r;
+          mem.release b;
+          match full with
+            | ok _  -> 2
+            | err _ -> 3
+        )
+  )
+```
+
+The arena has two slots, the first block takes both, and the result is 3. See the
+[cases](../tests/ownership/resources/blocks.lyr).
 
 ## Collection storage
 

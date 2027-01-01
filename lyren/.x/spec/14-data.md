@@ -102,6 +102,25 @@ Hole-free literals (including empty, raw, multiline) default to `ref str` over i
 
 Evaluate holes once left to right, retaining rendered data, then check full UTF-8 byte length without wraparound and request one byte-aligned allocation (empty results make no allocation request and still move as owners; overflow/refusal raises `fail oom`). Apply [partial initialization](25-placement.md#destination-passing), publishing only on success (failed args never invoke consumers or write prefixes, while earlier hole effects stand; fusion preserves provider requests/refusals; see [`construction.lyr`](../tests/ownership/text/construction.lyr)). Logging, patterns, comparisons, and hole rendering read owners by shared loan (explicit consuming calls inside holes still consume; value moves follow [copying](21-resources.md#copying)).
 
+An owned text ends with the provider that served it, as a [box](21-resources.md#placement-and-costs) does. That holds for an interpolated literal, for `str.of` and for every other operation that makes one, since each asks the nearest provider for its bytes. An arena can then keep the bytes itself and give all of them back at once. So reject a text that may leave `with alloc r`, in a result, a failure or a place that lives longer. A use that only reads the text stays inside, as `println "${n}"` and `str.len "${n}"` do. Build a text that has to leave under the provider that is to own it:
+
+```lyren
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, arena),
+  num.(u32),
+  text.(str),
+)
+
+let label : u32 -> str / alloc, fail oom :=
+  | n -> (
+    let size := with alloc (arena 64)
+      str.len "${n}";
+    "${n} has ${size} digits"
+  )
+```
+
 ### Reusing a text prefix
 
 In `"${out}!"`, even at `out`'s last use, the [provider request](25-placement.md#what-the-provider-observes) covers the full result (appending `"a"`, `"é"`, `"!"` requests `1`, `3`, `4` bytes in order; a refusing arena must observe request 3 and deliver `fail oom` on every target including [Wasm](https://github.com/lyren-lang/lyren/issues/7542), never succeeding or trapping via spare space).

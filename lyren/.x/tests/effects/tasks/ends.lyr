@@ -1,0 +1,73 @@
+// EFF.TASK - 51, Typed channels: what try_recv, a second sender and the end of a
+// sender give.
+
+// A sender that lives on can still fill the channel. Without one nothing can.
+let empty_or_closed := (
+  id := "EFF.TASK.864",
+  source := raw """
+    let env.std.channel
+
+    let main :=
+      | () -> with attempt
+        let (tx, rx) := channel.new 1
+        let to   := mut tx
+        let from := mut rx
+        let a    := channel.try_recv from
+        let b    := channel.try_send (u32 3) to
+        let c    := channel.try_recv from
+        drop to
+        (a, b, c, channel.try_recv from)
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    value := "ok (err empty, ok (), ok 3, err closed)",
+    native := pending,
+  ),
+)
+
+// The channel closes with the last sender.
+let second_sender := (
+  id := "EFF.TASK.865",
+  source := raw """
+    let env.std.channel
+
+    let main :=
+      | () -> with attempt
+        let (tx, rx) := channel.new 2
+        let other := mut (channel.clone tx)
+        let from  := mut rx
+        drop tx
+        let a := channel.try_recv from
+        let _ := channel.try_send (u32 4) other
+        drop other
+        (a, channel.try_recv from, channel.try_recv from)
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    value := "ok (err empty, ok 4, err closed)",
+    native := pending,
+  ),
+)
+
+// A receiver that closes could not discharge the duty.
+let linear_item := (
+  id := "EFF.TASK.866",
+  source := raw """
+    let env.std.channel
+
+    let main : () -> u32 / alloc, fail oom, state :=
+      | () -> (
+        let (tx, rx) := channel.new {a := linear u32} 1;
+        1
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := unused_linear,
+    at := (line := 5, text := "channel.new"),
+    message := "A receiver that closes cannot use the items up.",
+  ),
+)

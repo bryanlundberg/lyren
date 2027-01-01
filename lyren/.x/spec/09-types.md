@@ -35,7 +35,7 @@ Type parameters, functions over types, associated types and type families use or
 
 A property packages operations and, where applicable, laws. Resolve an explicit argument first, then a unique locally supplied implicit, then the default designated by the defining type. Report ties within the selected tier. Merely importing another dictionary cannot replace a default. A foreign property for a foreign type can have a named local implementation. [Deriving](40-reflection.md#derived-functions) several capabilities introduces only the requested capabilities and their justified consequences. Check generated definitions like ordinary source. See [#72](https://github.com/lyren-lang/lyren/issues/72).
 
-Specialize known dictionaries and remove unused evidence. Preserve methods that actually execute. Erase no observable data simply because it was inferred. Runtime heterogeneous dispatch is an explicit representation such as `dyn draw`, with its own calling and storage costs.
+Specialize known dictionaries and remove unused evidence. Preserve methods that actually execute. Erase no observable data simply because it was inferred. Runtime heterogeneous dispatch is an explicit representation such as `dyn draw`, with its own [calling and storage costs](56-dynamic-dispatch.md).
 
 ## Levels and dependent terms
 

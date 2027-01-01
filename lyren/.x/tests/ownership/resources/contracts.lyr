@@ -1,0 +1,86 @@
+// MEM.RES - 31, Writing a contract: cost is a function of the inputs of its subject.
+// What it leaves out is unknown.
+
+// One push asks its provider once at most.
+let one_request := (
+  id := "MEM.RES.065",
+  source := raw """
+    let fill : mut (vec u32) -> u32 -> u32 / alloc, state :=
+      | xs n -> match vec.push n xs with
+        | ok _  -> 1
+        | err _ -> 0
+
+    let fill_contract := (
+      subject := fill,
+      cost    :=
+        | _ _ -> (requests := 1,),
+    )
+    """,
+  check := (status := pending, verdict := accept),
+)
+
+// The push can ask, so 0 is no bound.
+let no_request := (
+  id := "MEM.RES.066",
+  source := raw """
+    let fill : mut (vec u32) -> u32 -> u32 / alloc, state :=
+      | xs n -> match vec.push n xs with
+        | ok _  -> 1
+        | err _ -> 0
+
+    let fill_contract := (
+      subject := fill,
+      cost    :=
+        | _ _ -> (requests := 0,),
+    )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := missing_evidence,
+    at := (line := 9, text := "requests := 0"),
+    message := "vec.push may ask the provider once.",
+  ),
+)
+
+// The bound names an input, and the recursion repeats the step n times.
+let request_for_each := (
+  id := "MEM.RES.067",
+  source := raw """
+    let fills : mut (vec u32) -> u32 -> () / alloc, state :=
+      | _ 0  -> ()
+      | xs n -> (
+        let _ := vec.push n xs;
+        fills xs (n - 1)
+      )
+
+    let fills_contract := (
+      subject := fills,
+      cost    :=
+        | _ n -> (requests := n,),
+    )
+    """,
+  check := (status := pending, verdict := accept),
+)
+
+// Without a contract a callback may ask any number of times.
+let unknown_callback := (
+  id := "MEM.RES.068",
+  source := raw """
+    let twice : (u32 -> u32 / e) -> u32 -> u32 / e :=
+      | f x -> f (f x)
+
+    let twice_contract := (
+      subject := twice,
+      cost    :=
+        | f x -> (requests := 0,),
+    )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := missing_evidence,
+    at := (line := 7, text := "requests := 0"),
+    message := "The requests of f are unknown. Write 2 * (cost f x).requests.",
+  ),
+)

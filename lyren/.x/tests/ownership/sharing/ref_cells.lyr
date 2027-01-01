@@ -1,0 +1,113 @@
+// MEM.SHARE - 21, Counted owners and synchronization: a ref_cell counts its loans
+// while the program runs and answers a conflict at once.
+
+// Shared loans overlap.
+let two_readers := (
+  id := "MEM.SHARE.661",
+  source := raw """
+    let env.std.ref_cell
+
+    let main : () -> u32 / state :=
+      | () -> (
+        let c := ref_cell.new (u32 1);
+        match (ref_cell.try_read c, ref_cell.try_read c) with
+          | (ok a, ok b) -> ref_cell.get a + ref_cell.get b
+          | _            -> 9
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    value := "2",
+    native := pending,
+  ),
+)
+
+// An exclusive loan is refused beside a shared one, and one behind it is not.
+let reader_beside_writer := (
+  id := "MEM.SHARE.662",
+  source := raw """
+    let env.std.ref_cell
+
+    let busy : ref (ref_cell u32) -> bool / state :=
+      | c -> match ref_cell.try_write c with
+        | ok _  -> false
+        | err _ -> true
+
+    let main : () -> (bool, bool) / state :=
+      | () -> (
+        let c    := ref_cell.new (u32 1);
+        let held := match ref_cell.try_read c with
+          | ok a  -> (
+            let found := busy c;
+            drop a;
+            found
+          )
+          | err _ -> false;
+        (held, busy c)
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    value := "(true, false)",
+    native := pending,
+  ),
+)
+
+// Another task of the worker could meet the loan.
+let guard_over_wait := (
+  id := "MEM.SHARE.663",
+  source := raw """
+    let env.std.ref_cell
+
+    let give_turn : () -> () / async
+
+    let main : () -> u32 / state, async :=
+      | () -> (
+        let c := ref_cell.new (u32 1);
+        match ref_cell.try_read c with
+          | ok a  -> (
+            give_turn ();
+            ref_cell.get a
+          )
+          | err _ -> 0
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := guard_suspension,
+    at := (line := 10, text := "give_turn ();"),
+    message := "a still holds a loan of c here.",
+  ),
+)
+
+// A ref_cell is never sync, so no task may have a loan of it.
+let cell_to_task := (
+  id := "MEM.SHARE.664",
+  source := raw """
+    let env.std.ref_cell
+
+    let main : () -> u32 / state, async :=
+      | () -> (
+        let c := ref_cell.new (u32 1);
+        with scope 2
+          let job := spawn (
+            future (
+              match ref_cell.try_read c with
+                | ok a  -> ref_cell.get a
+                | err _ -> 0
+            )
+          )
+          job.await
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := missing_sync,
+    at := (line := 9, text := "ref_cell.try_read c"),
+    message := "A loan of c cannot cross to a task.",
+  ),
+)

@@ -1,0 +1,106 @@
+// EFF.TASK - 29, What tasks share with their surroundings: a turn is atomic for all
+// that a task reaches without an operation made for sharing.
+
+// Each task writes two entries in one turn, so none of the other task comes between.
+let whole_turns := (
+  id := "EFF.TASK.860",
+  source := raw """
+    let tell : string -> string -> () / log :=
+      | a b -> (
+        log a;
+        log b
+      )
+
+    let main : () -> () / log, async :=
+      | () -> with scope 2
+        let a := spawn (future (tell "a1" "a2"))
+        a.await
+        let b := spawn (future (tell "b1" "b2"))
+        b.await
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    trace := ("a1", "a2", "b1", "b2"),
+    native := pending,
+  ),
+)
+
+// The handler stands around the scope, so both tasks run on its worker and no update
+// is lost.
+let one_state := (
+  id := "EFF.TASK.861",
+  source := raw """
+    let next : () -> u32 / next
+
+    let keep : u32 -> (() -> a / (next, e)) -> a / e :=
+      | s (next () k) -> k (s + 1) s
+      | _ x           -> x
+
+    let two : () -> u32 / next :=
+      | () -> next () * 10 + next ()
+
+    let main : () -> (u32, u32) / async :=
+      | () -> with keep 1
+        with scope 2
+          let a := spawn (future (two ()))
+          let b := spawn (future (two ()))
+          (a.await, b.await)
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    value := "(12, 34)",
+    native := pending,
+  ),
+)
+
+// A handler inside of each task gives each one a state.
+let own_state := (
+  id := "EFF.TASK.862",
+  source := raw """
+    let next : () -> u32 / next
+
+    let keep : u32 -> (() -> a / (next, e)) -> a / e :=
+      | s (next () k) -> k (s + 1) s
+      | _ x           -> x
+
+    let two : () -> u32 / next :=
+      | () -> next () * 10 + next ()
+
+    let main : () -> (u32, u32) / async :=
+      | () -> with scope 2
+        let a := spawn (future (with (keep 1) (two ())))
+        let b := spawn (future (with (keep 5) (two ())))
+        (a.await, b.await)
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    value := "(12, 56)",
+    native := pending,
+  ),
+)
+
+// A failure reaches the scope from any worker, and its task does not run again.
+let crossing_failure := (
+  id := "EFF.TASK.863",
+  source := raw """
+    let main : () -> result u32 u8 / log, async :=
+      | () -> with attempt
+        with scope 2
+          let a := spawn (
+            future (
+              log "once";
+              fail (u8 7)
+            )
+          )
+          a.await
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    trace := ("once",),
+    native := pending,
+  ),
+)

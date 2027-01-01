@@ -167,8 +167,45 @@ let main :=
   it, under the [memory model](22-memory.md). A wake alone orders no accesses.
 * A worker that goes to sleep announces it, then looks for messages once more
   and only then waits. A message that comes in between ends the wait.
+* A failure leaves a task as its result does. The terminal report carries the payload
+  to the scope, so what has to cross is the payload of each failure in the row of the
+  task. A `fail oom` holds nothing and crosses always. No task runs a second time
+  because it failed.
 * A move between heaps may copy the bytes of the value. It runs no destructor and
   leaves one owner. Keep the place of a value whose address someone may observe.
+
+### What tasks share with their surroundings
+
+A turn of a task is what it does between two suspensions. A turn is atomic for
+everything that the task reaches without an operation made for sharing. So
+`put (get () + 1)` in two tasks loses no update, whatever `n` is. The
+operations made for sharing are those of [atomics](22-memory.md), locks and
+channels, and requests to a provider. They divide a turn into steps. The
+permitted outcomes of a program are the interleavings of these steps. A number
+of workers chooses among them and adds none.
+
+**Output.** The entries that a task writes in one turn stand together, in the
+order of the task. A worker collects them and appends them at the end of the
+turn, before a step that another task may observe and before the program ends
+or fails. So an entry that one task writes before it stores to an atomic cell
+stands before every entry of a task that has read that value. No task waits for
+another one to write. With `tell "a1" "a2"` and `tell "b1" "b2"` in two
+tasks the output has `a1 a2 b1 b2` or `b1 b2 a1 a2`, also on two workers.
+
+**Handlers around the scope.** A clause runs on the worker of its handler,
+where its state lives. A task whose row still has an entry that a handler around
+the scope answers runs on that worker, for every `n`. `spawn` accepts it, since
+nothing crosses. The row of a task therefore tells whether it can leave. Two
+handlers bind no task:
+
+| Handler around the scope | Why its tasks can leave |
+| --- | --- |
+| One whose clauses give `k` the inputs that they got, such as `reader.give` | There is no state to keep together. Its captures have to be `sync`, and the worker of the task answers |
+| A provider, as in `with alloc r` | A request is one atomic step of the provider. It counts exactly what one worker would count for the same order of requests |
+
+Put a handler inside of the task to give each task a state of its own, or
+share a [lock](21-resources.md#counted-owners-and-synchronization) to keep one.
+See the [cases](../tests/effects/tasks/around.lyr).
 
 ## Host requests
 

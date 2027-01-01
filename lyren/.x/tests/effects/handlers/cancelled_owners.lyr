@@ -1,0 +1,105 @@
+// EFF.HANDLE - 28, Cancelled clauses: a clause that may be cancelled can give its
+// handler back what it got.
+
+// Behind the first step nothing is left to give back.
+let spent_before_wait := (
+  id := "EFF.HANDLE.949",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let spend : option (box u32) -> u32 :=
+      | some (box n) -> n
+      | none         -> 0
+
+    let keep :
+      option (box u32) -> (() -> a / (ask, e)) -> (a, option (box u32)) / async, e :=
+      | s (ask n k) -> (
+        let m := spend s;
+        give_turn ();
+        k none (n + m)
+      )
+      | s x -> (x, s)
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 13, text := "give_turn ();"),
+    message := "A cancelled clause cannot give s back. Call spend behind this wait.",
+  ),
+)
+
+// The race can cancel the clause only while it waits, and the box is whole then.
+let spent_behind_wait := (
+  id := "EFF.HANDLE.950",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let spend : option (box u32) -> u32 :=
+      | some (box n) -> n
+      | none         -> 0
+
+    let keep :
+      option (box u32) -> (() -> a / (ask, e)) -> (a, option (box u32)) / async, e :=
+      | s (ask n k) -> (
+        give_turn ();
+        let m := spend s;
+        k none (n + m)
+      )
+      | s x -> (x, s)
+
+    let main : () -> (u32, u32) / async, alloc, fail oom :=
+      | () -> (
+        let (n, b) := with keep (some (box (u32 3)))
+          (race (future (ask 4), future (u32 6))).await;
+        (n, spend b)
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    value := "(6, 3)",
+    native := pending,
+  ),
+)
+
+// Another name does not use the owner up.
+let held_over_wait := (
+  id := "EFF.HANDLE.951",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let ask : u32 -> u32 / ask
+
+    let spend : option (box u32) -> u32 :=
+      | some (box n) -> n
+      | none         -> 0
+
+    let keep :
+      option (box u32) -> (() -> a / (ask, e)) -> (a, option (box u32)) / async, e :=
+      | s (ask n k) -> (
+        let held := (s, n);
+        give_turn ();
+        let (t, m) := held;
+        k t m
+      )
+      | s x -> (x, s)
+
+    let main : () -> (u32, u32) / async, alloc, fail oom :=
+      | () -> (
+        let (n, b) := with keep (some (box (u32 3)))
+          (race (future (ask 4), future (u32 6))).await;
+        (n, spend b)
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    value := "(6, 3)",
+    native := pending,
+  ),
+)

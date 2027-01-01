@@ -13,12 +13,13 @@ work in the open issues. See the [cases](../tests/README.md).
 
 ## Decisions still needed
 
-[NaN bits in fast arithmetic](https://github.com/lyren-lang/lyren/issues/6408)
-remain a measurement question. First measure [unobserved private stores](../../../coda/.x/spec/optimization.md#observing-a-stored-nan)
-under the existing contract. Consider only an explicit `fast` type for any
-remaining cost. No module switch, target default or build flag may change
-strict results. The [current fast permission](15-numeric.md#floating-semantics)
-covers contraction only.
+None of the questions of this page waits for a decision today. A new one starts as an
+issue with the smallest pair of programs that distinguishes the choices.
+
+[NaN bits in fast arithmetic](15-numeric.md#floating-semantics) belong to the `fast`
+types alone ([#6408](https://github.com/lyren-lang/lyren/issues/6408)). Measure
+[unobserved private stores](../../../coda/.x/spec/optimization.md#observing-a-stored-nan)
+first, which needs no word from the program.
 
 ## Implementation questions
 
@@ -136,6 +137,19 @@ separately from the cases exercised by this stage.
 | [#3582](https://github.com/lyren-lang/lyren/issues/3582) | [Recursive suspension](28-computation.md#recursive-suspension) and [scope requirements](29-concurrency.md#scope-requirements) | [Retention](../tests/effects/tasks/retention.lyr) |
 | [#3567](https://github.com/lyren-lang/lyren/issues/3567) [#3598](https://github.com/lyren-lang/lyren/issues/3598) | [Backing storage](25-placement.md#backing-storage) and [provider observations](25-placement.md#what-the-provider-observes) | [Backing cases](../tests/evaluation/units/backing.lyr) |
 | [#3566](https://github.com/lyren-lang/lyren/issues/3566) | [Construction effects](14-data.md#literal-ownership) | [Owned text](../tests/ownership/text/construction.lyr) |
+| [#9318](https://github.com/lyren-lang/lyren/issues/9318) [#9428](https://github.com/lyren-lang/lyren/issues/9428) | [Values behind a dictionary](56-dynamic-dispatch.md) | [Packages](../tests/types/layout/packages.lyr) |
+| [#9316](https://github.com/lyren-lang/lyren/issues/9316) | [Counted loans of a cell](21-resources.md#counted-owners-and-synchronization) | [Guards](../tests/ownership/sharing/ref_cells.lyr) |
+| [#9317](https://github.com/lyren-lang/lyren/issues/9317) | [Blocks of a provider](43-operations.md#blocks-of-a-provider) | [Blocks](../tests/ownership/resources/blocks.lyr) |
+| [#9352](https://github.com/lyren-lang/lyren/issues/9352) | [Types without a word of their own](15-numeric.md#types-without-a-word-of-their-own) | [Formats and widths](../tests/types/arithmetic/named_formats.lyr) |
+| [#9353](https://github.com/lyren-lang/lyren/issues/9353) | [Rounding and flags](15-numeric.md#rounding-and-flags) | [Modes](../tests/types/arithmetic/rounding.lyr) |
+| [#9354](https://github.com/lyren-lang/lyren/issues/9354) | [Working with decimals](15-numeric.md#working-with-decimals) | [Decimals](../tests/types/arithmetic/decimals.lyr) |
+| [#9355](https://github.com/lyren-lang/lyren/issues/9355) | [Writing a contract](31-cost.md#writing-a-contract) | [Contracts](../tests/ownership/resources/contracts.lyr) |
+| [#9277](https://github.com/lyren-lang/lyren/issues/9277) | [What tasks share](29-concurrency.md#what-tasks-share-with-their-surroundings) | [Output and handlers](../tests/effects/tasks/around.lyr) |
+| [#9541](https://github.com/lyren-lang/lyren/issues/9541) | [Typed channels](51-channels.md#typed-channels) | [Ends of a channel](../tests/effects/tasks/ends.lyr) |
+| [#9674](https://github.com/lyren-lang/lyren/issues/9674) | [Cancelled clauses](28-computation.md#cancelled-clauses) | [Owners](../tests/effects/handlers/cancelled_owners.lyr) |
+| [#8414](https://github.com/lyren-lang/lyren/issues/8414) | [Rows](28-computation.md#rows) | [Answers at once](../tests/effects/rows/steady.lyr) |
+| [#9855](https://github.com/lyren-lang/lyren/issues/9855) | [Literal ownership](14-data.md#literal-ownership) | [Texts of an arena](../tests/ownership/text/served.lyr) |
+| [#9913](https://github.com/lyren-lang/lyren/issues/9913) | [Output](30-execution.md#output) | [Forms](../tests/evaluation/programs/forms.lyr) |
 | [#4502](https://github.com/lyren-lang/lyren/issues/4502) [#4869](https://github.com/lyren-lang/lyren/issues/4869) | [Text views](14-data.md#text-operations) and [positions](49-unicode.md#positions-belong-to-a-view) | [Text operations](../tests/operations/README.md#text-operations) |
 
 ## [#223](https://github.com/lyren-lang/lyren/issues/223) Typed clauses and uniform definitions

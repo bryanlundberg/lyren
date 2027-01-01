@@ -111,6 +111,17 @@ let env.core.(effect.(log), universe.(type))
 let {pub} debug : {a : type 0} -> a -> a / log
 ```
 
+The form of a value follows from its type alone, never from how the program made it. So
+the evaluator and a compiled program write the same line:
+
+| Type | Form |
+| --- | --- |
+| `slice u8`, which is `bytes`, whatever it is a loan of | `bytes "\xff"` |
+| `array a n`, `vec a` and a slice of any other type | `[3, 9]`, also `[255]` for a `vec u8` |
+| A loan of anything else | The form of what it lends |
+
+`main` may give any of these, and a `vec` ends after the host has shown it.
+
 The value goes in and comes out, so a call fits into a pipe, as in
 `read path |> debug |> parse`, also where the next function takes an owner. An input
 `ref a` could not give the owner on. `debug (ref v)` shows a value that stays where it

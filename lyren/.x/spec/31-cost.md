@@ -10,6 +10,59 @@ allocation calls, requested bytes, resident bytes, frame size, peak stack,
 work and suspensions separate. A row specifies what a computation may
 request. A bound limits quantities. Neither implies the other.
 
+## Writing a contract
+
+A contract has the field `cost` in the [metadata of its subject](18-interfaces.md#interface-contracts).
+It is a pure, total function of the inputs of the subject and gives a product of bounds:
+
+```lyren
+let map_contract := (
+  subject := map,
+  cost    := | f xs -> (
+    requests := vec.len xs * (cost f xs[_]).requests,
+    live     := vec.len xs * mem.size_of u32,
+  ),
+)
+```
+
+| Quantity | Counts |
+| --- | --- |
+| `requests` | Attempted requests to a provider, also refused ones and those of an arena |
+| `reserved` | Bytes of these requests together |
+| `live` | The high water of reserved bytes, relative to the entry |
+| `retained` | Reserved bytes that are left behind at the exit, with those that the result owns |
+| `frame` | Bytes of the frame of the subject alone |
+| `stack` | The [peak of the stack](#stack-capacity), with everything that it calls |
+| `work` | Steps in units of Coda |
+| `stops` | Points at which it may suspend |
+
+* A bound is a `nat`, `infinite` or `unknown`. A number is a `nat`. A quantity that the
+  product leaves out is `unknown`, so a contract promises only what it writes. `infinite`
+  says that there is no bound, and both fail to prove a finite one.
+* The inputs have the names of the clause and may stand only where a type could name
+  them, so a bound can use `vec.len xs` and not the contents behind a loan that may
+  change. The bound holds for every input at which the function gives a number.
+* The product holds for every exit. `on_ok`, `on_err` and `on_cancel` are optional fields
+  with a product of their own, which replaces the quantities that it names at that exit.
+  `on_err (| oom _ -> (retained := 0,))` is for one failure.
+* `cost f x` is the product of a callback for the input `x`. `cost f xs[_]` is the
+  largest one over all elements. A caller puts in the contract of the function that it
+  passes, or `unknown` if that has none.
+* The phases of a [computation](28-computation.md) are three subjects. `cost` bounds the
+  call, `cost_held` what an unstarted or suspended future holds, and `cost_drop` its
+  disposal. A subject without a future needs only the first.
+* `no_alloc` and the other [rungs](36-freestanding.md#capability-ladder) are properties of a
+  target and hold for everything that it reaches. A declaration says the same of itself with
+  `requests := 0`, which also rules out its callbacks unless they have a contract with 0.
+
+The checker proves the bound from the body, for all inputs, before the client sees it. A
+bound that holds but that it cannot prove is an error that names the quantity, the path
+and what is missing. The order of support is `requests` with a constant and no callback,
+then bounds over the inputs, callbacks, the other quantities of storage, and at last those
+that need the [final image](#validation-and-display). Until a quantity has support, a
+contract that names it is `unsupported` and never accepted. See the
+[cases](../tests/ownership/resources/contracts.lyr).
+
 ## Composition
 
 Carry a summary for construction, invocation, each suspension, completion

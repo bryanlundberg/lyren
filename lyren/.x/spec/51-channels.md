@@ -105,6 +105,22 @@ A buffered send need not wait for a receiver when there is room.
   If the receiver closes, dispose of the remaining items once in FIFO
   order. Include their obligations in the receiver's close contract.
   Reject a close path that cannot discharge them.
+* `n` has the target's [index](24-layout.md#a-checked-domain-per-type) type, as a
+  length has.
+* `channel.try_recv : mut {r} (receiver a) -> result a recv_error / state r` takes
+  the head without waiting. `recv_error` has `empty`, where a later receive can still
+  succeed, and `closed`, where none can. `recv` keeps `option a`, since it has
+  nothing to say but the end.
+* `channel.clone : ref {r} (sender a) -> sender a / state r, fail out_of_range` makes
+  a second sender, as `rc.clone` makes a second owner. It fails before the count
+  would overflow and changes nothing then. A receiver has no clone.
+* An end closes where its owner ends, so `drop tx` is how a program seals its side
+  early. There is no operation that seals a sender which lives on. Such a sender
+  could do nothing but fail, and the type can rule it out.
+* The items have to cross, and a receiver that closes has to be able to drop them.
+  So a guard and a [linear](21-resources.md#usage-and-lifetime) item are errors at
+  `channel.new`. Put an owner with a destructor around a duty. A loan may be an item
+  if its region outlives both ends, and a function if its captures cross.
 * Only the final sender closing seals the direction. Wake waiters on
   closure. A closed result takes precedence over full or empty. A try
   at zero capacity can meet an already waiting, eligible peer, but

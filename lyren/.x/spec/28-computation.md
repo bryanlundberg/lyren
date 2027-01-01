@@ -24,7 +24,7 @@ Repeated calls of an owning partial application could be a future extension. Eac
 
 Invocation permission is not part of a written type (`t -> u` gives shape only; [usage belongs to binders](04-typed-clauses.md#usage-annotations)). Infer it for function values from their bodies and for parameters from caller bodies: a parameter called (or passed to a one-shot parameter) at most once per path accepts one-shot functions; without a body (callback inputs, record fields), functions must be reusable. Write `(f @ 1 : t -> u)` to require exactly one call. Interfaces record inferred input/result permissions so callers never inspect bodies.
 
-Lower known code to direct calls and known environments inline; finite static choices may use tagged sums; single hidden escaping closures may use opaque results; heterogeneous open storage requires explicit existential packaging with call/drop ops, lifetime and supplied storage. Plain code pointers require empty environments and matching ABI. No universal two-word or heap-backed closure representation; report residual indirect calls and copies.
+Lower known code to direct calls and known environments inline; finite static choices may use tagged sums; single hidden escaping closures may use opaque results; heterogeneous open storage requires an explicit [package](56-dynamic-dispatch.md#functions), as in `box (dyn (a -> b))`, whose type says what it may hold. A function value that holds one of its own kind without a package has no finite size and is a layout error. Plain code pointers require empty environments and matching ABI. No universal two-word or heap-backed closure representation; report residual indirect calls and copies.
 
 ## Effects
 
@@ -64,6 +64,8 @@ let update : (s -> s / (¬async, e)) -> () / get s, put s, e :=
 ```
 
 Reject an argument that waits, a letter of the caller that may hold `async`, and `¬async` in a row without a letter. A call through such a letter may stand where nothing may wait, as [under a guard](21-resources.md). Only `async` can be kept out this way. For an entry that a function answers, [rule 8](#handlers-by-clauses) needs no mark.
+
+An entry of the program in the row of such a callback is allowed. Whether its request waits depends on the clause that answers it, so the handler is where the promise is checked. Where nothing may wait, under a guard or in a call through a letter beside `¬async`, a request asks for an answer that comes at once. The [interface](18-interfaces.md#interface-contracts) of a function records which of its entries it asks for in this way, and callers pass that on with the entry. Reject a handler with a clause that may wait around a computation that asks so. An operation whose declaration names `async` always may wait. With `more : () -> u32 / more`, `update (| old -> old + more ())` is accepted under a handler that answers at once. Under one whose clause calls `give_turn ()` before `k` it is an effect error at the handler, and a call of `more` outside of `update` still gets its answer there. See the [cases](../tests/effects/rows/steady.lyr).
 
 [Reading large rows](54-refactoring.md#reading-large-effect-rows) shows how to combine a named row, an inferred clause and a public allowance. Preserve an effect's origin through expansion and handling so a diagnostic can identify the missing entry at the call.
 
@@ -125,7 +127,7 @@ Each row item (including host effects) is an *entry*; `get u32` and `get string`
 
 | Declaration kind | Call behavior | Answering clause |
 | --- | --- | --- |
-| *plain* (`ask : () -> u32 / ask`) | Returns once, immediately | Resumes rest on every path |
+| *plain* (`ask : () -> u32 / ask`) | Returns once. Waits only if its clause does | Resumes rest on every path |
 | *never* (`stop : x -> a / stop x`) | Never returns | Has no rest (`_`); produces handler result |
 | *async* (`yield : a -> () / yield a, async`) | May wait or not return | Uses rest at most once |
 
@@ -193,7 +195,8 @@ Here `main` is `42`. Nesting order matters: `with keep 0 (with caught (stop (put
 8. A row variable excludes explicit sibling entries, `async` among them; reject handling a callback whose row variable could contain an entry answered by the handler (name the entry explicitly in the callback's row).
 9. `k` returns the handler's final value; post-`k` work runs after the rest outside the handler in LIFO order (newest request first) whenever the rest returns a value (including via this handler's never-op clause). If the rest exits outward, post-`k` work is skipped and its captures drop newest-first (so linear values cannot wait past `k`); unused clause owners drop before resuming `k`.
 10. Clauses may handle any effect including host ops (matching by host name across modules). An entry leaves the row only when all its operations have clauses (`io` needs clauses for all `io` ops; `clock` has only `take_time`). Unhandled ops pass outward to outer handlers and the host.
-11. Request loans belong to the computation and must finish before calling `k` (never held past `k`). Never-op inputs cannot borrow computation locals (which drop before the clause runs). Answers cannot lend locals that die before the handler's result unless typed to do so.
+11. Cancellation of a clause leaves the inputs of its handler as they were before the request ([cancelled clauses](#cancelled-clauses)).
+12. Request loans belong to the computation and must finish before calling `k` (never held past `k`). Never-op inputs cannot borrow computation locals (which drop before the clause runs). Answers cannot lend locals that die before the handler's result unless typed to do so.
 
 Example of rule 10 (`main` evaluates to `(5, 6)`):
 
@@ -232,6 +235,40 @@ let main : () -> u32 :=
 ```
 
 The row of `with h (body)` is the union of `h`'s evaluation effects, `body`'s unhandled effects and `h`'s clause effects.
+
+### Cancelled clauses
+
+A clause that waits can be cancelled before it calls `k`. The handler goes on with its last committed inputs, so the next request finds a state that some clause has published. What the clause has done to the world stays done.
+
+An owner among these inputs can come back only while it is whole. It is whole where it stands, bound to another name, inside a value that the clause builds, or in a call that waits before it takes the owner apart. Cleanup then hands it back in place of destroying it. An owner that the clause has taken apart, destroyed, given to another task or stored elsewhere is gone. So reject a clause that may wait between such a use and `k`, as an ownership error at the wait that names the use. Waiting first and using the owner up afterwards is always possible:
+
+```lyren
+let env.core.(
+  mem.(box),
+  num.(u32),
+  option.(none, option, some),
+  task.(async),
+)
+
+let give_turn : () -> () / async
+
+let ask : u32 -> u32 / ask
+
+let spend : option (box u32) -> u32 :=
+  | some (box n) -> n
+  | none         -> 0
+
+let keep :
+  option (box u32) -> (() -> a / (ask, e)) -> (a, option (box u32)) / async, e :=
+  | s (ask n k) -> (
+    give_turn ();
+    let m := spend s;
+    k none (n + m)
+  )
+  | s x         -> (x, s)
+```
+
+With the first two steps exchanged, the clause would have nothing to give back. The rule holds for each owner by itself, so the others keep coming back. No destructor is put off and no handler ends early, since either would change what a program without cancellation does. See the [cases](../tests/effects/handlers/cancelled_owners.lyr).
 
 ### Handlers of the library
 
