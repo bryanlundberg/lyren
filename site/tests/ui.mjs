@@ -99,9 +99,9 @@ for (const [root, label] of [['', 'Core Team'], ['ja/', 'コアチーム']]) {
   })
 }
 
-const team = ['ubugeeei', 'mizchi', 'wogikaze', 't3tra-dev']
+const team = ['ubugeeei', 'mizchi', 'wogikaze', 't3tra-dev', 'ryoppippi']
 const repository = 'https://github.com/lyren-lang/lyren'
-const contributors = ['ryoppippi', 'kazupon', 'wattanx', 'naokihaba', 'takymt', 'tanahiro2010']
+const contributors = ['kazupon', 'wattanx', 'naokihaba', 'takymt', 'tanahiro2010']
 const handles = { 't3tra-dev': 't3tra_x', wattanx: 'pontaxx', takymt: 'tarte_engineer' }
 const photo = 'https://pbs.twimg.com/profile_images/2507664307/viccruw2m1zb0xkkisil_400x400.jpeg'
 
