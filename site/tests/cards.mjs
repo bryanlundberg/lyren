@@ -23,7 +23,7 @@ class Name extends Element {
   closest(selector) { return selector === 'pre' ? { textContent: '' } : this }
 }
 
-function page() {
+function page(signal) {
   const window = new EventTarget()
   const document = Object.assign(new EventTarget(), {
     documentElement: { lang: 'en' }, body: { append() {} },
@@ -38,7 +38,7 @@ function page() {
     run: () => new TextEncoder().encode('<p>card</p>')
   }
   runInNewContext(script.replace(/^import .*$/m, '').replaceAll('export ', ''), context)
-  context.connectCards()
+  context.connectCards(signal)
   // The target of an event is where it starts, not the document that hears it.
   async function send(type, target) {
     document.dispatchEvent(Object.defineProperty(new Event(type), 'target', { value: target }))
@@ -46,6 +46,18 @@ function page() {
   }
   return { window, send }
 }
+
+test('an aborted page cannot open a card from a pending hover', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const controller = new AbortController()
+  const { send } = page(controller.signal)
+  const name = new Name()
+  await send('pointerover', name)
+  controller.abort()
+  t.mock.timers.tick(120)
+  await settled()
+  assert.equal(name['aria-describedby'], undefined)
+})
 
 test('a name refers to its card only while that card is on the page', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
