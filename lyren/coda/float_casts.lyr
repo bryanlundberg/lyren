@@ -23,9 +23,9 @@ let lower_float_cast :
       )
   )
 
-// Each input is computed as an `f64`, which holds it exactly. A number outside of the
-// 64 bits becomes 0 before Coda converts it, and one comparison of both checks follows, so
-// there is one branch.
+// Each input is computed as an `f64`, which holds it exactly. Its range is compared once, in
+// front of the conversion, with the ends of what rounds to a number of the type. So the
+// conversion never traps, and the word stays where floats are.
 let lower_float_rounded :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f mode dst_ty argument at -> (
@@ -55,48 +55,83 @@ let lower_float_rounded :
 
 let float_rounded : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | e f mode dst_ty x at -> (
+    let fits := float_fits e f mode dst_ty x at;
+    let _    := eff_guard_failure e f fits (fixed_failure failure_out_of_range) at;
+    // A number of fewer bits has a place in an `i64` whatever its sign.
     let word := match coda_int_width e dst_ty = 64 with
       | true  -> dst_ty
       | false -> later_scalar (type_i8 + 4);
-    let signed := coda_int_signed e word;
-    let inside := float_in_words e f mode signed x at;
-    let every  := emit_unary e f op_extend_u inside at;
-    let mask   := emit_binary e f op_sub (emit_const64 e f 0 0 at) every at;
-    let kept   := emit_binary e f op_and (emit_unary e f op_bits x at) mask at;
-    let small  := emit_unary e f op_from_bits kept at;
-    let whole  := float_whole e f mode signed small at;
-    let ok     := match coda_int_width e dst_ty = 64 with
-      | true  -> inside
-      | false -> (
-        let fits := emit_convert_in_range e f whole word dst_ty at;
-        emit_binary e f op_and inside fits at
-      );
-    let _ := eff_guard_failure e f ok (fixed_failure failure_out_of_range) at;
+    let whole := float_whole e f mode (coda_int_signed e word) x at;
     ir_vlist_one e f (lower_convert_width e f whole word dst_ty at) at
   )
 
-// Whether the rounded number has a place in 64 bits. Above, no `f64` lies between the
-// greatest integer and the power of two behind it. A NaN fails each comparison.
-let float_in_words : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
-  | e f mode signed x at -> (
-    let (least, most) := match true with
-      | _ when signed               -> (3286237184, 1138753536)
-      | _ when mode = round_floor   -> (2147483648, 1139802112)
-      | _ when mode = round_nearest -> (3219128320, 1139802112)
-      | _                           -> (3220176896, 1139802112);
-    let strict := match signed with
-      | true  -> false
+// Whether the rounded number has a place in the type. A NaN fails each comparison.
+//
+// The type ends in front of 2^bits. Rounding up keeps 2^bits - 1 itself, and rounding to the
+// nearest what lies below the half behind it, since 2^bits is even. An `f64` has 53 digits.
+// If the type has more, nothing lies between these numbers and 2^bits.
+let float_fits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f mode dst_ty x at -> (
+    let signed := coda_int_signed e dst_ty;
+    let bits   := match signed with
+      | true  -> coda_int_width e dst_ty - 1
+      | false -> coda_int_width e dst_ty;
+    let above := match signed with
+      | true  -> signed_end e f mode bits x at
       | false -> match mode with
-        | 1 -> true
-        | 3 -> true
-        | _ -> false;
-    let low   := emit_const_f64 e f 0 least at;
-    let above := match strict with
-      | true  -> emit_binary e f op_flt low x at
-      | false -> emit_binary e f op_fle low x at;
-    let below := emit_binary e f op_flt x (emit_const_f64 e f 0 most at) at;
+        | 2 -> emit_binary e f op_fle (emit_const_f64 e f 0 0 at) x at
+        | 4 -> emit_binary e f op_fle (emit_const_f64 e f 0 3219128320 at) x at
+        | _ -> emit_binary e f op_flt (emit_const_f64 e f 0 3220176896 at) x at;
+    let below := match mode with
+      | 3 when bits < 54 ->
+        emit_binary e f op_fle x (float_below e f bits (53 - bits) at) at
+      | 4 when bits < 53 ->
+        emit_binary e f op_flt x (float_below e f bits (52 - bits) at) at
+      | _ ->
+        emit_binary e f op_flt x (emit_const_f64 e f 0 (power_word bits) at) at;
     emit_binary e f op_and above below at
   )
+
+// The least number of a type with a sign is -2^bits. What rounds toward zero or up to it
+// lies above -2^bits - 1, and a half below it is still nearest to it.
+let signed_end : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f mode bits x at -> match mode with
+    | 4 when bits < 52 ->
+      emit_binary e f op_fle (float_beyond e f bits (51 - bits) at) x at
+    | 1 when bits < 53 ->
+      emit_binary e f op_flt (float_beyond e f bits (52 - bits) at) x at
+    | 3 when bits < 53 ->
+      emit_binary e f op_flt (float_beyond e f bits (52 - bits) at) x at
+    | _ -> (
+      let least := emit_const_f64 e f 0 (power_word bits + 2147483648) at;
+      emit_binary e f op_fle least x at
+    )
+
+// The high word of 2^bits.
+let power_word : u32 -> u32 :=
+  | bits -> (1023 + bits) * 1048576
+
+// 2^bits without 2^j of the steps that are left between two numbers in front of it.
+let float_below : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f bits j at -> (
+    let (high, low) := float_steps j;
+    let less := match low with
+      | 0 -> 0
+      | _ -> 1;
+    emit_const_f64 e f (0 - low) (power_word bits - high - less) at
+  )
+
+// -2^bits and 2^j steps more away from zero.
+let float_beyond : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f bits j at -> (
+    let (high, low) := float_steps j;
+    emit_const_f64 e f low (power_word bits + 2147483648 + high) at
+  )
+
+let float_steps : u32 -> (u32, u32) :=
+  | j -> match j < 32 with
+    | true  -> (0, power_of_two j)
+    | false -> (power_of_two (j - 32), 0)
 
 // The whole number of an `f64` that fits. Its fraction is exact, since the difference of a
 // number and its whole part needs no more digits than the number.
