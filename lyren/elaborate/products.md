@@ -71,7 +71,9 @@ double ownership, see
 ([chapter 2](../.x/spec/02-language.md)). It makes no new type, so `(1, 2)` is a `pair`. A
 tuple of values looks the same, so [named_products.lyr](named_products.lyr) asks each part:
 `(u32, option u32)` is a type, and `(8, 16)` and `(u32 8, 16)` are values. A part can be a
-function type, an applied type or another such name. See
+function type, an applied type or another such name. An arrow in a value
+[starts a function](../.x/spec/05-bars.md#one-clause-without-its-bar), so a product with a
+function type says what it is, as in `let step : type := (u32 -> u32, option pair)`. See
 [TYP.PROD.260 to 263](../.x/tests/types/products/aliases.lyr).
 
 ## Expected numbers
