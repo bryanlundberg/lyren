@@ -1,7 +1,8 @@
 # Passes, one change at a time
 
 [Benchmarks](README.md) · [Older measurements](optimizer.md) ·
-[Paired inputs](paired.md)
+[Paired inputs](paired.md) ·
+[Loops](loops.md)
 
 Each section has what one change to a pass or a lowerer brings to whole programs.
 

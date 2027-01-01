@@ -1,0 +1,240 @@
+// Write the function with the loops that partings.lyr chose. Its own blocks stay as they are,
+// but for the ways into those loops. These come behind them for each loop:
+//
+//   ask (i)    the inputs of the loop. Without a memory for the loads jump to the loop
+//   read ()    the loads, the nearest limit and the tests. Where the bytes meet, jump to the
+//              loop as it was
+//   the copy   the blocks of the loop, which use the words from `read`
+//
+// If each load has a literal address, `read` is the block with the inputs.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.annex
+
+let env.package.graph.annex.(number, pair, put_cell)
+
+let env.package.graph.assured
+
+let env.package.graph.overlaps
+
+let env.package.graph.nearest
+
+let env.package.graph.partings
+
+let env.package.graph.twice
+
+// Write the function at a place and return the place after it.
+let {pub} function : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> match annex.begin b at to with
+    | places.overflows -> to
+    | places.fits -> (
+      let more := cells.load b assured.block_sum;
+      let _    := annex.lead b assured.ways at to;
+      let _    := each_loop b (cells.load b assured.loop_count) 0;
+      annex.finish b at to (annex.block_count b at + more)
+    )
+
+let each_loop : bytes -> u32 -> u32 -> u32 :=
+  | b found k -> match k with
+    | _ when k = found -> 0
+    | _ -> (
+      let h   := cells.load b (assured.rows + 2 * k);
+      let way := cells.load b (assured.ways + 2 * h);
+      let _   := partings.looks b h;
+      let _ := cells.clear b twice.moved (twice.moved + 2 * cells.load b places.value_count);
+      let start := assured.first_of b h;
+      let stop  := start + flow.weight b h;
+      let _     := twice.number_blocks b h start stop (way + partings.tests_of b);
+      let first := cells.load b annex.next_value;
+      let _     := twice.open_like b h;
+      let _     := match partings.asks_first b 0 with
+        | false -> 0
+        | true  -> (
+          let _ := in_memory b 0 0 |> choose b h first h;
+          let _ := annex.edge_alone b (way + 1);
+          put_cell b 0
+        );
+      let _ := loads b 0;
+      let _ := limit b h;
+      // Without a test the loop as it was needs a way in, or the verifier could not read it.
+      // The next `ranges` decides this switch and leaves that loop out.
+      let fine := match spans b 0 0 with
+        | 0 -> number b 1
+        | v -> v;
+      let _ := choose b h first h fine;
+      let _ := edge b h first (twice.copy_of b h);
+      let _ := twice.blocks b h start stop;
+      each_loop b found (k + 1)
+    )
+
+// The nearest of several limits, for the first test of the copy.
+let limit : bytes -> u32 -> u32 :=
+  | b h -> match cells.load b nearest.count with
+    | 0     -> 0
+    | count -> (
+      let first := cells.load b nearest.bounds |> twice.moved_to b;
+      let _     := flow.ending b h |> cells.store4 b assured.nearer;
+      least b first 1 count |> cells.store b assured.nearest
+    )
+
+// The lesser one of x and y is y + (x - y) * (x < y).
+let least : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x k count -> match k with
+    | _ when k = count -> x
+    | _ -> (
+      let y     := cells.load b (nearest.bounds + 2 * k) |> twice.moved_to b;
+      let below := pair b 16 x   y;
+      let gap   := pair b 2  x   y;
+      let part  := pair b 3  gap below;
+      least b (pair b 1 y part) (k + 1) count
+    )
+
+// A switch on a value, whose 0 leads to block n with the inputs of the loop. Their numbers
+// start at `first`. The other edge is still to come.
+let choose : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h first n v -> (
+    let _ := annex.open_switch b v;
+    edge b h first n
+  )
+
+let edge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h first n -> (
+    let count := cells.load b (flow.start b h);
+    let _     := put_cell b n;
+    let _     := put_cell b count;
+    twice.count_up b first (first + count)
+  )
+
+// Whether both hold. The numbers are values, or 0 for what always holds.
+let and : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> match x with
+    | 0 -> y
+    | _ -> match y with
+      | 0 -> x
+      | _ -> pair b 8 x y
+
+// Whether each group with a base from a value lies in the memory.
+let in_memory : bytes -> u32 -> u32 -> u32 :=
+  | b k fine -> match k with
+    | _ when k = cells.load b overlaps.group_count -> fine
+    | _ -> (
+      let row := overlaps.group_row k;
+      match cells.load b row with
+        | 0    -> in_memory b (k + 1) fine
+        | base -> (
+          let first := cells.load4 b (row + 4);
+          let size  := cells.load4 b (row + 8) - first;
+          let start := moved_by b (base - 1) (first - overlaps.half);
+          let limit := 65536 * cells.load4 b places.memory - size + 1 |> number b;
+          pair b 16 start limit |> and b fine |> in_memory b (k + 1)
+        )
+    )
+
+let moved_by : bytes -> u32 -> u32 -> u32 :=
+  | b v away -> match away with
+    | 0 -> v
+    | _ -> number b away |> pair b 1 v
+
+// The loads of the loop. The copy reads their values.
+let loads : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = cells.load b overlaps.read_count -> 0
+    | _ -> (
+      let row  := overlaps.read_row k;
+      let v    := cells.load b row;
+      let from := address b (cells.load b (row + 4)) (cells.load4 b (row + 8));
+      let word := annex.single b (cells.load b (stand.definition b v)) from;
+      let _    := cells.store b (twice.moved + 2 * v) word;
+      loads b (k + 1)
+    )
+
+// A base can be a value from in front of the loop, or one of the loads.
+let address : bytes -> u32 -> u32 -> u32 :=
+  | b base away -> match base with
+    | 0 -> number b away
+    | _ -> moved_by b (twice.moved_to b (base - 1)) away
+
+// Whether no span meets a group.
+let spans : bytes -> u32 -> u32 -> u32 :=
+  | b k fine -> match k with
+    | _ when k = cells.load b overlaps.span_count -> fine
+    | _ -> (
+      let row    := overlaps.span_row k;
+      let factor := cells.load4 b (row + 12);
+      let (length, short) := match cells.load b (row + 2) with
+        | 0     -> (0, 0)
+        | bound -> (
+          let n     := twice.moved_to b (bound - 1);
+          let short := overlaps.index_room factor |> number b |> pair b 16 n;
+          let size  := number b factor |> pair b 3 n;
+          (moved_by b size (overlaps.rest_length b row), short)
+        );
+      let good := and b fine short;
+      let next := match cells.load b (row + 20) with
+        | 0 -> groups b row 0 length good
+        | _ -> begins b (cells.load b row) |> and b good;
+      spans b (k + 1) next
+    )
+
+// A base in the memory and an index below `index_room` never wrap as a sum.
+let begins : bytes -> u32 -> u32 :=
+  | b base -> (
+    let start := twice.moved_to b (base - 1);
+    65536 * cells.load4 b places.memory |> number b |> pair b 16 start
+  )
+
+let groups : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b span k length fine -> match k with
+    | _ when k = cells.load b overlaps.group_count -> fine
+    | _ -> (
+      let group := overlaps.group_row k;
+      let same  := match cells.load b group = cells.load b span with
+        | true  -> cells.load b (span + 2) + 1
+        | false -> 0;
+      match same with
+        // overlaps.lyr has compared them.
+        | 1 -> groups b span (k + 1) length fine
+        | _ -> disjoint b span group length |> and b fine |> groups b span (k + 1) length
+    )
+
+// A literal group stands in front of what a program allocates, so one test is enough there:
+// the span starts behind the group and in the memory. No span is so long that it comes round
+// to the group then. Otherwise neither of both may start inside the other one. All of this is
+// modulo 2^32, so it also holds for a span that wraps.
+let disjoint : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b span group length -> (
+    let start := address b (cells.load b span) (cells.load4 b (span + 4) - overlaps.half);
+    let base  := cells.load b group;
+    let first := cells.load4 b (group + 4) - overlaps.half;
+    let last  := cells.load4 b (group + 8) - overlaps.half;
+    match base + cells.load b span with
+      | sum when misses_base base sum -> (
+        let behind := moved_by b start (0 - last);
+        65536 * cells.load4 b places.memory - last |> number b |> pair b 16 behind
+      )
+      | _ -> (
+        let other       := address b base first;
+        let size        := number b (last - first - 1);
+        let apart_here  := pair b 2 start other |> pair b 16 size;
+        let gap         := moved_by b (pair b 2 other start) 1;
+        let bytes_there := match length with
+          | 0 -> overlaps.known_length b span |> number b
+          | _ -> length;
+        pair b 16 bytes_there gap |> and b apart_here
+      )
+  )
+
+// Whether the group has a literal address and the span has none.
+let misses_base : u32 -> u32 -> bool :=
+  | base sum -> match base with
+    | 0 -> 0 < sum
+    | _ -> false

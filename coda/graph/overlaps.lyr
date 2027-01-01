@@ -1,0 +1,508 @@
+// Read words in front of a loop that only its own stores keep inside. The address of a vec
+// and its length stand in a record, and a store into an item leaves both as they are. But
+// the address of the item comes from the memory, so nobody can prove that:
+//
+//   block h (i)   n = load32 [record + 4]   i < n, or out of the loop
+//                 p = load32 [record]       store32 [p + 4 * i]
+//                 jump h (i + 1)
+//
+// A test in front of the loop can tell. If the bytes from p to p + 4 * n have none of the
+// record, a copy of the loop runs with both words from in front of it. The loop as it was
+// stays for a run where they meet. A test never traps, since the loop may never get to the
+// load or the store that it is about.
+//
+// This file finds the loads, and the spans that the loop writes to. partings.lyr chooses the
+// loops, and parted.lyr writes the tests and the copy. See apart.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.extrema.(lesser, greater)
+
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.homes
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.number.(misses)
+
+let env.package.graph.expression_bits
+
+let env.package.graph.stand
+
+let env.package.graph.stand.(constant_low, is_constant, is_operation)
+
+let env.package.graph.affine
+
+let env.package.graph.memory_versions
+
+let env.package.graph.rings
+
+let env.package.graph.limits
+
+let env.package.graph.assured
+
+// How many loads come in front of the loop at hand, how many groups of bytes they read, how
+// many spans the loop writes to, and whether any test is needed.
+let {pub} read_count  := assured.stop
+
+let {pub} group_count := read_count + 2
+
+let {pub} span_count  := read_count + 4
+
+// Twelve bytes for each load: its value, two that are free, its base and the distance from
+// there. A base is one more than a value from outside of the loop, or 0 for a literal address.
+let {pub} reads      := read_count + 8
+
+let {pub} most_reads := 12
+
+let {pub} read_row : u32 -> u32 :=
+  | k -> reads + 12 * k
+
+// Twelve bytes for each group: its base, the first byte and the one behind the last. All
+// distances here have the first bit turned round, so that those below 0 come first.
+let {pub} groups      := reads + 12 * most_reads
+
+let {pub} most_groups := 4
+
+let {pub} group_row : u32 -> u32 :=
+  | k -> groups + 12 * k
+
+let {pub} half := 2147483648
+
+// Twenty-four bytes for each span: its base, where a load of the table counts as well, and the
+// first byte and the one behind the last for an index of 0. Then the factor of the index, what
+// the index is below, which is one more than a value, or 0 and a number, and at the end 1 if
+// the loop only reads there. Such a span may meet a group. Its tests let a lowerer add the
+// base and the index without a wrap.
+let {pub} spans      := groups + 12 * most_groups
+
+let {pub} most_spans := 8
+
+let {pub} span_row : u32 -> u32 :=
+  | k -> spans + 24 * k
+
+let stop := spans + 24 * most_spans
+
+// The parts of an address while `parts` adds them up: its base, the index, and in four bytes
+// each the factor and the distance. Then the block of the store, and whether a base can be a
+// load of the table.
+let base_there   := stop
+
+let index_there  := stop + 2
+
+let factor_there := stop + 4
+
+let away_there   := stop + 8
+
+let block_there  := stop + 12
+
+let reads_count  := stop + 14
+
+// 1 while the spans at hand are those of loads.
+let only_read := stop + 16
+
+// The first place behind these tables.
+let {pub} tables_end := stop + 18
+
+// Loads this far from each other still share a group.
+let nearby := 64
+
+// How many sums lead from an address to its parts, and how many blocks above a store can
+// have the comparison with its index.
+let most_steps := 4
+
+let most_above := 8
+
+// Look at the loads and stores of the loop that starts at h. If a test can tell them apart,
+// this fills the tables and notes which loads go from the loop. Otherwise it leaves no load.
+let {pub} finds : bytes -> u32 -> bool :=
+  | b h -> (
+    let _ := forget b;
+    match tells b h with
+      | true  -> true
+      | false -> (
+        let _ := forget b;
+        false
+      )
+  )
+
+let forget : bytes -> u32 :=
+  | b -> (
+    let _ := cells.store b assured.gone_count 0;
+    let _ := cells.store b only_read 0;
+    cells.clear b read_count stop
+  )
+
+let tells : bytes -> u32 -> bool :=
+  | b h -> match true with
+    | _ when misses (each_block b h 0 to_loads)  -> false
+    | _ when cells.load b read_count = 0         -> false
+    | _ when misses (each_block b h 0 to_stores) -> false
+    | _ when cells.load b span_count = 0         -> false
+    | _ when meets b (cells.load b span_count) 0 -> false
+    | _ -> (
+      let _ := cells.store b only_read 1;
+      each_block b h 0 to_elements
+    )
+
+// Whether a span of a known length meets a group with the same base. A test could only say
+// so in each run.
+let meets : bytes -> u32 -> u32 -> bool :=
+  | b left g -> match left with
+    | 0 -> false
+    | _ when g = cells.load b group_count -> meets b (left - 1) 0
+    | _ when meets_group b (span_row (left - 1)) (group_row g) -> true
+    | _                                                        -> meets b left (g + 1)
+
+let meets_group : bytes -> u32 -> u32 -> bool :=
+  | b span group -> (
+    let start := cells.load4 b (span  + 4);
+    let first := cells.load4 b (group + 4);
+    let size  := cells.load4 b (group + 8) - first;
+    match true with
+      | _ when misses (cells.load b span = cells.load b group) -> false
+      | _ when 0 < cells.load b (span + 2) -> false
+      | _ when start - first < size        -> true
+      | _                                  -> first - start < known_length b span
+  )
+
+// How many bytes a span has without a value that bounds its index.
+let {pub} known_length : bytes -> u32 -> u32 :=
+  | b span -> cells.load4 b (span + 12) * cells.load4 b (span + 16) + rest_length b span
+
+// The bytes that one turn writes may reach behind the place of the next turn.
+let {pub} rest_length : bytes -> u32 -> u32 :=
+  | b span -> (
+    let wide   := cells.load4 b (span + 8) - cells.load4 b (span + 4);
+    let factor := cells.load4 b (span + 12);
+    match factor < wide with
+      | true  -> wide - factor
+      | false -> 0
+  )
+
+// The index of a span has to be below this many, so that no product wraps.
+let {pub} index_room : u32 -> u32 :=
+  | factor -> 1073741824 / factor
+
+// The first round finds the loads and the second one the spans, which can start from a word
+// that one of these loads gives. The third one finds the spans of the other loads.
+let round := (
+  | to_loads
+  | to_stores
+  | to_elements
+)
+
+// The blocks that the first one dominates come behind it. Count those of the loop.
+let each_block : bytes -> u32 -> u32 -> round -> bool :=
+  | b h k turn -> match block_of b h k with
+    | 0 -> true
+    | n when misses (limits.is_inside b h (n - 1)) -> each_block b h (k + 1) turn
+    | n -> (
+      let start := flow.start b (n - 1);
+      let v     := flow.first_value b (n - 1) + cells.load b start;
+      match actions b h (n - 1) (code.after_list b start) v turn with
+        | false -> false
+        | true  -> each_block b h (k + 1) turn
+    )
+
+// One more than a block that the first one dominates, or 0 behind the last of them.
+let block_of : bytes -> u32 -> u32 -> u32 :=
+  | b h k -> match k with
+    | _ when k = flow.weight b h -> 0
+    | _ -> flow.nth b (flow.order b 0) (assured.first_of b h + k) + 1
+
+let actions : bytes -> u32 -> u32 -> u32 -> u32 -> round -> bool :=
+  | b h n at v turn -> match at with
+    | _ when at = flow.ending b n -> code.operation b at < 25
+    | _ -> (
+      let (next, w) := code.step b at v;
+      let goes_on := match turn with
+        | to_loads    -> match code.width_of_load b at with
+          | 0     -> true
+          | width -> reading b h at v width
+        | to_stores   -> match memory_versions.changes b at with
+          | false -> true
+          | true  ->
+            code.operation b at |> memory_versions.store_width |> writing b h n at
+        | to_elements -> element b h n at;
+      match goes_on with
+        | false -> false
+        | true  -> actions b h n next w turn
+    )
+
+// A load from an address that stays the same. It goes in front of the loop if no store of the
+// loop is sure to write there.
+let reading : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h at v width -> (
+    let _     := cells.store b reads_count 0;
+    let known := has_parts b h (cells.load b (at + 2));
+    let base  := cells.load  b base_there;
+    let away  := cells.load4 b away_there;
+    match true with
+      | _ when misses known -> true
+      | _ when 0 < cells.load4 b factor_there  -> true
+      | _ when misses (fits b base away width) -> true
+      | _ when is_written b h base away width  -> true
+      | _ when misses (join_group b base (away + half) width 0) -> true
+      | _ -> (
+        let row := cells.load b read_count |> read_row;
+        let _   := cells.store b row v;
+        let _   := cells.store  b (row + 4) base;
+        let _   := cells.store4 b (row + 8) away;
+        let _   := assured.drop b at;
+        let _   := cells.load b read_count + 1 |> cells.store b read_count;
+        true
+      )
+  )
+
+// A literal address has to be one of the memory. Another base takes only short distances,
+// and its group gets a test.
+let fits : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b base away width -> match true with
+    | _ when cells.load b read_count = most_reads -> false
+    | _ when base = 0 -> away < 65536 * cells.load4 b places.memory - width + 1
+    | _               -> away + 65536 < 131072
+
+// Each group keeps its loads close together, or a store between two of them would seem to
+// meet them.
+let join_group : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b base first width k -> (
+    let row := group_row k;
+    match k with
+      | _ when k = most_groups -> false
+      | _ when k = cells.load b group_count     -> (
+        let _ := cells.store b row base;
+        let _ := cells.store4 b (row + 4) first;
+        let _ := cells.store4 b (row + 8) (first + width);
+        let _ := cells.store b group_count (k + 1);
+        true
+      )
+      | _ when misses (cells.load b row = base) -> join_group b base first width (k + 1)
+      | _ when first + width + nearby < cells.load4 b (row + 4) -> join_group b base first width (k + 1)
+      | _ when cells.load4 b (row + 8) + nearby < first -> join_group b base first width (k + 1)
+      | _ -> (
+        let _ := cells.load4 b (row + 4) |> lesser first |> cells.store4 b (row + 4);
+        let _ := cells.load4 b (row + 8) |> greater (first + width) |> cells.store4 b (row + 8);
+        true
+      )
+  )
+
+// Whether a store of the loop has the same base and no index, and writes one of these bytes.
+let is_written : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h base away width -> written_in b h base away width 0
+
+let written_in : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h base away width k -> match block_of b h k with
+    | 0 -> false
+    | n when misses (limits.is_inside b h (n - 1)) ->
+      written_in b h base away width (k + 1)
+    | n -> (
+      let at   := flow.start b (n - 1) |> code.after_list b;
+      let last := flow.ending b (n - 1);
+      match written_by b h at last base away width with
+        | true  -> true
+        | false -> written_in b h base away width (k + 1)
+    )
+
+let written_by : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h at last base away width -> match at with
+    | _ when at = last -> false
+    | _ when hits b h at base away width -> true
+    | _ -> written_by b h (code.after b at) last base away width
+
+let hits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h at base away width -> match code.operation b at |> memory_versions.store_width with
+    | 0 -> false
+    | w -> (
+      let known := has_parts b h (cells.load b (at + 2));
+      match true with
+        | _ when misses known -> false
+        | _ when misses (cells.load b base_there = base) -> false
+        | _ when 0 < cells.load4 b factor_there          -> false
+        | _ -> cells.load4 b away_there - away + w - 1 < width + w - 1
+    )
+
+// What a store writes to in all turns together. Without that the loop stays as it is.
+let writing : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h n at width -> (
+    let _      := cells.load b read_count |> cells.store b reads_count;
+    let known  := has_parts b h (cells.load b (at + 2));
+    let factor := cells.load4 b factor_there;
+    match true with
+      | _ when width = 0      -> false
+      | _ when misses known   -> false
+      | _ when factor = 0     -> into_span b width 0 0 0 0
+      | _ when 65535 < factor -> false
+      | _                     -> cells.load b index_there |> indexed b h n width factor
+  )
+
+// A load from an address that changes never keeps the loop from a copy. It only gets a span if
+// there is room for one and its parts are known.
+let element : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h n at -> match code.width_of_load b at with
+    | 0 -> true
+    | _ when assured.is_gone b at -> true
+    | width -> (
+      let known  := has_parts b h (cells.load b (at + 2));
+      let factor := cells.load4 b factor_there;
+      let _      := match true with
+        | _ when misses known                -> false
+        | _ when cells.load b base_there = 0 -> false
+        | _ when 7 < factor - 1              -> false
+        | _ -> cells.load b index_there |> indexed b h n width factor;
+      true
+    )
+
+// A store whose index a switch bounds here, or its own bits.
+let indexed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h n width factor i -> match below b h n i most_above with
+    | 0 -> (
+      let (_, most) := expression_bits.of_value b i;
+      counted b width factor (most + 1)
+    )
+    | y when is_constant b (y - 1) -> constant_low b (y - 1) |> counted b width factor
+    | y -> into_span b width factor y 0 0
+
+// The index is below a number. The product has to stay small.
+let counted : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b width factor most -> match true with
+    | _ when most = 0                 -> false
+    | _ when index_room factor < most -> false
+    | _                               -> into_span b width factor 0 most 0
+
+// Spans with the same base and the same index are one if they are close together.
+let into_span : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b width factor bound most k -> (
+    let row   := span_row k;
+    let base  := cells.load b base_there;
+    let first := cells.load4 b away_there + half;
+    match k with
+      | _ when k = most_spans -> false
+      | _ when k = cells.load b span_count -> (
+        let _ := cells.store b row base;
+        let _ := cells.store  b (row + 2) bound;
+        let _ := cells.store4 b (row + 4) first;
+        let _ := cells.store4 b (row + 8) (first + width);
+        let _ := cells.store4 b (row + 12) factor;
+        let _ := cells.store4 b (row + 16) most;
+        let _ := cells.load b only_read |> cells.store b (row + 20);
+        let _ := cells.store b span_count (k + 1);
+        true
+      )
+      | _ when misses (is_like b row base factor bound most) ->
+        into_span b width factor bound most (k + 1)
+      | _ when 0 < cells.load b only_read -> true
+      | _ -> (
+        let _ := cells.load4 b (row + 4) |> lesser first |> cells.store4 b (row + 4);
+        let _ := cells.load4 b (row + 8) |> greater (first + width) |> cells.store4 b (row + 8);
+        true
+      )
+  )
+
+let is_like : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b row base factor bound most -> match true with
+    | _ when misses (cells.load b row = base)           -> false
+    | _ when misses (cells.load b (row + 2) = bound)    -> false
+    | _ when misses (cells.load4 b (row + 12) = factor) -> false
+    | _ when misses (cells.load4 b (row + 16) = most)   -> false
+    | _ -> (
+      let near := lesser factor 65535 + nearby;
+      cells.load4 b away_there + half - cells.load4 b (row + 4) + near < 2 * near
+    )
+
+// Take an address apart: a base from outside of the loop, a distance, and an index with its
+// factor. The sum of them is the address modulo 2^32.
+let has_parts : bytes -> u32 -> u32 -> bool :=
+  | b h v -> (
+    let _ := cells.clear b base_there block_there;
+    parts b h v most_steps
+  )
+
+let parts : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h v left -> match true with
+    | _ when is_constant b v -> constant_low b v |> move_by b
+    | _ when is_steady b h v -> set_base b v
+    | _ -> match is_sum b v left with
+      | true  -> (
+        let d := stand.definition b v;
+        match parts b h (cells.load b (d + 2)) (left - 1) with
+          | false -> false
+          | true  -> parts b h (cells.load b (d + 4)) (left - 1)
+      )
+      | false -> (
+        let (base, factor, away) := affine.form b v;
+        let _ := move_by b away;
+        match base with
+          | 0 -> true
+          | _ when misses (is_steady b h (base - 1)) -> set_index b (base - 1) factor
+          | _ when factor = 1 -> set_base b (base - 1)
+          | _                 -> false
+      )
+
+let is_sum : bytes -> u32 -> u32 -> bool :=
+  | b v left -> match left with
+    | 0 -> false
+    | _ -> is_operation b (stand.definition b v) 1
+
+let move_by : bytes -> u32 -> bool :=
+  | b away -> (
+    let _ := cells.load4 b away_there + away |> cells.store4 b away_there;
+    true
+  )
+
+let set_base : bytes -> u32 -> bool :=
+  | b v -> match cells.load b base_there with
+    | 0 -> (
+      let _ := cells.store b base_there (v + 1);
+      true
+    )
+    | _ -> false
+
+let set_index : bytes -> u32 -> u32 -> bool :=
+  | b v factor -> match cells.load4 b factor_there with
+    | 0 -> (
+      let _ := cells.store  b index_there  v;
+      let _ := cells.store4 b factor_there factor;
+      true
+    )
+    | _ -> false
+
+// Whether a value is the same in each turn of the copy. Ask behind `finds`.
+let {pub} is_steady : bytes -> u32 -> u32 -> bool :=
+  | b h v -> match homes.block b v |> limits.is_inside b h with
+    | false -> true
+    | true  -> is_read b v (cells.load b reads_count)
+
+let is_read : bytes -> u32 -> u32 -> bool :=
+  | b v left -> match left with
+    | 0 -> false
+    | _ when cells.load b (read_row (left - 1)) = v -> true
+    | _                                             -> is_read b v (left - 1)
+
+// One more than the value that the index is below at a store in block p, or 0.
+let below : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h p i left -> match left with
+    | 0            -> 0
+    | _ when p = h -> 0
+    | _ -> match limits.told b p |> bound_of b h i with
+      | 0 -> below b h (flow.parent b p) i (left - 1)
+      | y -> y
+
+let bound_of : bytes -> u32 -> u32 -> limits.answer -> u32 :=
+  | b h i it -> match it with
+    | limits.silent -> 0
+    | limits.apart (x, y, gap) -> match true with
+      | _ when misses (x = i)          -> 0
+      | _ when gap = 0                 -> 0
+      | _ when misses (is_bound b h y) -> 0
+      | _                              -> y + 1
+
+let is_bound : bytes -> u32 -> u32 -> bool :=
+  | b h y -> match is_constant b y with
+    | true  -> true
+    | false -> is_steady b h y

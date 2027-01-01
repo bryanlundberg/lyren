@@ -1,0 +1,87 @@
+# Loops whose stores keep apart
+
+[Coda graphs](README.md#optimize-a-module)
+
+A vec is a record with an address and a length. A loop that writes its items loads both
+words again in each turn, since its own store could have changed them. Nobody can prove
+otherwise here, because the address comes from the memory:
+
+```text
+^1(i):  n := ld32 [68]   ? i <u n { 0 ↦ out, _ ↦ ^2 }
+^2:     p := ld32 [64]   st32 [p + 4 × i], i   → ^1(i + 1)
+```
+
+The pass `apart` asks in front of the loop. If the bytes that the loop writes have none of
+the words that it loads, a copy of the loop runs with these words from in front of it. The
+loop as it was stays for a run where they meet, so each run does what it did. Nothing here
+relies on a promise of the producer, as [the rule](../optimizations/rule.md) asks.
+
+## Loads that go
+
+[overlaps.lyr](overlaps.lyr) takes up to 12 loads with an address that stays the same: a
+literal one in the memory, or a value from outside of the loop and a distance below 64 KiB.
+It leaves a load where a store of the loop has the same base and writes one of its bytes.
+The loads form up to four *groups* of bytes close together.
+
+Each store then needs a *span*, the bytes that it writes in all turns. Its address is a base,
+a distance and an index times a literal. The base comes from outside or from one of those
+loads. The index has to be below a word that stays the same, by a switch on every way from
+the first block to the store, or by its own bits as in `i & 7`. A loop with a store that has
+no span keeps its loads, and so does one with a call, a copy, a fill or an atomic form.
+
+The tests in front of the loop are for each group and span:
+
+| Group | Test |
+| --- | --- |
+| Literal address | The span starts behind the group and in the memory |
+| Base from a value | The group lies in the memory, and neither starts inside the other one |
+
+All differences are modulo 2^32. The bound of an index has to be below `2^30` over its
+factor, so no product wraps, and the memory may have at most 2 GiB. Then a span cannot come
+round to a group from the other side. The loads stand behind the test that their groups lie
+in the memory, so none of them traps in a run that never got there. A span that ends where a
+group with a base from a value starts is taken for one that meets it, which costs only time.
+
+A vec that the loop only reads may meet a group, so it needs no such test. But if its address
+is a base and an index as above, the tests also say that the base lies in the memory and the
+index below its bound. Then the sum cannot wrap, and a lowerer may let the processor add
+both.
+
+## One limit for several
+
+`for i in xs, ys, zs` has three tests of one index, and each leaves the loop to the same
+place. [nearest.lyr](nearest.lyr) notes them, and the copy has one test against the least of
+the three lengths, `y + (x - y) × (x <u y)`. That holds if the tests stand one behind the
+other, all ways out give the same values, and no step between them could trap or write. The
+limits have to stay the same, as the loads above do. A literal limit keeps its test, because
+the [bounds of the index](bounds.md#scalar-evolution) come from there.
+
+A loop of two blocks is left, which [abreast](vectors.md#loops-in-lanes) can put in lanes.
+
+## Which loops
+
+[partings.lyr](partings.lyr) takes loops without others inside, with up to 16 blocks and
+1,024 bytes, and [parted.lyr](parted.lyr) writes the copy with the help of
+[twice.lyr](twice.lyr). The pass stands in front of `hoist`. Modules with threads stay as
+they are.
+
+[apart_loads.coda](../../tests/compiler/coda/graph/modules/apart_loads.coda) has a loop for
+each rule. Its runs let the written bytes cover the length, the address, both or the bytes
+right beside them, and `growing` and `anywhere` must not change.
+
+## Measurements
+
+Both optimizers on the same module, the same lowerer, medians of `/usr/bin/time -l` on an M2
+Max on 2027-01-01 while other builds ran:
+
+| Loop | Instructions (millions) | Cycles (millions) | `c++ -O3`, cycles |
+| --- | ---: | ---: | ---: |
+| `z[i] := x[i] \| y[i]` over three vecs, [#9919](https://github.com/lyren-lang/lyren/issues/9919) | 11,026 → 2,802 | 1,784 → 528 | 225 |
+| `out[table[i]] += i` for two vecs in a record, [#9918](https://github.com/lyren-lang/lyren/issues/9918) | 3,293 → 2,271 | 521 → 573 | 297 |
+
+The second loop takes more cycles although it has a third fewer instructions. Its two arrays
+lie 4,096 bytes apart. The same instructions in a loop of their own take 571 million cycles
+at this distance and 466 million with 64 bytes more between them, so the processor waits for
+stores whose addresses have the same low 12 bits. With `ldr x, [base, index, lsl #3]` in the
+place of a sum in 32 bits, that loop took between 260 and 290 million at either distance. The lowerer does not
+know that the sum cannot wrap, which is left to do. Nothing was measured on x86-64.

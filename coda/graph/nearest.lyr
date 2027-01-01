@@ -1,0 +1,121 @@
+// Several tests of one index against words that stay the same, each of which leaves the loop
+// to the same place, are one test against the least of these words:
+//
+//   block h (i)   i < a, or out of the loop        least = min (a, b, c)
+//   block m ()    i < b, or out of the loop   ->   block h (i)   i < least, or out
+//   block n ()    i < c, or out of the loop
+//
+// Nothing that a run could tell may stand between the tests, since the new one leaves before
+// it. A literal keeps its own test: what `ranges` knows about the index comes from there.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.number.(misses)
+
+let env.package.graph.stand
+
+let env.package.graph.rings
+
+let env.package.graph.limits
+
+let env.package.graph.assured
+
+let env.package.graph.overlaps
+
+// How many tests become one, and two bytes for the limit of each. The first one is that of
+// the first block.
+let {pub} count  := overlaps.tables_end
+
+let {pub} bounds := count + 2
+
+let most_tests   := 4
+
+// Note the tests of the loop that starts at h for its copy. Return how many become one.
+let {pub} find : bytes -> u32 -> u32 :=
+  | b h -> (
+    let _ := cells.store b count 0;
+    match compared b h h with
+      | 0 -> 0
+      | x -> (
+        let _ := next_test b h h x;
+        match cells.load b count with
+          | 1 -> cells.store b count 0
+          | n -> n
+      )
+  )
+
+// The index that a block compares with a limit, or 0. Its number comes with one more. The
+// first edge leaves the loop.
+let compared : bytes -> u32 -> u32 -> u32 :=
+  | b h n -> (
+    let at := flow.ending b n;
+    match true with
+      | _ when misses (code.operation b at = 24)  -> 0
+      | _ when misses (cells.load b (at + 4) = 1) -> 0
+      | _ when 0 < cells.load4 b (at + 6)         -> 0
+      | _ when limits.is_inside b h (cells.load b (at + 10)) -> 0
+      | _ -> (
+        let d := stand.definition b (cells.load b (at + 2));
+        let y := cells.load b (d + 4);
+        match true with
+          | _ when misses (stand.is_operation b d 16) -> 0
+          | _ when stand.is_constant b y              -> 0
+          | _ when misses (overlaps.is_steady b h y)  -> 0
+          | _ -> (
+            let k := cells.load b count;
+            let _ := cells.store b (bounds + 2 * k) y;
+            let _ := cells.store b count (k + 1);
+            cells.load b (d + 2) + 1
+          )
+      )
+  )
+
+// Go on with the block behind a test, as long as nothing else leads there.
+let next_test : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h n x -> (
+    let way  := flow.ending b n + 10;
+    let to   := code.after_edge b way |> cells.load b;
+    let k    := cells.load b count;
+    let last := flow.ending b to;
+    match true with
+      | _ when k = most_tests -> 0
+      | _ when to = h         -> 0
+      | _ when misses (limits.is_inside b h to)               -> 0
+      | _ when 0 < (rings.first_way b to |> rings.next_way b) -> 0
+      | _ when misses (is_quiet b (flow.start b to |> code.after_list b) last) -> 0
+      | _ when misses (compared b h to = x) -> cells.store b count k
+      | _ when misses (is_same_way b way (last + 10)) ->
+        cells.store b count k
+      | _ -> (
+        let _ := assured.drop b last;
+        next_test b h to x
+      )
+  )
+
+let is_quiet : bytes -> u32 -> u32 -> bool :=
+  | b at last -> match at with
+    | _ when at = last              -> true
+    | _ when assured.is_gone b at   -> is_quiet b (code.after b at) last
+    | _ when assured.is_silent b at -> is_quiet b (code.after b at) last
+    | _                             -> false
+
+// Whether two edges lead to one block with the same values.
+let is_same_way : bytes -> u32 -> u32 -> bool :=
+  | b x y -> (
+    let size := code.after_edge b x - x;
+    match code.after_edge b y - y = size with
+      | false -> false
+      | true  -> are_same b x y (x + size)
+  )
+
+let are_same : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b x y stop -> match x with
+    | _ when x = stop -> true
+    | _ when cells.load b x = cells.load b y -> are_same b (x + 2) (y + 2) stop
+    | _                                      -> false

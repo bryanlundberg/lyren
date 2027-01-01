@@ -245,6 +245,7 @@ cmp "$D/sum.cw" "$D/passed.cw"
 | `loads`, `copies`, `checks`, `gather` | [Forward/kill stores/loads](checks.md#what-a-load-knows) (`ld16`/`ld64` stay); [optimize `mcpy`/`mfill`](checks.md#copies-and-fills); [elide/merge checks & dead loads](checks.md#one-check-for-two); [merge byte/half loads/stores](checks.md#bytes-that-make-a-word) | [M6, M9](../optimizations/memory.md), K1 |
 | `bare` | Replaces [`cpu`](features.md#who-answers) with `0` (alone = `bare` + `all`) | – |
 | `fuse`, `plan` | [Fuse adjacent equal-counter loops](fusion.md); `plan` keeps SIMD maps separate | – |
+| `apart` | [Loop clone whose stores miss its loads](apart.md): loads come in front of the loop behind a runtime test, and [several limits of one index](apart.md#one-limit-for-several) become one | [M6, M19](../optimizations/memory.md) |
 | `hoist`, `ahead`, `seek`, `seek_x64`, `seek_a64`, `assured` | Hoist invariants/[quiet calls](#quiet-calls)/[header loads](reduction.md#a-read-on-the-entry-edge)/[scaled bases](reduction.md#a-base-that-a-loop-scales)/[demanded literals](assured.md#what-a-loop-demands), sink [rarely read values](reduction.md#a-value-that-few-ways-read), shift [exit counters](reduction.md#a-counter-that-only-stops-the-loop), [reductions](reduction.md); [loop check hoisting](checks.md#checks-in-front-of-a-loop); [8-byte search](reduction.md#a-byte-that-a-loop-looks-for), on x86-64 and AArch64 [16-byte](reduction.md#sixteen-bytes-in-a-vector); [bounds-guarded loop clone](assured.md), [shrinking intervals](assured.md#a-shrinking-interval), [ordered indices](assured.md#ordered-indices), [adjacent reads](assured.md#adjacent-reads) | [L2, L3, L5, L13, L14, K1, L7](../optimizations/loops.md) |
 | `abreast`, `across`, `vec_a64`, `vec_x64`, `vec_wasm` | [SLP 4-store packs](vectors.md#straight-line-packs), [inner](vectors.md#loops-in-lanes)/[outer](vectors.md#loops-around-others) loop vectorization, [target profiles](vectors.md#target-profiles) (`all lanes`/`bare lanes`) | [V1](../optimizations/loops.md) |
 
@@ -261,7 +262,7 @@ ranges halt answers unread inputs inline share thread line absorb uncalled fold 
 uncalled loads given unread wholes fold share ranges dead line absorb uncalled thread line loads checks gather dead
 line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled fuse inputs share ranges dead thread
 loads fold share dead absorb uncalled thread line frames fold given wholes once copies loads inputs fold share ranges callers line
-checks gather checks dead unroll inputs fold dead nest retest nest hoist ahead seek assured dead prune share hoist line cases charges dead
+checks gather checks dead unroll inputs fold dead nest retest nest apart ranges line hoist ahead seek assured dead prune share hoist line cases charges dead
 merge uncalled
 ```
 

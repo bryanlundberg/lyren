@@ -1,0 +1,144 @@
+// Choose the loops that get a copy in which more stays the same: words that their own stores
+// keep inside, see overlaps.lyr, and the nearest of several limits, see nearest.lyr. Then
+// parted.lyr writes the copies.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.number.(misses)
+
+let env.package.graph.stand
+
+let env.package.graph.rings
+
+let env.package.graph.assured
+
+let env.package.graph.overlaps
+
+let env.package.graph.nearest
+
+// A loop has at most so many blocks, and its code so many bytes.
+let most_blocks := 16
+
+let most_bytes  := 1024
+
+// Choose the loops that get a copy. Return how many.
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> match true with
+    | _ when 0 < get (b, places.has_owned)       -> 0
+    | _ when 0 < get (b, places.threads)         -> 0
+    // A distance needs the first bit.
+    | _ when 32768 < cells.load4 b places.memory -> 0
+    | _ when assured.survey b reached count = 0  -> 0
+    | _ -> (
+      let found := each_loop b reached 0 0 count values;
+      let _     := cells.store b assured.loop_count found;
+      match found with
+        | 0 -> 0
+        | _ -> (
+          let _ := stand.mark_loops b 13;
+          found
+        )
+    )
+
+let each_loop : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k found blocks values -> match k with
+    | _ when k = reached              -> found
+    | _ when found = assured.row_room -> found
+    | _ -> (
+      let h := flow.nth b reached k;
+      match pays b h blocks values with
+        | false -> each_loop b reached (k + 1) found blocks values
+        | true  -> (
+          let more := blocks + new_blocks b;
+          let sum  := values + new_values b h;
+          let _    := cells.store b (assured.ways + 2 * h)     blocks;
+          let _    := cells.store b (assured.rows + 2 * found) h;
+          let _    := cells.load b assured.block_sum + new_blocks b
+            |> cells.store b assured.block_sum;
+          each_loop b reached (k + 1) (found + 1) more sum
+        )
+    )
+
+// Only a loop without others inside gets a copy.
+let pays : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h blocks values -> match true with
+    | _ when misses (assured.can_start b h)  -> false
+    | _ when 0 < get (b, assured.nested + h) -> false
+    | _ when has_twin b h       -> false
+    | _ when misses (looks b h) -> false
+    | _ when places.block_room < blocks + new_blocks b -> false
+    | _ -> values + new_values b h < places.value_room + 1
+
+// Whether a switch leads to this loop or to another one. Then it can be the loop that stays
+// beside a copy, and that gets none.
+let has_twin : bytes -> u32 -> bool :=
+  | b h -> match rings.way_in b h with
+    | 0 -> true
+    | p -> (
+      let (way, left) := flow.ending b (p - 1) |> code.first_edge b;
+      leads_to_loops b h way left
+    )
+
+let leads_to_loops : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h way left -> match left with
+    | 0 -> false
+    | _ -> (
+      let n := cells.load b way;
+      let (next, rest) := code.next_edge b way left;
+      match true with
+        | _ when n = h               -> leads_to_loops b h next rest
+        | _ when rings.is_header b n -> true
+        | _                          -> leads_to_loops b h next rest
+    )
+
+// The tests stand in one block, and in a second one if a load needs a test of its own.
+let {pub} tests_of : bytes -> u32 :=
+  | b -> match asks_first b 0 with
+    | true  -> 2
+    | false -> 1
+
+let {pub} asks_first : bytes -> u32 -> bool :=
+  | b k -> match k with
+    | _ when k = cells.load b overlaps.group_count   -> false
+    | _ when 0 < cells.load b (overlaps.group_row k) -> true
+    | _                                              -> asks_first b (k + 1)
+
+let new_blocks : bytes -> u32 :=
+  | b -> tests_of b + cells.load b assured.blocks_there
+
+// A test of a group takes up to six values, one of a span ten, and one of both nine.
+let new_values : bytes -> u32 -> u32 :=
+  | b h -> (
+    let groups := cells.load b overlaps.group_count;
+    let spans  := cells.load b overlaps.span_count;
+    let most   := 4 * cells.load b nearest.count + 1;
+    let tests  := most + 6 * groups + 10 * spans + 9 * groups * spans;
+    cells.load b (flow.start b h) + 3 * cells.load b overlaps.read_count + tests
+      + cells.load4 b assured.values_there
+  )
+
+// Look at the loop that starts at h, and tell whether a copy pays. This fills the tables.
+let {pub} looks : bytes -> u32 -> bool :=
+  | b h -> (
+    let _ := assured.looks b h;
+    let _ := cells.store b assured.gone_count 0;
+    match true with
+      | _ when most_blocks < cells.load b assured.blocks_there -> false
+      | _ when most_bytes < cells.load4 b assured.bytes_there  -> false
+      | _ when 0 < cells.load b assured.calls_there            -> false
+      | _ when misses (assured.leaves b h) -> false
+      | _ -> (
+        let found := overlaps.finds b h;
+        match nearest.find b h with
+          | 0 -> found
+          | _ -> true
+      )
+  )

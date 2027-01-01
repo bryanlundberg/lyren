@@ -56,9 +56,9 @@ let levels := 3
 
 // One byte for each block that starts a loop: how many loops are inside of each other in it,
 // and whether a block behind the loop reads a value from it.
-let nested  := limits.stop
+let {pub} nested := limits.stop
 
-let leaking := nested + places.block_room
+let leaking      := nested + places.block_room
 
 // Two bytes for each of them: the stamp of the loop around it, or 0.
 let around := leaking + places.block_room
@@ -66,7 +66,7 @@ let around := leaking + places.block_room
 // Two bytes for the first block of each loop that gets a copy.
 let {pub} rows       := around + 2 * places.block_room
 
-let row_room         := 32
+let {pub} row_room   := 32
 
 let {pub} loop_count := rows + 2 * row_room
 
@@ -77,28 +77,37 @@ let {pub} block_sum := loop_count + 2
 // the code and the values, whether it ends at another block than the first, whether the
 // first one does something that a run could tell, whether one of its checks stays, and
 // whether it calls a function.
-let gone_count   := loop_count + 4
+let {pub} gone_count   := loop_count + 4
 
-let blocks_there := loop_count + 6
+let {pub} blocks_there := loop_count + 6
 
-let bytes_there  := loop_count + 8
+let {pub} bytes_there  := loop_count + 8
 
-let values_there := loop_count + 12
+let {pub} values_there := loop_count + 12
 
-let ends_late    := loop_count + 16
+let ends_late          := loop_count + 16
 
-let acts_first   := loop_count + 18
+let acts_first         := loop_count + 18
 
-let one_stays    := loop_count + 20
+let one_stays          := loop_count + 20
 
 // A check saves less than a call (operation 21 or 63) costs, and the copy keeps more
 // values across the call.
-let calls_there := loop_count + 22
+let {pub} calls_there := loop_count + 22
+
+// The place of an ending in four bytes, and the value that its index has to be below in the
+// copy. Only parted.lyr has such a test, and 0 stands for none.
+let {pub} nearer  := loop_count + 24
+
+let {pub} nearest := loop_count + 28
 
 // The places of the checks that go, in four bytes each.
-let gone      := loop_count + 24
+let gone      := loop_count + 32
 
 let most_gone := 64
+
+// The first place behind these tables.
+let {pub} stop := gone + 4 * most_gone
 
 // A copy of a loop may have so many bytes, and so many more for each check that it saves.
 let few_bytes   := 64
@@ -114,16 +123,9 @@ let inherited := rows + 16
 // of index comparisons settled or covered by one guard.
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached count values -> match get (b, places.has_owned) with
-    | 0 -> match rings.find b reached count with
+    | 0 -> match survey b reached count with
       | 0 -> 0
       | _ -> (
-        let _     := cells.clear b nested rows;
-        let _     := cells.clear b ways (ways + 2 * count);
-        let _     := gather_all b reached 0;
-        let _     := cells.store b inherited 0;
-        let _     := leaks b reached 0;
-        let _     := rings.forget b count;
-        let _     := cells.store b block_sum 0;
         let found := each_loop b reached 0 0 count values;
         let _     := cells.store b loop_count found;
         match found with
@@ -134,6 +136,22 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
           )
       )
     | _ -> 0
+
+// Find the loops, how deep each is, and whether a block behind it reads one of its values.
+// No loop has a copy yet. Return how many edges lead back.
+let {pub} survey : bytes -> u32 -> u32 -> u32 :=
+  | b reached count -> match rings.find b reached count with
+    | 0     -> 0
+    | backs -> (
+      let _ := cells.clear b nested rows;
+      let _ := cells.clear b ways (ways + 2 * count);
+      let _ := gather_all b reached 0;
+      let _ := cells.store b inherited 0;
+      let _ := leaks b reached 0;
+      let _ := rings.forget b count;
+      let _ := cells.store b block_sum 0;
+      backs
+    )
 
 let indices : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached count values -> match subranges.find b reached 1 with
@@ -300,7 +318,7 @@ let take : bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // Only one block may lead to the loop.
-let can_start : bytes -> u32 -> bool :=
+let {pub} can_start : bytes -> u32 -> bool :=
   | b h -> match rings.is_header b h with
     | false -> false
     | true  -> match rings.stamp_of b h |> has_copy b with
@@ -365,7 +383,7 @@ let {pub} first_of : bytes -> u32 -> u32 :=
 let {pub} ends_in_old : bytes -> u32 -> bool :=
   | b h -> 0 < get (b, leaking + h)
 
-let leaves : bytes -> u32 -> bool :=
+let {pub} leaves : bytes -> u32 -> bool :=
   | b h -> match ends_in_old b h with
     | false -> true
     | true  -> cells.load b ends_late + cells.load b acts_first = 0
@@ -411,11 +429,7 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _ := match code.operation b at with
         | 31 -> match goes b h n at with
           | false -> cells.store b one_stays 1
-          | true  -> (
-            let count := cells.load b gone_count;
-            let _     := cells.store4 b (gone + 4 * count) at;
-            cells.store b gone_count (count + 1)
-          )
+          | true  -> drop b at
         | 21 -> cells.store b calls_there 1
         | 63 -> cells.store b calls_there 1
         | _  -> 0;
@@ -429,7 +443,7 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // Whether a run can do this twice, and nobody could tell.
-let is_silent : bytes -> u32 -> bool :=
+let {pub} is_silent : bytes -> u32 -> bool :=
   | b at -> match dead.may_trap b at with
     | true  -> false
     | false -> match code.form b at with
@@ -463,6 +477,14 @@ let goes : bytes -> u32 -> u32 -> u32 -> bool :=
 // Whether the check at a place is one of those that go.
 let {pub} is_gone : bytes -> u32 -> bool :=
   | b at -> cells.load b gone_count |> among b at
+
+// The copy does not have the instruction at a place.
+let {pub} drop : bytes -> u32 -> u32 :=
+  | b at -> (
+    let count := cells.load b gone_count;
+    let _     := cells.store4 b (gone + 4 * count) at;
+    cells.store b gone_count (count + 1)
+  )
 
 let among : bytes -> u32 -> u32 -> bool :=
   | b at left -> match left with
