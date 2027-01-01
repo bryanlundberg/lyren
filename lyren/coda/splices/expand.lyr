@@ -1,0 +1,159 @@
+// Request X of next_coda: put the code of each splice in its place, see README.md. The
+// input is that of every request and the output is one of
+//
+//   a tree image, which the driver has checked like one from the parser
+//   kept                the program stays as it is
+//   limit code@<place>  the code of the splice at place grows over a limit
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, bytes, put)
+
+let expand_splices : bytes -> bytes -> u32 :=
+  | b e -> (
+    let (root, _) := load_as_read b e;
+    let x    := alloc splice_table_size;
+    let _    := store_word x splice_room splice_cells;
+    let _    := note_declarations b e (first_child b root);
+    let _    := number_declarations e 0;
+    let done := expand_declarations b e x (first_child b root) 0;
+    match load_word x splice_state = splice_limit with
+      | true  -> (
+        let _ := write_arena_bytes "limit code@" 0 11;
+        let _ := print_decimal (load_word x splice_at);
+        write 10
+      )
+      | false -> match done with
+        | 0 -> write_arena_bytes "kept\n" 0 5
+        | _ -> (
+          let _ := set_heights b root;
+          write_tree b root
+        )
+  )
+
+// Let the name of each declaration mean the declaration itself.
+let note_declarations : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let name := first_child b node;
+      let _    := match node_kind b node = tree_declaration with
+        | false -> 0
+        | true  -> match name with
+          | 0 -> 0
+          | _ -> store_word e (mark_row name + 4) own_declaration;
+      note_declarations b e (next_sibling b node)
+    )
+
+// The mark of such a name until number_declarations gives it its index.
+let own_declaration := 2097151
+
+let number_declarations : bytes -> u32 -> u32 :=
+  | e index -> match index < declaration_count e with
+    | false -> 0
+    | true  -> (
+      let name := declaration_name e index;
+      let _    := match name with
+        | 0 -> 0
+        | _ when meaning_mark e name = own_declaration ->
+          store_word e (mark_row name + 4) (declared_mark + 1 + index)
+        | _                                            -> 0;
+      number_declarations e (index + 1)
+    )
+
+// A declaration whose splices are unknown stays as it is, and so does the room that it
+// took. A limit ends the walk.
+let expand_declarations : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e x node done -> match node with
+    | 0 -> done
+    | _ -> (
+      let value := last_sibling b (first_child b node);
+      let more  := match splices_in b node value with
+        | false -> 0
+        | true  -> expand_declaration b e x node value;
+      match load_word x splice_state = splice_limit with
+        | true  -> done
+        | false -> expand_declarations b e x (next_sibling b node) (done + more)
+    )
+
+let splices_in : bytes -> u32 -> u32 -> bool :=
+  | b node value -> match true with
+    | _ when opposite (node_kind b node = tree_declaration) -> false
+    | _ when first_child b node = 0 -> false
+    | _                             -> has_splice b value 0
+
+// Whether the program itself has a splice here, not only the code in it.
+let has_splice : bytes -> u32 -> u32 -> bool :=
+  | b node quoted -> match true with
+    | _ when splices_now b node quoted     -> true
+    | _ when stage_group b node stage_code -> match quoted with
+      | 0 -> true
+      | _ -> one_has_splice b (first_child b node) (quoted - 1)
+    | _ -> match quoted_body b node with
+      | 0 -> one_has_splice b (first_child b node) quoted
+      | _ -> one_has_splice b (first_child b node) (quoted + 1)
+
+let splices_now : bytes -> u32 -> u32 -> bool :=
+  | b node quoted -> match quoted with
+    | 0 -> 0 < spliced_code b node
+    | _ -> false
+
+let one_has_splice : bytes -> u32 -> u32 -> bool :=
+  | b node quoted -> match node with
+    | 0 -> false
+    | _ when has_splice b node quoted -> true
+    | _                               -> one_has_splice b (next_sibling b node) quoted
+
+let expand_declaration : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e x node value -> (
+    let nodes  := load_word b 20;
+    let length := source_length b;
+    let _      := store_word x splice_scope      0;
+    let _      := store_word x splice_in_pattern 0;
+    let _      := store_word x splice_under_type 0;
+    let copy   := splice_copy b e x value 0;
+    match load_word x splice_state with
+      | 0   -> (
+        let _ := store_word b (slot_of b node value) copy;
+        1
+      )
+      | why -> (
+        let _ := store_word b 20 nodes;
+        let _ := store_word b 8  length;
+        let _ := match why = splice_unknown with
+          | true  -> store_word x splice_state 0
+          | false -> 0;
+        0
+      )
+  )
+
+// The word that leads to a child of a node.
+let slot_of : bytes -> u32 -> u32 -> u32 :=
+  | b node child -> match first_child b node = child with
+    | true  -> node + 12
+    | false -> slot_behind b (first_child b node) child
+
+let slot_behind : bytes -> u32 -> u32 -> u32 :=
+  | b node child -> match next_sibling b node = child with
+    | true  -> node + 16
+    | false -> slot_behind b (next_sibling b node) child
+
+// The heights of the declarations and of the root.
+let set_heights : bytes -> u32 -> u32 :=
+  | b root -> (
+    let _ := heights_from b (first_child b root);
+    set_height_of b root
+  )
+
+let heights_from : bytes -> u32 -> u32 :=
+  | b node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := set_height_of b node;
+      heights_from b (next_sibling b node)
+    )
+
+let set_height_of : bytes -> u32 -> u32 :=
+  | b node -> match first_child b node with
+    | 0     -> 0
+    | child -> put (b, node + 2, tallest_sibling b child 0 + 1)

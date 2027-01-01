@@ -32,13 +32,16 @@ out as functions, and no later stage reads them:
 | `splice c` | `(c) *` |
 
 The sign `*` stands for a `()` with a mark. With it the names keep their meaning without
-a renaming, since the scopes are those of functions. The evaluator, the generator and
-Coda run code as they run any function, and no expansion copies a tree. The price is that a build
-puts nothing in place yet: an optimizer sees the calls of the functions and not
-one expression. Nobody can tell the difference by a value or an effect. A program can run
-out of stack, since a tail call in a quotation is none for the function that splices it
-([#10354](https://github.com/lyren-lang/lyren/issues/10354)).
-[Code without closures](closure_free.md) measures the price.
+a renaming, since the scopes are those of functions. The evaluator and the generator run
+code as they run any function.
+
+**The direct compiler puts code in its place.** Behind all checks
+[request `X`](../coda/splices/README.md) computes what each splice stands for and writes the
+expression there, with a new name for each local. The new tree is checked like any source.
+So a tail call in a quotation is one of the function that splices it, makers by recursion
+work in a native program, and no closure is left for the optimizer. Code that holds an
+owner stays a function, and so does code over the limit of a build, which `N39` names.
+[Code without closures](closure_free.md) measures it.
 
 | Filter | Its part |
 | --- | --- |
@@ -62,8 +65,8 @@ away may be spliced once, and `quote (splice c + splice c)` rejects it, as
 - An input for code needs its type, as `(c : expr u32)` or in a signature. Without one,
   `splice c` tells nothing about `c`.
 - A function that makes code by recursion, as `power` in chapter 40, runs in the
-  evaluator. The generator has no such recursion through functions yet and gives
-  `unsupported recursion`.
+  evaluator and in a program of the direct compiler. The generator has no such recursion
+  through functions yet and gives `unsupported recursion`.
 - `fail` in what computes the code is `unsupported effects`. The
   [full profile](../.x/spec/52-comptime.md#effects-and-private-storage)
   allows recovery in the build and stops on unhandled failure.

@@ -1,0 +1,288 @@
+=== spliced_shadow
+// Each x keeps the meaning that it has where the source writes it: 7 in main, 1 in wrap.
+let env.core.syntax.(expr, quote, splice)
+
+let wrap : (expr u32 -> expr u32) -> expr u32 :=
+  | f -> quote (
+    let x := 1;
+    splice (f (quote x)) + x * 100
+  )
+
+let {pub} main : () -> u32 :=
+  | () -> (
+    let x := 7;
+    splice (wrap (| y -> quote (splice y * 10 + x)))
+  )
+
+=== spliced_global
+// Code may call a function whose name is that of a local at the splice.
+let env.core.syntax.(expr, quote, splice)
+
+let more : u32 -> u32 :=
+  | x -> x + 100
+
+let use : expr u32 -> expr u32 :=
+  | c -> quote (more (splice c))
+
+let {pub} main : () -> u32 :=
+  | () -> (
+    let more := 1;
+    splice (use (quote more))
+  )
+
+=== spliced_widths
+// The 200 is a u8, though nothing around it says so in its place, and the product is an i32.
+let env.core.(num.(i32, u32, u8), syntax.(expr, quote, splice))
+
+let big : () -> expr u8 :=
+  | () -> quote 200
+
+let wider : expr u8 -> expr u32 :=
+  | c -> quote (
+    let sum := splice c + splice c;
+    u32 sum
+  )
+
+let shift : expr i32 -> expr i32 :=
+  | c -> quote (splice c * -2 + -3)
+
+let {pub} main : () -> (u32, i32) :=
+  | () -> (splice (wider (big ())), splice (shift (quote (-7))))
+
+=== spliced_power
+// A maker that calls itself leaves four products.
+let env.core.syntax.(expr, quote, splice)
+
+let power : u32 -> expr u32 -> expr u32 :=
+  | 0 _ -> quote 1
+  | n x -> quote (splice x * splice (power (n - 1) x))
+
+let {pub} main : () -> u32 :=
+  | () -> (
+    let y := 5;
+    splice (power 4 (quote y))
+  )
+
+=== spliced_choice
+// A bool of the source picks the code, and a let in a maker holds code.
+let env.core.(bool.(bool, false, true), syntax.(expr, quote, splice))
+
+let fast := true
+
+let pick : bool -> expr u32 -> expr u32 -> expr u32 :=
+  | true a _  -> a
+  | false _ b -> b
+
+let twice : expr u32 -> expr u32 :=
+  | c -> (
+    let d := quote (splice c + 1);
+    quote (splice d * splice d)
+  )
+
+let {pub} main : () -> (u32, u32) :=
+  | () -> (
+    let x := 5;
+    (splice (pick fast (quote (x + 1)) (quote (x * 100))), splice (twice (quote x)))
+  )
+
+=== spliced_arms
+// A number of the maker and a number of the run in the same match, with a guard.
+let env.core.syntax.(expr, quote, splice)
+
+let step : u32 -> expr u32 -> expr u32 :=
+  | 0 c -> c
+  | k c -> quote (
+    match splice c with
+      | 0             -> k
+      | x when x < 10 -> splice (step (k - 1) (quote (x + k)))
+      | _             -> 99
+  )
+
+let {pub} main : () -> (u32, u32, u32) :=
+  | () -> (
+    let x := 2;
+    let k := 0;
+    (
+      splice (step 3 (quote x)),
+      splice (step 3 (quote k)),
+      splice (step 2 (quote (x * 9)))
+    )
+  )
+
+=== spliced_effects
+// Effects run where the splice stands, and once for each splice.
+let env.core.(effect.(log), syntax.(expr, quote, splice))
+
+let both : expr (u32 / log) -> expr (u32 / log) :=
+  | c -> quote (
+    log "before";
+    let a := splice c;
+    let b := splice c;
+    a * 10 + b
+  )
+
+let turned : expr (u32 / log) -> expr (u32 / log) -> expr (u32 / log) :=
+  | a b -> quote (splice b - splice a)
+
+let {pub} main : () -> u32 / log :=
+  | () -> (
+    let n := 3;
+    let r := splice (
+      both (
+        quote (
+          (
+            log "inside";
+            n + 1
+          )
+        )
+      )
+    );
+    log "after";
+    r + splice (
+      turned (
+        quote (
+          (
+            log "a";
+            1
+          )
+        )
+      ) (
+        quote (
+          (
+            log "b";
+            5
+          )
+        )
+      )
+    )
+  )
+
+=== spliced_state
+// The state monad of tests/next/rules/types/code_state.lyr. Its functions take and give
+// functions in the build, and none of them is left.
+let env.core.(num.(u32), syntax.(expr, quote, splice))
+
+let pure : a -> expr u32 -> (a -> expr u32 -> expr r) -> expr r :=
+  | x s k -> k x s
+
+let onward :
+  (a -> expr u32 -> (b -> expr u32 -> expr r) -> expr r) -> (b -> expr u32 -> expr r) ->
+    a -> expr u32 -> expr r :=
+  | f k x s -> f x s k
+
+let bind :
+  (expr u32 -> (a -> expr u32 -> expr r) -> expr r) ->
+    (a -> expr u32 -> (b -> expr u32 -> expr r) -> expr r) -> expr u32 ->
+    (b -> expr u32 -> expr r) -> expr r :=
+  | m f s k -> m s (onward f k)
+
+let get : expr u32 -> (expr u32 -> expr u32 -> expr r) -> expr r :=
+  | s k -> k s s
+
+// Binds the new state once.
+let set : expr u32 -> expr u32 -> (() -> expr u32 -> expr r) -> expr r :=
+  | t _ k -> quote (
+    let now := splice t;
+    splice (k () (quote now))
+  )
+
+let last :
+  expr u32 -> expr u32 -> expr u32 -> (expr u32 -> expr u32 -> expr (u32, u32)) ->
+    expr (u32, u32) :=
+  | n m s k -> pure (quote (splice n * splice m)) s k
+
+let second :
+  expr u32 -> () -> expr u32 -> (expr u32 -> expr u32 -> expr (u32, u32)) ->
+    expr (u32, u32) :=
+  | n _ s k -> bind get (last n) s k
+
+let first :
+  expr u32 -> expr u32 -> expr u32 -> (expr u32 -> expr u32 -> expr (u32, u32)) ->
+    expr (u32, u32) :=
+  | k n s k2 -> bind (set (quote (splice n + splice k))) (second n) s k2
+
+let finish : expr u32 -> expr u32 -> expr (u32, u32) :=
+  | x t -> quote (splice x, splice t)
+
+let step : u32 -> u32 -> (u32, u32) :=
+  | k s -> splice (bind get (first (quote k)) (quote s) finish)
+
+let {pub} main : () -> (u32, u32) :=
+  | () -> step 3 7
+
+=== spliced_loop
+// The call in the code is a tail call of the function that splices it (#10354).
+let env.core.(effect.(diverge), syntax.(expr, quote, splice))
+
+let next :
+  expr u32 -> expr (u32 / diverge) -> expr (u32 / diverge) -> expr (u32 / diverge) :=
+  | n stop more -> quote (
+    match splice n with
+      | 0 -> splice stop
+      | _ -> splice more
+  )
+
+let run : u32 -> u32 -> u32 / diverge :=
+  | n sum -> splice (next (quote n) (quote sum) (quote (run (n - 1) (sum + n))))
+
+let {pub} main : () -> u32 / diverge :=
+  | () -> run 1000 0
+
+=== spliced_kept_owner
+// Code that holds a count gives it back when the code is dropped, also if the code never
+// ran. The expression would keep the count to the end of pick, and w would still find it.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(fail),
+  failure.(oom, out_of_range),
+  mem.(alloc),
+  option.(none, some),
+  syntax.(expr, quote, splice),
+)
+
+let maybe : expr u32 -> expr u32 -> expr u32 :=
+  | n c -> quote (
+    match splice n with
+      | 0 -> 9
+      | _ -> splice c
+  )
+
+let read : rc u32 -> u32 :=
+  | _ -> 5
+
+let pick : u32 -> (u32, u32) / alloc, fail oom, fail out_of_range :=
+  | n -> (
+    let a     := rc.new 7;
+    let w     := rc.downgrade a;
+    let r     := splice (maybe (quote n) (quote (read a)));
+    let alive := match rc.upgrade w with
+      | some _ -> 1
+      | none   -> 0;
+    (r, alive)
+  )
+
+let {pub} main : () -> u32 / alloc, fail oom, fail out_of_range :=
+  | () -> (
+    let (r, alive) := pick 0;
+    r * 10 + alive
+  )
+
+=== spliced_grown_sum
+// 2^16 additions are over the limit of a build, so the code stays a tree of functions.
+let env.core.syntax.(expr, quote, splice)
+
+let two : expr u32 -> expr u32 :=
+  | c -> quote (splice c + splice c)
+
+let four : expr u32 -> expr u32 :=
+  | c -> two (two c)
+
+let many : expr u32 -> expr u32 :=
+  | c -> four (four (four (four (four (four (four (four c)))))))
+
+let unless_zero : u32 -> u32 :=
+  | 0 -> 3
+  | n -> splice (many (quote n))
+
+let {pub} main : () -> u32 :=
+  | () -> unless_zero 0

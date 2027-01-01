@@ -1,0 +1,425 @@
+// The expression of a splice, written out in the place of the splice. Each declaration
+// with a splice is copied as a whole, and each local that it binds gets a name that
+// nothing else has. So no binder can take a name of another scope, and the checker reads
+// the copy as any source. values.lyr computes the code.
+//
+// The copy is given up if it could mean anything else: a type that names a local, a name
+// that nobody explains and that is spelled as a local, a number without a scalar type,
+// and code that holds an owner, which a program gives back when it drops the code.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put, size)
+
+// Copy an expression of the program, or of code if quoted is zero and a splice puts it
+// here. A splice inside a quotation is part of that code and stays.
+let splice_copy : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e x node quoted -> match splice_enter x with
+    | false -> splice_leave x 0
+    | true  -> (
+      let code := match quoted with
+        | 0 -> spliced_code b node
+        | _ -> 0;
+      let copy := match code with
+        | 0 -> splice_form b e x node quoted
+        | _ -> spliced_here b e x node code;
+      splice_leave x copy
+    )
+
+let splice_form : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e x node quoted -> (
+    let child := first_child b node;
+    match node_kind b node with
+      | 1  -> copy_name b e x node
+      | 2  -> typed_number b e x node (like_node b x node 0)
+      | 3  -> copy_children  b e x node quoted
+      | 6  -> copy_operation b e x node quoted
+      | 7  -> copy_call      b e x node quoted
+      | 8  -> copy_group     b e x node quoted
+      | 9  -> copy_children  b e x node quoted
+      | 10 -> copy_scope     b e x node quoted
+      | 11 -> (
+        let first := splice_copy b e x child quoted;
+        let _     := link_copy b x first (copy_type b x (next_sibling b child));
+        like_node b x node first
+      )
+      | 12 -> match quoted_body b node with
+        | 0 -> copy_children b e x node quoted
+        | _ -> copy_children b e x node (quoted + 1)
+      | 13 -> copy_scope b e x node quoted
+      | 14 -> (
+        let inside := load_word x splice_in_pattern;
+        let _      := store_word x splice_in_pattern 1;
+        let copy   := copy_children b e x node quoted;
+        store_word x splice_in_pattern inside |> after copy
+      )
+      | 15 -> copy_type b x node
+      | 19 -> copy_type b x node
+      | 16 -> copy_children b e x node quoted
+      | 17 -> copy_children b e x node quoted
+      | 22 -> copy_children b e x node quoted
+      | 25 -> match names_part b e child with
+        | false -> copy_children b e x node quoted
+        | true  -> (
+          let first := like_node b x child 0;
+          let _     := copy_later b e x (next_sibling b child) first quoted;
+          like_node b x node first
+        )
+      | 26 -> (
+        let first := splice_copy b e x child quoted;
+        let _     := copy_labels b x (next_sibling b child) first;
+        like_node b x node first
+      )
+      | 27 -> copy_prefix   b e x node quoted
+      | 29 -> copy_children b e x node quoted
+      | 30 -> copy_children b e x node quoted
+      | _  -> splice_stop x splice_unknown
+  )
+
+let copy_name : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e x name -> match marked_meaning e name with
+    | means_local binder -> splice_found x (load_word x splice_scope) binder
+      |> copy_local b e x name
+    | means_nothing    -> match true with
+      | _ when nameless b name   -> like_node b x name 0
+      | _ when binds_here e name -> copy_binder b x name
+      | _ when spelled_as_local b x (load_word x splice_scope) name ->
+        splice_stop x splice_unknown
+      | _ -> like_node b x name 0
+    | means_declared _ -> like_node b x name 0
+    | means_prelude    -> like_node b x name 0
+
+// A name of the running program, or a number that the maker computed.
+let copy_local : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e x name value -> match value with
+    | 0 -> splice_stop x splice_unknown
+    | _ -> match load_word x value with
+      | 1 -> written_number b e x name (load_word x (value + 4))
+      | 6 when holds_owner e x name value -> splice_stop x splice_unknown
+      | 6 -> renamed b x name (load_word x (value + 4)) (load_word x (value + 8))
+      | _ -> splice_stop x splice_unknown
+
+let written_number : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e x name value -> (
+    let start := source_length b + 1;
+    let _     := splice_byte   b x 10;
+    let _     := splice_digits b x value;
+    let head  := tree_number + number_width value 0 * 16777216;
+    let copy  := splice_node b x head start (source_length b) 0;
+    typed_number b e x name copy
+  )
+
+// Write letters behind the source, which ends in a line for each.
+let splice_byte : bytes -> bytes -> u32 -> u32 :=
+  | b x byte -> (
+    let length := source_length b;
+    match length < syntax_source_limit with
+      | false -> splice_stop x splice_limit
+      | true  -> (
+        let _ := put (b, syntax_source_base + length, byte);
+        store_word b 8 (length + 1)
+      )
+  )
+
+let splice_digits : bytes -> bytes -> u32 -> u32 :=
+  | b x value -> (
+    let _ := match value < 10 with
+      | true  -> 0
+      | false -> splice_digits b x (value / 10);
+    splice_byte b x (48 + value % 10)
+  )
+
+// The bits of a number, which leaves.lyr notes in the fact of its node.
+let number_width : u32 -> u32 -> u32 :=
+  | value bits -> match value with
+    | 0 when bits = 0 -> 1
+    | 0               -> bits
+    | _               -> number_width (value / 2) (bits + 1)
+
+// The new record of a node. Its children stand in front of it, as the parser has them.
+let splice_node : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x head start end child -> (
+    let node   := load_word b 20;
+    let height := tallest_sibling b child 0 + 1;
+    match true with
+      | _ when opposite (splice_going x)   -> 0
+      | _ when syntax_node_end < node + 20 -> splice_stop x splice_limit
+      | _ when splice_most_depth < height  -> splice_stop x splice_limit
+      | _ -> (
+        let fact := head / 16777216 * 16777216;
+        let _    := store_word b 20 (node + 20);
+        let _    := store_word b node (fact + height * 65536 + head % 65536);
+        let _    := store_word b (node + 4)  start;
+        let _    := store_word b (node + 8)  end;
+        let _    := store_word b (node + 12) child;
+        let _    := store_word b (node + 16) 0;
+        node
+      )
+  )
+
+let tallest_sibling : bytes -> u32 -> u32 -> u32 :=
+  | b node height -> match node with
+    | 0 -> height
+    | _ when height < node_height b node ->
+      tallest_sibling b (next_sibling b node) (node_height b node)
+    | _ -> tallest_sibling b (next_sibling b node) height
+
+// A number in code has the type that the checker gave it there. Where it stands now
+// nothing may ask for that type, so it is written in front. Patterns get theirs from
+// the value.
+let typed_number : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e x node copy -> match true with
+    | _ when opposite (splice_going x)         -> 0
+    | _ when 0 < load_word x splice_in_pattern -> copy
+    | _ when 0 < load_word x splice_under_type -> copy
+    | _ -> match scalar_kind e node with
+      | 0    -> splice_stop x splice_unknown
+      | kind -> (
+        let start := source_length b + 1;
+        let _     := splice_byte b x 10;
+        let _     := spell_word b x (spelled_scalar kind) 0;
+        let word  := scalar_code kind * 16777216 + module_builtin * 256 + tree_name;
+        let name  := splice_node b x word start (source_length b) 0;
+        let _     := link_copy b x name copy;
+        splice_node b x (tree_apply + 512) start (load_word b (node + 8)) name
+      )
+
+let spell_word : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b x word i -> match i < size word with
+    | false -> 0
+    | true  -> (
+      let _ := splice_byte b x (get (word, i));
+      spell_word b x word (i + 1)
+    )
+
+let link_copy : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b x node next -> match splice_going x with
+    | true  -> store_word b (node + 16) next
+    | false -> 0
+
+// Code that stands for a name of another scope holds the value of that name. A value
+// that does not copy is given back with the code, whether it ran or not. A written
+// expression would keep it longer.
+let holds_owner : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e x name value -> match load_word x (value + 12) = load_word x splice_level with
+    | true  -> false
+    | false -> match load_word e (mark_row name) with
+      | 0 -> true
+      | number -> (
+        let ty := resolve e (elaborate_type_base + (number - 1) * 16);
+        match type_kind e ty = type_mut with
+          | true  -> false
+          | false -> opposite (copies_as_read e ty)
+      )
+
+// The name has no word code and no number any more, as it is spelled like no other.
+let renamed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x name start end -> splice_node b x (load_word b name % 65536) start end 0
+
+let like_node : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b x node child ->
+    splice_node b x (load_word b node) (load_word b (node + 4)) (load_word b (node + 8))
+      child
+
+let copy_binder : bytes -> bytes -> u32 -> u32 :=
+  | b x name -> (
+    let fresh := load_word x splice_fresh + 1;
+    let _     := store_word x splice_fresh fresh;
+    let start := source_length b + 1;
+    let _     := splice_byte b x 10;
+    let _     := spell_binder b x (node_start b name) (node_end b name);
+    let _     := splice_byte   b x 35;
+    let _     := splice_digits b x fresh;
+    let end   := source_length b;
+    let value := splice_cell x built_name start end (load_word x splice_level);
+    let _     := splice_bind x name value;
+    renamed b x name start end
+  )
+
+// The letters of a binder up to the first blank. A binder that the parser made covers
+// more of the source than a name.
+let spell_binder : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b x i stop -> match i < stop with
+    | false -> 0
+    | true  -> match source_byte b i with
+      | byte when byte < 33 -> 0
+      | byte -> (
+        let _ := splice_byte b x byte;
+        spell_binder b x (i + 1) stop
+      )
+
+let spelled_as_local : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b x scope name -> match scope with
+    | 0 -> false
+    | _ when spelled_same b (load_word x scope) name -> true
+    | _ -> spelled_as_local b x (load_word x (scope + 8)) name
+
+let copy_children : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e x node quoted -> match first_child b node with
+    | 0     -> like_node b x node 0
+    | child -> (
+      let first := splice_copy b e x child quoted;
+      let _     := copy_later b e x (next_sibling b child) first quoted;
+      like_node b x node first
+    )
+
+let copy_later : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e x node before quoted -> match node with
+    | 0 -> 0
+    | _ when opposite (splice_going x) -> 0
+    | _ -> (
+      let copy := splice_copy b e x node quoted;
+      let _    := link_copy b x before copy;
+      copy_later b e x (next_sibling b node) copy quoted
+    )
+
+// The checker gives the count of a shift no type of its own, so the count stays bare.
+let copy_operation : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e x node quoted -> (
+    let left  := first_child b node;
+    let right := next_sibling b left;
+    let bare  := match node_kind b right = tree_number with
+      | true  -> load_word e (mark_row right) = 0
+      | false -> false;
+    match bare with
+      | false -> copy_children b e x node quoted
+      | true  -> (
+        let first := splice_copy b e x left quoted;
+        let _     := link_copy b x first (like_node b x right 0);
+        like_node b x node first
+      )
+  )
+
+// A number right behind the name of its type needs no second one.
+let copy_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e x node quoted -> match names_scalar b e (first_child b node) with
+    | true  -> under_type b e x node quoted
+    | false -> copy_children b e x node quoted
+
+let names_scalar : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match node_kind b head = tree_name with
+    | false -> false
+    | true  -> match meaning_mark e head = prelude_mark with
+      | false -> false
+      | true  -> match node_fact b head with
+        | 6    -> true
+        | 18   -> true
+        | 28   -> true
+        | 58   -> true
+        | 59   -> true
+        | code -> code - 33 < 7
+
+let under_type : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e x node quoted -> (
+    let before := load_word x splice_under_type;
+    let _      := store_word x splice_under_type 1;
+    let copy   := copy_children b e x node quoted;
+    store_word x splice_under_type before |> after copy
+  )
+
+// A value, once a step after it ran.
+let after : u32 -> u32 -> u32 :=
+  | value _ -> value
+
+// Braces hold types. The parentheses around the code of a splice inside a quotation lead
+// back to the stage around that quotation. Those around a single operand say nothing in a
+// tree and would only make it higher, and the lowering reads 64 levels.
+let copy_group : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e x node quoted -> match true with
+    | _ when node_detail b node = 123 -> copy_type b x node
+    | _ when node_fact b node = stage_code   -> match quoted with
+      | 0 -> splice_stop x splice_unknown
+      | _ -> copy_children b e x node (quoted - 1)
+    | _ when stage_mark b node = stage_value -> splice_stop x splice_unknown
+    | _ when groups_operand b x node -> splice_copy b e x (first_child b node) quoted
+    | _                              -> copy_children b e x node quoted
+
+// A type stays as it is, unless a name in it could be that of a local. The copy shares
+// what it holds.
+let copy_type : bytes -> bytes -> u32 -> u32 :=
+  | b x node -> match node with
+    | 0 -> 0
+    | _ when type_names_local b x node -> splice_stop x splice_unknown
+    | _                                -> like_node b x node (first_child b node)
+
+let type_names_local : bytes -> bytes -> u32 -> bool :=
+  | b x node -> match node_kind b node = tree_name with
+    | true  -> spelled_as_local b x (load_word x splice_scope) node
+    | false -> types_name_local b x (first_child b node)
+
+let types_name_local : bytes -> bytes -> u32 -> bool :=
+  | b x node -> match node with
+    | 0 -> false
+    | _ when type_names_local b x node -> true
+    | _                                -> types_name_local b x (next_sibling b node)
+
+let groups_operand : bytes -> bytes -> u32 -> bool :=
+  | b x node -> match true with
+    | _ when 0 < load_word x splice_in_pattern    -> false
+    | _ when 0 < node_fact b node                 -> false
+    | _ when opposite (splice_plain_group b node) -> false
+    | _ -> match first_child b node |> node_kind b with
+      | 1 -> true
+      | 2 -> true
+      | 6 -> true
+      | 7 -> true
+      | 8 -> true
+      | _ -> false
+
+// The names that a clause or a sequence binds end with it.
+let copy_scope : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e x node quoted -> (
+    let scope := load_word x splice_scope;
+    let copy  := copy_children b e x node quoted;
+    store_word x splice_scope scope |> after copy
+  )
+
+// The label of a field in x := e, which means nothing by itself.
+let names_part : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node = tree_name with
+    | false -> false
+    | true  -> match marked_meaning e node with
+      | means_nothing    -> opposite (binds_here e node)
+      | means_local _    -> false
+      | means_declared _ -> false
+      | means_prelude    -> false
+
+let copy_labels : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b x node before -> match node with
+    | 0 -> 0
+    | _ when opposite (splice_going x) -> 0
+    | _ when 2 < node_kind b node      -> splice_stop x splice_unknown
+    | _ -> (
+      let copy := like_node b x node 0;
+      let _    := link_copy b x before copy;
+      copy_labels b x (next_sibling b node) copy
+    )
+
+// A minus in front of a number is part of the number.
+let copy_prefix : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e x node quoted -> match node_kind b (first_child b node) = tree_number with
+    | false -> copy_children b e x node quoted
+    | true  -> typed_number b e x node (under_type b e x node quoted)
+
+let spliced_here : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e x node code -> (
+    let level := load_word x splice_level;
+    let _     := match level with
+      | 0 -> store_word x splice_at (node_start b node)
+      | _ -> 0;
+    let value := built_value b e x code;
+    let scope := load_word x splice_scope;
+    let copy  := match true with
+      | _ when opposite (splice_going x)                 -> 0
+      | _ when opposite (load_word x value = built_code) -> splice_stop x splice_unknown
+      | _ -> (
+        let _    := store_word x splice_level (level + 1);
+        let _    := store_word x splice_scope (load_word x (value + 8));
+        let bare := load_word x splice_under_type;
+        let _    := store_word x splice_under_type 0;
+        let made := splice_copy b e x (load_word x (value + 4)) 0;
+        store_word x splice_under_type bare |> after made
+      );
+    let _ := store_word x splice_scope scope;
+    let _ := store_word x splice_level level;
+    copy
+  )

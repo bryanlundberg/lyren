@@ -15,6 +15,9 @@ The lowering is a pipe of four filters, which pass their tables on ([state.lyr](
 
 `//coda/graph:coda_dis` disassembles Wire v2 to [text](../../coda/graph/dis.md).
 
+The letter `X` alone gives the tree back with [the code of each splice in its
+place](splices/README.md), which the driver does first.
+
 The letter `S` in front of a request asks for the [source ranges](origins.md) of its
 instructions instead of the module.
 

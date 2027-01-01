@@ -16,8 +16,9 @@ it depends on an optimizer. The paper shows no times.
 
 ## What Lyren does today
 
-A build removes nothing: `quote e` becomes a function and `splice c` a call
-([how](quotes.md)). Two programs of the paper are written here in three ways, as a
+The direct compiler puts the code of each splice in its place ([how](../coda/splices/README.md)),
+and the last table of this section measures that. When this page was written a build removed
+nothing: `quote e` became a function and `splice c` a call. Two programs of the paper are written here in three ways, as a
 direct program, with plain functions, and with quotations
 ([state monad](../../tests/next/rules/types/code_state.lyr),
 [stream with `concat_map`](../../tests/next/rules/types/code_stream.lyr)). The last
@@ -43,6 +44,16 @@ stream is the one with quotations, with each splice put in place by hand.
   the same way.
 - **Expansion is enough.** The version expanded by hand is as fast as the direct one.
 
+With the code in place, on an M2 Max (arm64, macOS), best of five:
+
+| Program | Calls and other uses of closures in Coda before the optimizer | 199,990,000 items |
+| --- | --- | --- |
+| State, quotations | 0, before 54 | |
+| Stream, quotations | 0, before 68 | 175 ms, before `the call stack is full` |
+| Stream, a loop by hand | 0 | 177 ms |
+
+As a WASI command the stream takes 553 bytes and took 2,080.
+
 ## What the checker refuses
 
 The shape of the paper's programs fits, but not in general. `bind` of the state monad
@@ -52,7 +63,7 @@ works with letters for the values, and the steps need names of their own.
 | --- | --- |
 | `let` before a continuation, `quote (let now := splice c; splice (k (quote now)))` | Accepted for `expr u32`, `unsupported generic` for `expr a` |
 | The state of `concat_map` has a type that depends on the outer item | `unsupported generic` for a type from a function such as `bool -> type 0`. The stream has one state type for all inner streams |
-| Code made by recursion | Only in the evaluator |
+| Code made by recursion | In the evaluator and the direct compiler |
 
 ## Where owners and effects change the translation
 
@@ -76,15 +87,14 @@ Effect rows need no change: the row is on the code, so a splice has it in either
 
 **No change to [chapter 52](../.x/spec/52-comptime.md), and no lint yet.**
 
-- **A guarantee would be false today.** First a build has to put the code of each splice in
-  place ([#10354](https://github.com/lyren-lang/lyren/issues/10354)). The
-  [stage check](phases.lyr) already rejects an argument of a splice that needs a value of
-  the run, so nothing of it has to stay.
-- **Then the type `expr t` says most of it.** What makes code is gone, and a closure stays
-  only where the code itself has a function. Lyren allows that, as
+- **A guarantee still has exceptions.** The direct compiler puts code in place, but code
+  that holds an owner stays a function, and the evaluator and the generator never expand
+  ([what stays](../coda/splices/README.md#what-stays-a-function)).
+- **Without them the type `expr t` says most of it.** What makes code is gone, and a closure
+  stays only where the code itself has a function. Lyren allows that, as
   `quote (| x -> x + splice n)` does, and the paper's object level does not. So the full
   promise also needs a check that the code in one splice has no function as a value.
-- **A lint is for that time.** Today it would report every splice, and its answer for
-  plain functions would depend on the optimizer.
-- **Until then** use plain functions where speed counts. In both programs they leave no
-  call of a closure.
+- **A lint has to follow these exceptions.** It could name each splice whose code stays a
+  function, which today only the evaluator, the generator and code with an owner have.
+- **In a program of the direct compiler** use quotations where speed counts. Plain
+  functions take their choice from the optimizer.

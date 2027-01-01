@@ -1,0 +1,518 @@
+// What the code of a splice is, worked out while the program is built. The maker of the
+// code is a function of the source, so this reads the checked tree and runs the part of it
+// that makers use: functions, numbers, bools and code. Anything else stops with
+// splice_unknown, and the declaration keeps its splices. See README.md.
+//
+// A value is a cell of four words. An environment is a list of cells, each with the node
+// of a binder, its value and the rest. Nothing is taken back, as a build computes little.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The registers at the start of the table.
+let splice_room       := 0
+
+let splice_scope      := 4
+
+let splice_state      := 8
+
+let splice_steps      := 12
+
+let splice_fresh      := 16
+
+let splice_level      := 20
+
+let splice_in_pattern := 24
+
+let splice_under_type := 28
+
+let splice_depth      := 32
+
+let splice_at         := 36
+
+let splice_cells      := 64
+
+let splice_table_size := 1048576
+
+// The states. A limit is an answer for the whole program and the other for a declaration.
+let splice_unknown    := 1
+
+let splice_limit      := 2
+
+let splice_most_steps := 60000
+
+let splice_most_depth := 200
+
+// The first word of a value. A number has its own and the first one that its type may not
+// hold. Code has its expression and its scope, a function its clauses, its scope and the
+// arguments so far. A name of the running program has its letters and the level of its
+// binder.
+let built_number   := 1
+
+let built_bool     := 2
+
+let built_unit     := 3
+
+let built_code     := 4
+
+let built_function := 5
+
+let built_name     := 6
+
+let built_value : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e x node -> match splice_enter x with
+    | false -> splice_leave x 0
+    | true  -> splice_leave x (built_inside b e x (plain_inside b node))
+
+// Go one level down and count a step. false ends the walk.
+let splice_enter : bytes -> bool :=
+  | x -> (
+    let depth := load_word x splice_depth + 1;
+    let steps := load_word x splice_steps + 1;
+    let _     := store_word x splice_depth depth;
+    let _     := store_word x splice_steps steps;
+    let _     := match true with
+      | _ when splice_most_depth < depth -> splice_stop x splice_limit
+      | _ when splice_most_steps < steps -> splice_stop x splice_limit
+      | _                                -> 0;
+    splice_going x
+  )
+
+let splice_stop : bytes -> u32 -> u32 :=
+  | x why -> match load_word x splice_state < why with
+    | true  -> (
+      let _ := store_word x splice_state why;
+      0
+    )
+    | false -> 0
+
+let splice_going : bytes -> bool :=
+  | x -> load_word x splice_state = 0
+
+let splice_leave : bytes -> u32 -> u32 :=
+  | x result -> (
+    let _ := store_word x splice_depth (load_word x splice_depth - 1);
+    result
+  )
+
+let built_inside : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e x node -> match node_kind b node with
+    | 1  -> built_by_name   b e x node
+    | 2  -> built_digits    b e x node
+    | 6  -> built_operation b e x node
+    | 7  -> match spliced_code b node with
+      | 0 -> (
+        let head := first_child b node;
+        let made := built_value b e x head;
+        built_call b e x made (next_sibling b head)
+      )
+      | _ -> splice_stop x splice_unknown
+    | 8  -> match node_detail b node = 40 with
+      | true  -> match first_child b node with
+        | 0 when node_fact b node = 0 -> splice_cell x built_unit 0 0 0
+        | _                           -> splice_stop x splice_unknown
+      | false -> splice_stop x splice_unknown
+    | 10 -> (
+      let scope := load_word x splice_scope;
+      let value := built_steps b e x (first_child b node);
+      let _     := store_word x splice_scope scope;
+      value
+    )
+    | 12 -> (
+      let scope := load_word x splice_scope;
+      match quoted_body b node with
+        | 0    -> splice_cell x built_function (first_child b node) scope 0
+        | body -> splice_cell x built_code body scope 0
+    )
+    | 17 -> (
+      let subject := first_child b node;
+      let value   := built_value b e x subject;
+      let given   := splice_cell x value 0 1 0;
+      let arms    := first_child b (next_sibling b subject);
+      match splice_going x with
+        | true  -> built_arm b e x arms given (load_word x splice_scope)
+        | false -> 0
+    )
+    | _  -> splice_stop x splice_unknown
+
+let built_by_name : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e x name -> match marked_meaning e name with
+    | means_nothing -> splice_stop x splice_unknown
+    | means_local binder   -> (
+      let value := splice_found x (load_word x splice_scope) binder;
+      match value with
+        | 0 -> splice_stop x splice_unknown
+        | _ when load_word x value = built_name -> splice_stop x splice_unknown
+        | _                                     -> value
+    )
+    | means_declared index -> match declared_body b e index with
+      | 0    -> splice_stop x splice_unknown
+      | body -> in_scope b e x 0 body
+    | means_prelude -> match node_fact b name with
+      | 3 -> splice_cell x built_bool 1 0 0
+      | 4 -> splice_cell x built_bool 0 0 0
+      | _ -> splice_stop x splice_unknown
+
+// The value of a binder, or zero.
+let splice_found : bytes -> u32 -> u32 -> u32 :=
+  | x scope binder -> match scope with
+    | 0 -> 0
+    | _ when load_word x scope = binder -> load_word x (scope + 4)
+    | _ -> splice_found x (load_word x (scope + 8)) binder
+
+// The value of a declaration at the top of a module. note_declarations marked the names
+// of those with their own index.
+let declared_body : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> (
+    let name := declaration_name e index;
+    match marked_meaning e name with
+      | means_declared own -> match own = index with
+        | true  -> last_sibling b name
+        | false -> 0
+      | means_nothing -> 0
+      | means_local _ -> 0
+      | means_prelude -> 0
+  )
+
+let in_scope : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e x scope body -> (
+    let before := load_word x splice_scope;
+    let _      := store_word x splice_scope scope;
+    let value  := built_value b e x body;
+    let _      := store_word x splice_scope before;
+    value
+  )
+
+let splice_cell : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | x first second third fourth -> (
+    let cell := load_word x splice_room;
+    match splice_table_size < cell + 16 with
+      | true  -> splice_stop x splice_limit
+      | false -> (
+        let _ := store_word x splice_room (cell + 16);
+        let _ := store_word x cell first;
+        let _ := store_word x (cell + 4)  second;
+        let _ := store_word x (cell + 8)  third;
+        let _ := store_word x (cell + 12) fourth;
+        cell
+      )
+  )
+
+// A number of a scalar type. Each type here holds all up to its most.
+let built_digits : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e x node -> (
+    let most  := number_most (scalar_kind e node);
+    let value := built_digits_value b (node_start b node) (node_end b node) 0;
+    match value < most with
+      | true  -> splice_cell x built_number value most 0
+      | false -> splice_stop x splice_unknown
+  )
+
+let number_most : u32 -> u32 :=
+  | kind -> match kind with
+    | 0 -> 0
+    | _ when kind = type_u8 -> 128
+    | _ when kind = type_i8 -> 128
+    | _                     -> 32768
+
+// The kind of the scalar type of a node, or zero. spelled_scalar has the types.
+let scalar_kind : bytes -> u32 -> u32 :=
+  | e node -> match load_word e (mark_row node) with
+    | 0 -> 0
+    | number -> (
+      let kind := type_kind e (resolve e (elaborate_type_base + (number - 1) * 16));
+      match scalar_code kind with
+        | 0 -> 0
+        | _ -> kind
+    )
+
+// The prelude word of a scalar type, see words.lyr in lyren/elaborate, or zero.
+let scalar_code : u32 -> u32 :=
+  | kind -> match true with
+    | _ when kind = type_u32     -> 6
+    | _ when kind = type_u8      -> 18
+    | _ when kind = type_u64     -> 28
+    | _ when kind - type_i8 < 7  -> 33 + (kind - type_i8)
+    | _ when kind - type_f32 < 2 -> 58 + (kind - type_f32)
+    | _                          -> 0
+
+let built_digits_value : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i stop sum -> match i < stop with
+    | false -> sum
+    | true  -> (
+      let digit := source_byte b i - 48;
+      match true with
+        | _ when 9 < digit   -> 65536
+        | _ when 32767 < sum -> 65536
+        | _                  -> built_digits_value b (i + 1) stop (sum * 10 + digit)
+    )
+
+let built_operation : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e x node -> (
+    let left   := first_child b node;
+    let first  := built_value b e x left;
+    let second := built_value b e x (next_sibling b left);
+    match true with
+      | _ when opposite (splice_going x) -> 0
+      | _ when opposite (load_word x first = built_number)  ->
+        splice_stop x splice_unknown
+      | _ when opposite (load_word x second = built_number) ->
+        splice_stop x splice_unknown
+      | _ -> (
+        let l := load_word x (first  + 4);
+        let r := load_word x (second + 4);
+        match node_detail b node with
+          | 42 -> built_within x (l * r) (load_word x (first + 8))
+          | 43 -> built_within x (l + r) (load_word x (first + 8))
+          | 45 -> built_within x (l - r) (load_word x (first + 8))
+          | 60 -> built_test x (l < r)
+          | 61 -> built_test x (l = r)
+          | 62 -> built_test x (r < l)
+          | _  -> splice_stop x splice_unknown
+      )
+  )
+
+let built_within : bytes -> u32 -> u32 -> u32 :=
+  | x value most -> match value < most with
+    | true  -> splice_cell x built_number value most 0
+    | false -> splice_stop x splice_unknown
+
+let built_test : bytes -> bool -> u32 :=
+  | x answer -> match answer with
+    | true  -> splice_cell x built_bool 1 0 0
+    | false -> splice_cell x built_bool 0 0 0
+
+// What makes the code of a splice, or zero for any other expression.
+let spliced_code : bytes -> u32 -> u32 :=
+  | b node -> match node_kind b node = tree_apply with
+    | false -> 0
+    | true  -> match stage_group b (first_child b node) stage_code with
+      | true  -> first_child b (first_child b node)
+      | false -> 0
+
+let stage_group : bytes -> u32 -> u32 -> bool :=
+  | b node stage -> match node with
+    | 0 -> false
+    | _ -> match node_kind b node = tree_group with
+      | true  -> node_fact b node = stage
+      | false -> false
+
+let built_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e x made argument -> match true with
+    | _ when opposite (splice_going x) -> 0
+    | _ when argument = 0              -> made
+    | _ -> (
+      let value := built_value b e x argument;
+      let next  := match splice_going x with
+        | true  -> built_applied b e x made value
+        | false -> 0;
+      built_call b e x next (next_sibling b argument)
+    )
+
+// Give one more argument to a function and run it if that was the last one. The list of
+// arguments has the last one first, and each cell the number of those up to it.
+let built_applied : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e x made value -> match load_word x made = built_function with
+    | false -> splice_stop x splice_unknown
+    | true  -> (
+      let clauses := load_word x (made + 4);
+      let scope   := load_word x (made + 8);
+      let before  := load_word x (made + 12);
+      let count   := match before with
+        | 0 -> 1
+        | _ -> load_word x (before + 8) + 1;
+      let given  := splice_cell x value before count 0;
+      let inputs := siblings_from b (first_child b (first_child b clauses)) 0;
+      match true with
+        | _ when opposite (splice_going x) -> 0
+        | _ when count < inputs -> splice_cell x built_function clauses scope given
+        | _ -> match splice_enter x with
+          | false -> splice_leave x 0
+          | true  -> splice_leave x (built_arm b e x clauses given scope)
+    )
+
+let siblings_from : bytes -> u32 -> u32 -> u32 :=
+  | b node count -> match node with
+    | 0 -> count
+    | _ -> siblings_from b (next_sibling b node) (count + 1)
+
+// The value of the first clause that takes the arguments. A guard is not read here.
+let built_arm : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e x clause given scope -> match clause with
+    | 0 -> splice_stop x splice_unknown
+    | _ -> (
+      let patterns := first_child b clause;
+      let first    := first_child b patterns;
+      let count    := load_word x (given + 8);
+      match true with
+        | _ when opposite (splice_going x) -> 0
+        | _ when has_guard b patterns      -> splice_stop x splice_unknown
+        | _ when opposite (siblings_from b first 0 = count) ->
+          splice_stop x splice_unknown
+        | _ -> (
+          let before := load_word x splice_scope;
+          let _      := store_word x splice_scope scope;
+          let taken  := built_takes b e x first given 1;
+          let value  := match true with
+            | _ when opposite (splice_going x) -> 0
+            | _ when taken ->
+              built_value b e x (last_sibling b patterns)
+            | _            -> 0;
+          let _ := store_word x splice_scope before;
+          match taken with
+            | true  -> value
+            | false -> built_arm b e x (next_sibling b clause) given scope
+        )
+    )
+
+let has_guard : bytes -> u32 -> bool :=
+  | b part -> match part with
+    | 0 -> false
+    | _ when node_kind b part = tree_guard -> true
+    | _                                    -> has_guard b (next_sibling b part)
+
+let built_takes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e x pattern given place -> match pattern with
+    | 0 -> true
+    | _ -> match built_matches b e x pattern (argument_at x given place) with
+      | true  -> built_takes b e x (next_sibling b pattern) given (place + 1)
+      | false -> false
+
+// Whether a pattern takes a value. The names of the pattern are in scope then.
+let built_matches : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e x pattern value -> (
+    let inside := plain_inside b (sole_pattern b pattern);
+    let form   := load_word x value;
+    match node_kind b inside with
+      | 1 -> built_names b e x inside value
+      | 2 when form = built_number -> (
+        let asked := built_digits_value b (node_start b inside) (node_end b inside) 0;
+        match asked < 32768 with
+          | true  -> asked = load_word x (value + 4)
+          | false -> refuses_pattern x
+      )
+      | 8 when form = built_unit   -> match first_child b inside with
+        | 0 when node_fact b inside = 0 -> true
+        | _                             -> refuses_pattern x
+      | 11 -> built_matches b e x (first_child b inside) value
+      | _  -> refuses_pattern x
+  )
+
+// Through the parentheses that only group, and those around the code of a splice.
+let plain_inside : bytes -> u32 -> u32 :=
+  | b node -> match splice_plain_group b node with
+    | true  -> plain_inside b (first_child b node)
+    | false -> node
+
+let splice_plain_group : bytes -> u32 -> bool :=
+  | b node -> match true with
+    | _ when opposite (node_kind b node = tree_group) -> false
+    | _ when opposite (node_detail b node = 40)       -> false
+    | _ when first_child b node = 0  -> false
+    | _ when 0 < second_child b node -> false
+    | _ -> match node_fact b node with
+      | 0 -> true
+      | 7 -> true
+      | _ -> false
+
+let sole_pattern : bytes -> u32 -> u32 :=
+  | b pattern -> match node_kind b pattern = tree_patterns with
+    | false -> pattern
+    | true  -> match second_child b pattern with
+      | 0 -> sole_pattern b (first_child b pattern)
+      | _ -> pattern
+
+let built_names : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e x name value -> match true with
+    | _ when nameless b name   -> true
+    | _ when binds_here e name -> (
+      let _ := splice_bind x name value;
+      true
+    )
+    | _ when opposite (load_word x value = built_bool) -> refuses_pattern x
+    | _ -> match marked_meaning e name with
+      | means_prelude    -> match node_fact b name with
+        | 3 -> load_word x (value + 4) = 1
+        | 4 -> load_word x (value + 4) = 0
+        | _ -> refuses_pattern x
+      | means_nothing    -> refuses_pattern x
+      | means_local _    -> refuses_pattern x
+      | means_declared _ -> refuses_pattern x
+
+let nameless : bytes -> u32 -> bool :=
+  | b name -> match node_end b name - node_start b name with
+    | 1 -> source_byte b (node_start b name) = 95
+    | _ -> false
+
+// A name that binds: it has a type, and no other name gives it a meaning.
+let binds_here : bytes -> u32 -> bool :=
+  | e name -> match marked_meaning e name with
+    | means_nothing    -> 0 < load_word e (mark_row name)
+    | means_local _    -> false
+    | means_declared _ -> false
+    | means_prelude    -> false
+
+let splice_bind : bytes -> u32 -> u32 -> u32 :=
+  | x binder value ->
+    splice_cell x binder value (load_word x splice_scope) 0
+      |> store_word x splice_scope
+
+let refuses_pattern : bytes -> bool :=
+  | x -> (
+    let _ := splice_stop x splice_unknown;
+    false
+  )
+
+let argument_at : bytes -> u32 -> u32 -> u32 :=
+  | x given place -> match load_word x (given + 8) = place with
+    | true  -> load_word x given
+    | false -> argument_at x (load_word x (given + 4)) place
+
+// The steps of a sequence. Only bindings may stand in front of the last one.
+let built_steps : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e x step -> match true with
+    | _ when opposite (splice_going x) -> 0
+    | _ when step = 0                -> splice_stop x splice_unknown
+    | _ when next_sibling b step = 0 -> built_value b e x step
+    | _ when opposite (node_kind b step = tree_binding) ->
+      splice_stop x splice_unknown
+    | _ -> (
+      let pattern := first_child b step;
+      let value   := built_value b e x (last_sibling b pattern);
+      match splice_going x with
+        | false -> 0
+        | true  -> match built_matches b e x pattern value with
+          | true  -> built_steps b e x (next_sibling b step)
+          | false -> splice_stop x splice_unknown
+      )
+
+// The expression of a quotation, which is a clause that takes the unit of code, or zero.
+let quoted_body : bytes -> u32 -> u32 :=
+  | b node -> match node_kind b node = tree_clauses with
+    | false -> 0
+    | true  -> (
+      let clause := first_child b node;
+      match next_sibling b clause with
+        | 0 -> (
+          let patterns := first_child b clause;
+          match stage_group b (first_child b patterns) stage_unit with
+            | true  -> last_sibling b patterns
+            | false -> 0
+        )
+        | _ -> 0
+    )
+
+let spelled_scalar : u32 -> bytes :=
+  | kind -> match scalar_code kind with
+    | 6  -> "u32"
+    | 18 -> "u8"
+    | 28 -> "u64"
+    | 33 -> "i8"
+    | 34 -> "i16"
+    | 35 -> "u16"
+    | 36 -> "i32"
+    | 37 -> "i64"
+    | 38 -> "i128"
+    | 39 -> "u128"
+    | 58 -> "f32"
+    | _  -> "f64"

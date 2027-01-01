@@ -87,7 +87,8 @@ let check_box_order : bytes -> bytes -> bytes -> u32 :=
 
 // Parse, check (M), optionally settle (C), and write [prefix] + marked + tree to pair. The
 // tree of a program with `staged_` in its name has the values of `comptime` in it, as
-// the driver gives it to the lowering.
+// the driver gives it to the lowering. One with `spliced_` has its splices expanded, see
+// placed_unit, and the evaluator still runs the tree of the source.
 let prepare_pair :
   bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> bytes -> bool -> bytes -> u32 :=
   | dir buf src tree marked prefix pair settle name -> (
@@ -103,11 +104,49 @@ let prepare_pair :
         require (equal_prefix (load said) "accepted\n" 9)
           (append_bytes "checker must accept " name)
       );
+    let (marks, code) := match has_part name "spliced_" 0 with
+      | false -> (marked, valued_tree dir buf tree name)
+      | true  -> placed_unit dir buf marked tree name;
     let fd := checked (open_file pair 577 384) pair;
     let _  := write_part fd prefix 0 (size prefix);
-    let _  := source_part fd buf marked;
-    let _  := source_part fd buf (valued_tree dir buf tree name);
+    let _  := source_part fd buf marks;
+    let _  := source_part fd buf code;
     checked (host_close fd) pair
+  )
+
+// The marks and the tree with the code of each splice in its place, as the driver gives
+// them to the lowering, see ../../../../lyren/coda/splices/README.md. A program with
+// `kept_` in its name has to stay as it is, and the code of one with `grown_` has to be
+// over the limit.
+let placed_unit : bytes -> bytes -> bytes -> bytes -> bytes -> (bytes, bytes) :=
+  | dir buf marked tree name -> (
+    let input  := append_bytes dir "placed.input";
+    let fd     := checked (open_file input 577 384) input;
+    let _      := write_part fd "X" 0 1;
+    let _      := source_part fd buf marked;
+    let _      := source_part fd buf tree;
+    let _      := checked (host_close fd) input;
+    let placed := append_bytes dir "placed.tree";
+    let marks  := append_bytes dir "placed.marks";
+    let _      := run dir (append_bytes dir "coda-emit-coda") input placed 0;
+    let said   := load placed;
+    let answer := match true with
+      | _ when has_part name "kept_" 0  -> "kept\n"
+      | _ when has_part name "grown_" 0 -> "limit code@"
+      | _                               -> "LTI7";
+    let _ := require (equal_prefix said answer (size answer))
+      (append_bytes "splices did not say so in " name);
+    match equal_prefix answer "LTI7" 4 with
+      | false -> (marked, tree)
+      | true  -> (
+        let _ := run dir (append_bytes dir "coda-check")
+          (staged_request dir buf "M" placed "") marks 0;
+        let again := append_bytes dir "placed.settled";
+        let _     := settle_image dir buf "coda" "C" placed again;
+        let _     := require (equal_prefix (load again) "accepted\n" 9)
+          (append_bytes "checker must accept the splices of " name);
+        (marks, placed)
+      )
   )
 
 let valued_tree : bytes -> bytes -> bytes -> bytes -> bytes :=

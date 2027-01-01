@@ -8,6 +8,10 @@ The root must name a record and the end must fall on a record boundary.
 A wrong kind code, a misaligned offset or a short read of the source or
 records gives an unsupported tree.
 
+[tree_image.lyr](tree_image.lyr) writes an image again for the two filters that change a
+tree: the [run filter](../interpret/stages.md) with the values of a build, and `next_coda`
+with [code in its place](../coda/splices/README.md).
+
 The parse filter also writes facts that need no type into the node
 records, so each is computed once and its code takes no room in the
 readers: the code of the prelude word that a name spells, how many bits
