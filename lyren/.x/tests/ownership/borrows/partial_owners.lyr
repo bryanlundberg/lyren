@@ -1,0 +1,111 @@
+// MEM.BORROW - 26, Partial applications: an owner without a name that one of the supplied
+// arguments lends moves into the function value. #10154.
+
+// The box has no name, so f owns it.
+let owns_unnamed := (
+  id := "MEM.BORROW.775",
+  source := raw """
+    let add : ref (box u32) -> u32 -> u32 :=
+      | (box a) n -> a + n
+
+    let main :=
+      | () -> (
+        let f := add (box 40);
+        f 2
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "42",
+    native := pass,
+  ),
+)
+
+// The owner leaves the inner block and the function with the value that owns it.
+let leaves_block := (
+  id := "MEM.BORROW.776",
+  source := raw """
+    let add : ref (box u32) -> u32 -> u32 :=
+      | (box a) n -> a + n
+
+    let make : u32 -> (u32 -> u32) / alloc, fail oom :=
+      | n -> add (box n)
+
+    let main :=
+      | () -> (
+        let f := (
+          let n := u32 1;
+          add (box n)
+        );
+        let g := with attempt
+          make 40;
+        match g with
+          | ok h  -> h 2 + f 3
+          | err _ -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "46",
+    native := pending,
+  ),
+)
+
+// A function that owns something runs at most once.
+let runs_once := (
+  id := "MEM.BORROW.777",
+  source := raw """
+    let add : ref (box u32) -> u32 -> u32 :=
+      | (box a) n -> a + n
+
+    let main :=
+      | () -> (
+        let f := add (box 40);
+        f 2 + f 3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 7, text := "f 3"),
+    message := "The first call of f ends the box that f owns.",
+  ),
+)
+
+// c has a place of its own, which ends with the inner block.
+let named_stays := (
+  id := "MEM.BORROW.778",
+  source := raw """
+    let add : ref (box u32) -> u32 -> u32 :=
+      | (box a) n -> a + n
+
+    let main :=
+      | () -> (
+        let f := (
+          let c := box 40;
+          add c
+        );
+        f 2
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 8, text := "add c"),
+    message := "The inner block ends c, but f still lends it.",
+  ),
+)
