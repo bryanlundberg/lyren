@@ -1,0 +1,188 @@
+// MEM.BORROW - 26, Reservation and activation: what a call among the arguments may do
+// with a place that the call around it has reserved. #10139.
+
+// size has no state in its row, so it only reads the place that set has reserved.
+let reads_reserved := (
+  id := "MEM.BORROW.760",
+  source := raw """
+    let big := (
+      a : u32,
+      b : u32
+    )
+
+    let set : mut big -> u32 -> () / state :=
+      | m n -> (
+        m.b := n;
+      )
+
+    let size : mut big -> u32 :=
+      | m -> m.a + 6
+
+    let main :=
+      | () -> (
+        let m := mut (big (a := 1, b := 2));
+        set m (size m);
+        m.b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "7",
+    native := pass,
+  ),
+)
+
+// bump may write, so it needs the place for itself.
+let writes_reserved := (
+  id := "MEM.BORROW.761",
+  source := raw """
+    let big := (
+      a : u32,
+      b : u32
+    )
+
+    let set : mut big -> u32 -> () / state :=
+      | m n -> (
+        m.b := n;
+      )
+
+    let bump : mut big -> u32 / state :=
+      | m -> (
+        m.b := 2;
+        3
+      )
+
+    let main :=
+      | () -> (
+        let m := mut (big (a := 1, b := 2));
+        set m (bump m);
+        m.b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 18, text := "m)"),
+    message := "bump may write m while set has reserved it.",
+  ),
+)
+
+// The place is an input that is a loan itself. A failure writes nothing either.
+let reads_reserved_input := (
+  id := "MEM.BORROW.762",
+  source := raw """
+    let big := (
+      a : u32,
+      b : u32
+    )
+
+    let set : mut big -> u32 -> () / state :=
+      | m n -> (
+        m.b := n;
+      )
+
+    let size : mut big -> u32 -> u32 / fail u32 :=
+      | m 0 -> fail m.a
+      | m n -> m.a + n
+
+    let grow : mut big -> () / state, fail u32 :=
+      | m -> set m (size m 4)
+
+    let main :=
+      | () -> (
+        let m := mut (big (a := 1, b := 2));
+        let _ := with attempt
+          grow m;
+        m.b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "5",
+    native := pass,
+  ),
+)
+
+// part writes nothing, but its result keeps an exclusive loan of the place.
+let keeps_reserved := (
+  id := "MEM.BORROW.763",
+  source := raw """
+    let big := (
+      a : u32,
+      b : u32
+    )
+
+    let set : mut big -> u32 -> () / state :=
+      | m n -> (
+        m.b := n;
+      )
+
+    let part : mut {r} big -> mut {r} u32 :=
+      | m -> m.b
+
+    let put : mut big -> mut u32 -> () / state :=
+      | m n -> (
+        m.a := u32 n;
+      )
+
+    let main :=
+      | () -> (
+        let m := mut (big (a := 1, b := 2));
+        put m (part m);
+        m.b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 18, text := "m)"),
+    message := "The result of part keeps the place that put has reserved.",
+  ),
+)
+
+// One call still cannot reserve a place twice, even if it only reads.
+let reserves_twice := (
+  id := "MEM.BORROW.764",
+  source := raw """
+    let big := (
+      a : u32,
+      b : u32
+    )
+
+    let set : mut big -> u32 -> () / state :=
+      | m n -> (
+        m.b := n;
+      )
+
+    let twice : mut big -> mut big -> u32 :=
+      | x y -> x.a + y.b
+
+    let main :=
+      | () -> (
+        let m := mut (big (a := 1, b := 2));
+        twice m m
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 15, text := "m"),
+    message := "Both inputs of one call would take the place for themselves.",
+  ),
+)

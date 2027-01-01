@@ -1,0 +1,66 @@
+// A call inside of another one, chapter 26. While the arguments of a call are checked,
+// the places that it takes as `mut` are reserved: they may be read until the call
+// starts. In
+//
+//   append m (size m + 1)
+//
+// size may take its input as `ref` or as `mut`. Its row tells whether it writes: a call
+// without `state` changes no place of its caller. So an exclusive input of such a call
+// reads the reserved place and borrows it as a shared one would, if the result holds no
+// loan. One that may write, wait or ask a handler stays an error.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+// Lend the argument of a `mut` input of the callee.
+let use_of_exclusive : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e callee loan argument ->
+    exclusive_use b e callee argument |> lend_input b e loan argument
+
+let exclusive_use : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e callee argument -> (
+    let place := unwrapped b argument;
+    let found := match node_kind b place = tree_name with
+      | true  -> find_local b e place
+      | false -> 0;
+    match true with
+      | _ when found = 0 -> use_exclusive
+      | _ when opposite (is_reserved e found)      -> use_exclusive
+      | _ when opposite (leaves_places e callee 0) -> use_exclusive
+      | _                                          -> use_shared
+  )
+
+// Whether a call around has reserved this local or a part of it. Its loan byte is 2 or
+// more then, see end_argument, and the loan of a part has a mark, see start_loans.
+let is_reserved : bytes -> u32 -> bool :=
+  | e found -> match 1 < get (e, binding_row (found - 1) + 9) with
+    | true  -> true
+    | false -> part_reserved e 0 found
+
+let part_reserved : bytes -> u32 -> u32 -> bool :=
+  | e i found -> match i < loan_count e with
+    | false -> false
+    | true  -> match true with
+      | _ when opposite (loan_place e i = found) -> part_reserved e (i + 1) found
+      | _ when 0 < loan_holder e i               -> part_reserved e (i + 1) found
+      | _ when loan_mark e i = 0                 -> part_reserved e (i + 1) found
+      | _                                        -> true
+
+// Whether the whole call of a function leaves every place as it is, and gives no
+// loan. A letter in a row may stand for any effect.
+let leaves_places : bytes -> u32 -> u32 -> bool :=
+  | e given depth -> (
+    let ty  := resolve e given;
+    let row := type_effects e ty;
+    match type_kind e ty with
+      | _ when 32 < depth                -> false
+      | 10 when holds_letter e row       -> false
+      | 10 when opposite (quiet_row row) -> false
+      | 10 -> leaves_places e (type_second e ty) (depth + 1)
+      | 11 -> false
+      | 12 -> false
+      | _  -> loan_free e ty
+  )
+
+let quiet_row : u32 -> bool :=
+  | row -> mask_within (effect_bits row) (effect_fail + effect_diverge) 1
