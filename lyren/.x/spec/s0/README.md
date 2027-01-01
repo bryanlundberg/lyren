@@ -101,6 +101,27 @@ not a declaration and cannot be read at runtime. In a package, it belongs only a
 of a program or suite file; in a library it is E10. Out-of-range numbers are E4;
 non-decimal, duplicate, or non-top headers (other than after comments) are E10.
 
+### Filter memory and module capacity
+
+Keep the 15 MiB ceiling for revision 7 filters, including the Coda tools
+([#10201](https://github.com/lyren-lang/lyren/issues/10201)). Raising
+`env.memory` would also raise the instruction budget for every invocation
+of that filter. A larger input table alone does not justify either change.
+Never add a host capability to a filter just to obtain more memory.
+
+The [process binder](../../../build/native/README.md#more-than-15-mib)
+can encode larger sizes in B0. Those image tags have no meaning as
+revision 7 source requests. Both C0 configurations must write header byte
+15 for `let env.memory := 15` and report E4 for 0, 16, 24, 32 and 1,024.
+In particular, writing 24 in the source cannot request the 16 MiB that
+image tag 24 encodes.
+
+Grow [Coda's capacity](../../../../coda/graph/README.md#graph-capacity)
+independently. A wider filter header would require a separate revision
+and agreement across the bootstrap, image readers, lowerers and lifter.
+The [transition to Full](../32-toolchain.md#retiring-s0) does not depend
+on such a revision.
+
 ## Examples for the complete S0 compiler
 
 Each row adds an expression to [examples.lyr](examples.lyr):

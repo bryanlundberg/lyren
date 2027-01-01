@@ -13,8 +13,10 @@ work in the open issues. See the [cases](../tests/README.md).
 
 ## Decisions still needed
 
-None of the questions of this page waits for a decision today. A new one starts as an
-issue with the smallest pair of programs that distinguishes the choices.
+Start with an issue and the smallest pair of programs that distinguishes
+the choices. For example, the remaining [Coda questions](../../coda/coverage.md#what-has-to-be-decided-first)
+include [addresses of exports](https://github.com/lyren-lang/lyren/issues/10016)
+and [libraries in one memory](https://github.com/lyren-lang/lyren/issues/10256).
 
 [NaN bits in fast arithmetic](15-numeric.md#floating-semantics) belong to the `fast`
 types alone ([#6408](https://github.com/lyren-lang/lyren/issues/6408)). Measure
@@ -105,6 +107,17 @@ separately from the cases exercised by this stage.
 
 | Issue | Contract | Cases |
 | --- | --- | --- |
+| [#10249](https://github.com/lyren-lang/lyren/issues/10249) | [Task slots](29-concurrency.md#task-slots) | [Peak demand](../tests/effects/tasks/retention.lyr) |
+| [#10213](https://github.com/lyren-lang/lyren/issues/10213) | [State at return](09-types.md#state-at-return) | [Normal and failing exits](../tests/ownership/evidence/stores.lyr) |
+| [#10255](https://github.com/lyren-lang/lyren/issues/10255) | [Reindexing a value](27-transport.md#reindexing-a-value) | [Choosing the indices](../tests/types/proofs/casts.lyr) |
+| [#10015](https://github.com/lyren-lang/lyren/issues/10015) | [Providers in a program](25-placement.md#providers-in-a-program) | [Delegation and release](../tests/ownership/resources/blocks.lyr) |
+| [#10270](https://github.com/lyren-lang/lyren/issues/10270) | [Raw pointer results](35-abi.md#raw-pointer-results) | [Extents](../tests/abi/link/metadata.lyr) |
+| [#8763](https://github.com/lyren-lang/lyren/issues/8763) | [Byte order of lanes](35-abi.md#byte-order-of-lanes) | [Encoding, decoding and bounds](../tests/evaluation/lanes/memory.lyr) |
+| [#10074](https://github.com/lyren-lang/lyren/issues/10074) | [Floating numerals](53-coverage.md#floating-numerals) | [Rounding and overlap](../tests/types/matches/boundaries.lyr) |
+| [#8625](https://github.com/lyren-lang/lyren/issues/8625) | [Read-only file views](19-services.md#read-only-file-views) | [Scoped file access](../tests/effects/host/opened.lyr) |
+| [#10047](https://github.com/lyren-lang/lyren/issues/10047) | [Source correspondence](45-inspection.md#source-correspondence) | [Origins](../tests/inspection.jsonl) |
+| [#10201](https://github.com/lyren-lang/lyren/issues/10201) | [S0 filter memory](s0/README.md#filter-memory-and-module-capacity) | [Graph capacity](../../../coda/graph/README.md#graph-capacity) |
+| [#9988](https://github.com/lyren-lang/lyren/issues/9988) [#10154](https://github.com/lyren-lang/lyren/issues/10154) [#10244](https://github.com/lyren-lang/lyren/issues/10244) | [Borrow checking](26-destruction.md#borrow-checking) and [delayed calls](26-destruction.md#loans-across-delayed-calls) | [Order](../tests/ownership/borrows/unnamed_order.lyr), [partial applications](../tests/ownership/borrows/unnamed_kept.lyr) and [future and lazy bodies](../tests/ownership/borrows/tasks.lyr) |
 | [#3105](https://github.com/lyren-lang/lyren/issues/3105) [#3377](https://github.com/lyren-lang/lyren/issues/3377) [#3489](https://github.com/lyren-lang/lyren/issues/3489) | [Exclusive arguments](21-resources.md) | [origins](../tests/ownership/places/origins.lyr) |
 | [#3111](https://github.com/lyren-lang/lyren/issues/3111) | [Shared ownership and workers](21-resources.md) | [handles](../tests/ownership/sharing/handles.lyr), [workers](../tests/ownership/sharing/workers.lyr) |
 | [#3348](https://github.com/lyren-lang/lyren/issues/3348) [#3114](https://github.com/lyren-lang/lyren/issues/3114) | [Initialization and cleanup](26-destruction.md) | [initialization](../tests/ownership/places/initialization.lyr), [fields one by one](../tests/ownership/places/empty_types.lyr), [destructors](../tests/ownership/places/destructors.lyr) |
@@ -130,13 +143,13 @@ separately from the cases exercised by this stage.
 | [#7765](https://github.com/lyren-lang/lyren/issues/7765) | [Line callback arguments](49-unicode.md#blocks-counting-and-stopping) | [Captures and direct native execution](../tests/operations/unicode/line_callbacks.lyr) |
 | [#7797](https://github.com/lyren-lang/lyren/issues/7797) [#7807](https://github.com/lyren-lang/lyren/issues/7807) | [Channel commitment and cancellation](51-channels.md) | [Finite transitions](../tests/effects/tasks/line_model.lyr) and [scheduled transfers](../tests/effects/tasks/channel.lyr). Verify the drivers with the same endpoint after cancellation. |
 | [#6839](https://github.com/lyren-lang/lyren/issues/6839) [#7507](https://github.com/lyren-lang/lyren/issues/7507) [#7542](https://github.com/lyren-lang/lyren/issues/7542) | [Literal ownership](14-data.md#literal-ownership) and [prefix reuse](14-data.md#reusing-a-text-prefix) | [Loans and provider calls](../tests/ownership/text/prefix.lyr) |
-| [#3575](https://github.com/lyren-lang/lyren/issues/3575) | [Stack depth and effects](31-cost.md#depth-and-effects) | [Capacity and cleanup](../tests/ownership/resources/depth.lyr) |
+| [#3575](https://github.com/lyren-lang/lyren/issues/3575) [#10014](https://github.com/lyren-lang/lyren/issues/10014) | [Stack depth and effects](31-cost.md#depth-and-effects) | [Capacity and cleanup](../tests/ownership/resources/depth.lyr) |
 | [#3597](https://github.com/lyren-lang/lyren/issues/3597) | [Ownership of digits](15-numeric.md#ownership-of-digits) | [Independent owners](../tests/types/arithmetic/digits.lyr) |
 | [#3650](https://github.com/lyren-lang/lyren/issues/3650) | [Values behind a loan](26-destruction.md#values-behind-a-loan) | [Operators and interpolation](../tests/inference/operators/shown.lyr) |
 | [#3852](https://github.com/lyren-lang/lyren/issues/3852) | [Square root](15-numeric.md#square-root) | [Bits and names](../tests/types/arithmetic/roots.lyr) |
-| [#3582](https://github.com/lyren-lang/lyren/issues/3582) | [Recursive suspension](28-computation.md#recursive-suspension) and [scope requirements](29-concurrency.md#scope-requirements) | [Retention](../tests/effects/tasks/retention.lyr) |
+| [#3582](https://github.com/lyren-lang/lyren/issues/3582) [#10069](https://github.com/lyren-lang/lyren/issues/10069) | [Recursive suspension](28-computation.md#recursive-suspension) and [boxed futures](28-computation.md#boxed-futures) | [Retention](../tests/effects/tasks/retention.lyr) |
 | [#3567](https://github.com/lyren-lang/lyren/issues/3567) [#3598](https://github.com/lyren-lang/lyren/issues/3598) | [Backing storage](25-placement.md#backing-storage) and [provider observations](25-placement.md#what-the-provider-observes) | [Backing cases](../tests/evaluation/units/backing.lyr) |
-| [#3566](https://github.com/lyren-lang/lyren/issues/3566) | [Construction effects](14-data.md#literal-ownership) | [Owned text](../tests/ownership/text/construction.lyr) |
+| [#3566](https://github.com/lyren-lang/lyren/issues/3566) [#9956](https://github.com/lyren-lang/lyren/issues/9956) | [Construction effects](14-data.md#literal-ownership) | [Owned text](../tests/ownership/text/construction.lyr) |
 | [#66](https://github.com/lyren-lang/lyren/issues/66) [#72](https://github.com/lyren-lang/lyren/issues/72) | [Types without their constructors](18-interfaces.md#types-without-their-constructors) | [Sealed types](../tests/library/modules/sealed.lyr) |
 | [#9318](https://github.com/lyren-lang/lyren/issues/9318) [#9428](https://github.com/lyren-lang/lyren/issues/9428) | [Values behind a dictionary](56-dynamic-dispatch.md) | [Packages](../tests/types/layout/packages.lyr) |
 | [#9316](https://github.com/lyren-lang/lyren/issues/9316) | [Counted loans of a cell](21-resources.md#counted-owners-and-synchronization) | [Guards](../tests/ownership/sharing/ref_cells.lyr) |
@@ -145,7 +158,7 @@ separately from the cases exercised by this stage.
 | [#9353](https://github.com/lyren-lang/lyren/issues/9353) | [Rounding and flags](15-numeric.md#rounding-and-flags) | [Modes](../tests/types/arithmetic/rounding.lyr) |
 | [#9354](https://github.com/lyren-lang/lyren/issues/9354) | [Working with decimals](15-numeric.md#working-with-decimals) | [Decimals](../tests/types/arithmetic/decimals.lyr) |
 | [#9355](https://github.com/lyren-lang/lyren/issues/9355) | [Writing a contract](31-cost.md#writing-a-contract) | [Contracts](../tests/ownership/resources/contracts.lyr) |
-| [#9277](https://github.com/lyren-lang/lyren/issues/9277) | [What tasks share](29-concurrency.md#what-tasks-share-with-their-surroundings) | [Output and handlers](../tests/effects/tasks/around.lyr) |
+| [#9277](https://github.com/lyren-lang/lyren/issues/9277) [#9518](https://github.com/lyren-lang/lyren/issues/9518) | [What tasks share](29-concurrency.md#what-tasks-share-with-their-surroundings) | [Output and handlers](../tests/effects/tasks/around.lyr) |
 | [#9541](https://github.com/lyren-lang/lyren/issues/9541) | [Typed channels](51-channels.md#typed-channels) | [Ends of a channel](../tests/effects/tasks/ends.lyr) |
 | [#9674](https://github.com/lyren-lang/lyren/issues/9674) | [Cancelled clauses](28-computation.md#cancelled-clauses) | [Owners](../tests/effects/handlers/cancelled_owners.lyr) |
 | [#8414](https://github.com/lyren-lang/lyren/issues/8414) | [Rows](28-computation.md#rows) | [Answers at once](../tests/effects/rows/steady.lyr) |

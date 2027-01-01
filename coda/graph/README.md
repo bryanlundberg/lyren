@@ -125,9 +125,48 @@ Decode errors start with `D` ([wire.md](wire.md#answers)), text errors with `T` 
 | `G10` / `G11` | Reference to import or in export signature / invalid [atomic order](atomics.md#orders) (checked before `G7`) |
 | `G12`–`G14` | Invalid [thread](threads.md#refusals) (import, non-void, or with `spend`), [vector](vectors.md#instructions) export (`G13@exports.NAME`), or unguarded/exported [feature-gated](features.md#guarded-functions) function |
 
-**Format limits:** 8,192 functions/names; 81,920 name bytes (+1/name); 4,096 blocks/fn; 65,535 instrs/block; 16,384 values/fn; 1,024 switch cases; 240,000 cells/fn (2-byte cells, [code.lyr](code.lyr); `sum` takes 45); 1,200,000 cells/module; 65,536 memory pages (4 GiB); 16,777,216 start-data bytes.
+**Graph limits:** 8,192 functions and imports combined; 81,920 name bytes (+1/name); 4,096 blocks/fn; 65,535 instrs/block; 16,384 values/fn; 1,024 switch cases; 240,000 cells/fn (2-byte cells, [code.lyr](code.lyr); `sum` takes 45); 1,200,000 cells/module; 65,536 memory pages (4 GiB); 16,777,216 start-data bytes.
 
 **Work budget:** Native tools get 5B instruction units per MiB requested. Work = cells + 16×(blocks + imports) + call results + [signatures](references.md#limits). `verify` requests 13 MiB and refuses > 1,900,000 work (counting 1 per 25 [start-data](data.md) bytes) as `unsupported size` (≤ 28,000 units/work). In Dec 2026, the largest repo tool ([generator](../../lyren/generate/README.md), 249,693 records) took 532,000 cells / 808,000 work (642,000 / 992,000 post-passes); [C0's max image](../../lyren/bootstrap/b0/README.md#length) (557,056 records) scales to ~1,430,000 cells / 2,220,000 work. Native lowerers can split across [several runs](../machine/README.md#several-runs).
+
+### Graph capacity
+
+[Wire v2](../.x/spec/wire-v2-binary.md#10-limits-refusals-fuel-and-pass-obligations)
+allows 65,536 functions and imports **in total**. The [reader](wire_functions.lyr)
+checks that count before the smaller [name table](places.lyr) limit.
+For example, 8,192 definitions plus one import exceed the table. With
+all other limits met, 8,193 through 65,536 give `unsupported size` on
+this reader. A count of 65,537 at the wire check gives `D7`.
+
+Keep the [filter budget](../../lyren/.x/spec/s0/README.md#filter-memory-and-module-capacity)
+and the space for 1,200,000 code cells. To support 16,384 names, use
+tables sized to the input or a Full implementation with checked storage.
+Neither route may displace previously accepted large bodies. Check both
+many small functions and a few large ones, and measure peak storage and
+work on the same inputs before switching.
+
+For a boundary check with the [tools above](#wire-v2), assemble one
+export and a sequence of short functions. At 8,192 the module must pass
+`verify`. At 8,193 this assembler exits 1 with `unsupported size`.
+A larger implementation should accept both and repeat the check at
+its own boundary.
+
+```bash
+for n in 8192 8193; do
+  awk -v n="$n" 'BEGIN {
+    print "coda 2 {\n  export @a0"
+    for (i = 0; i < n; i++)
+      print "  @a" i "() → i32 {\n  ^0:\n    ← 0:i32\n  }"
+    print "}"
+  }' > "$D/n$n.coda"
+done
+"$P/coda_asm" < "$D/n8192.coda" > "$D/n8192.cw"
+"$P/verify" < "$D/n8192.cw"
+status=0
+"$P/coda_asm" < "$D/n8193.coda" > "$D/refusal" || status=$?
+test "$status" = 1
+printf 'unsupported size\n' | cmp - "$D/refusal"
+```
 
 ## Run a module
 

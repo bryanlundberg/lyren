@@ -30,9 +30,57 @@ Separate volatile samples and wall-clock times from deterministic results.
 
 Carry a many-to-many relation from original byte spans through macro calls,
 inlining, specialization, suspension states, instructions and final ranges.
-A breakpoint maps to all executable ranges for its span. Report a missing
-range when eliminated. Never silently bind to the next statement. Track
-variable locations by half-open instruction range and initialized pieces.
+A native `lyr build --origins` requests this relation in a separate
+`PROGRAM.origins` beside the executable. A successful request produces
+both files. A build unable to supply the relation must report that
+limitation. Recording origins must preserve the program bytes. Project
+the same relation into debug formats and inspection views.
+
+`asm` reads the finished image and its origins. `ir` joins the same
+origins to the retained bodies of each phase. Neither view reruns a pass.
+Check the schema, target, image identity and source snapshot before
+combining evidence. A comment can move every source span without changing
+a single instruction. A matching image digest alone therefore cannot
+authorize a source lookup. Reject mismatches and report unavailable for
+missing evidence, leaving independently established facts usable.
+
+### Spans and instances
+
+Count bytes in the original file before joining or rewriting. A span
+starts at the first byte of its first token and stops just past its last
+token. Include interior spaces and comments, exclude surrounding ones.
+Retain both the source of a generated expression and its expansion or
+inline call chain, innermost first. An instance keeps its generic body's
+spans and its resolved substitution. Associate all requesting sites with
+that instance, independent of discovery order. A request for shared code
+does not by itself put a call site on an inline stack.
+
+### Places and ranges
+
+A place identifies a function, or an instruction or terminator in a
+block, within one phase. Compose the recorded relations across passes.
+Native code ranges are half-open byte offsets in the finished file.
+When a linker places code, resolve ranges against the final linked
+image before reporting addresses. Object offsets alone cannot answer
+that query. Several places can share bytes and one place can have
+several ranges.
+
+| Observation | Meaning |
+| --- | --- |
+| `gone` | A place existed before optimization and has no surviving counterpart. A removed function can still have inlined copies of its body. |
+| Never lowered | A checked span such as an erased proof never had a place. No `gone` entry. Require phase evidence to establish this. |
+| `none` | A known place has no source origin, for example a generated wrapper. It may have executable bytes. |
+| No code of its own | A surviving place emits no separate bytes in a complete mapping. |
+| Unavailable | The requested evidence was not recorded, for example final ranges for an unresolved link. An absent row alone proves no elimination. |
+
+A breakpoint maps to all executable ranges for its span. If none remain,
+report the reason above. Never bind to the next statement. The
+[version 1 list](../../coda/origins.md#beside-a-program) records only
+part of the relation.
+
+### Variable locations
+
+Track variable locations by half-open instruction range and initialized pieces.
 At a gap report unavailable. Reconstruct only with a checked, pure,
 nontrapping expression over recorded live pieces. Never invoke user code,
 read padding, touch a device or revive moved storage to display a value.

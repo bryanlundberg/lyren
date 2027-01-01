@@ -89,7 +89,7 @@ head -n 6 "$dir/pick.origins"
 | `lyren-origins 1` | The form of the list |
 | `program SHA256` | The bytes of the finished program that the list belongs to |
 | `file N NAME` | The files of the unit from 0 on, by the names of their modules. The last one, which has `main`, has its path as the command gave it, or only its name if that starts at the root of the system |
-| `@pick N START STOP` | A function, and with `0.1` or `0.end` a place in it, as above. In front of the first range stand the [bytes of the program](../../coda/targets/origins.md) that it became, such as `832-842`. Each range behind the first has its own `N START STOP`. The offsets count bytes of file N as it is on the disk |
+| `@pick [FROM-TO] N START STOP` | A function, and with `0.1` or `0.end` a place in it, as above. In front of the first range stand the [bytes of the program](../../coda/targets/origins.md) that it became, such as `832-842`. Each range behind the first has its own `N START STOP`. The offsets count bytes of file N as it is on the disk |
 | `gone` | The last one of its kind. The functions and places behind it had a range in the module of `coda_finish`, and no instruction of the program comes from them. A function without places behind it is only gone itself: its code went where it was called |
 
 The driver joins the files and drops what [nothing names](../build/next.md#modules-and-files),
@@ -103,8 +103,30 @@ function was called has the ranges of the function first and those of the call b
 [generator](../generate/README.md) takes has no list, and neither has one that is compiled
 [in parts](../cli/separate.lyr). Then the command ends without a program and says why.
 
+The [source correspondence rules](../.x/spec/45-inspection.md#source-correspondence)
+distinguish an absent byte range from an absent source. For example, in a list
+with final offsets, `0.0 832-962 none` has bytes and no source. A row such as
+`0.0 0 59 64` after `gone` is a removed instruction with a source in file 0.
+A proof erased before the module existed has no row in either section.
+
+The program digest alone cannot select the source. To see why, repeat the
+example above with a comment in front of the same source.
+
+```bash
+(printf '%s\n' '// shifts the byte offsets'; cat "$dir/pick.lyr") > "$dir/edited.lyr"
+"$lyr" build --dialect full --origins "$dir/edited.lyr" --out "$dir/edited"
+cmp "$dir/pick" "$dir/edited"
+grep '^@twice ' "$dir"/{pick,edited}.origins
+```
+
+The two programs agree, but both offsets of the clause move by 27 bytes.
+
 ## What is missing
 
+- Version 1 has no source snapshot identity. Use the retained build inputs
+  to establish it. A place without offsets cannot by itself tell a reader
+  whether the target supplied a complete mapping.
+- Some block bodies include leading blanks in their spans.
 - An instance does not name its types or the calls that asked for it.
 - Only the lowerer for `x64_linux` lists the bytes of a place. On macOS a linker places the
   code, so the list there has the places without their bytes, as for a program that calls
