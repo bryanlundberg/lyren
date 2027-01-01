@@ -47,6 +47,16 @@ real programs. Step 6 can start beside step 4. The rows M4, M5, F7 and V7 are
 in no step. They wait for an answer below. J13 waits for an interpreter that
 needs speed.
 
+### Where the work is tracked
+
+The last columns of the tables say for each row whether it exists, what is missing of it
+and how large it is, and the steps above say when its turn is. Nothing else lists them, so
+a commit that adds to a row changes that row. A row gets an issue once a program shows
+what it costs, with the program and the numbers, as
+[#10078](https://github.com/lyren-lang/lyren/issues/10078) and
+[#9920](https://github.com/lyren-lang/lyren/issues/9920) did. Issues that only repeated
+rows, 10104 to 10119, are closed for that reason and not because their rows are done.
+
 ### Order of the passes
 
 Within one build the order follows the [tables](../optimizations.md).
