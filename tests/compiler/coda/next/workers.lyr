@@ -201,12 +201,7 @@ let held_text : bytes -> bytes -> bytes -> bytes :=
     let module := append_bytes dir "held.cw";
     let _      := run dir (append_bytes dir tool) pair module 0;
     let text   := long_text dir module;
-    let own    := load (next_file "stress/held_workers.coda");
-    let mark   := " := acas.i32.rlx.rlx [";
-    let cursor := number_from text (place_of text mark 0 + size mark) 0;
-    let heap   := place_of text "\n  @rt_req_alloc(" 0 |> place_of text ":i32)\n";
-    let from   := number_from text (behind_open text heap) 0;
-    let adds   := edited (edited own "CURSOR" (digits cursor)) "START" (digits from);
+    let adds   := held_functions text;
     let first  := place_of text "\n  @" 0 + 1;
     let path   := append_bytes dir "held.coda";
     let front  := place_of text "\n  export " 0 + 1;
@@ -217,6 +212,42 @@ let held_text : bytes -> bytes -> bytes -> bytes :=
       [(front, slice adds 0 alarm, front), (first, added, first), ..cuts];
     load_within 262144 path
   )
+
+// The functions, with the places that this module has. The first address in rt_req_alloc is
+// that of the free lists, one word behind the one that says how far the heap is used. See
+// lyren/coda/pages.lyr for a heap with units, whose lock is the first word that
+// rt_runs_take asks for, and rt_runs_give takes the address of the unit before the first.
+let held_functions : bytes -> bytes :=
+  | text -> (
+    let alloc  := place_of text "\n  @rt_req_alloc(" 0;
+    let lists  := place_of text ":i32 - " alloc |> behind_blank text;
+    let cursor := number_from text lists 0 - 4;
+    let own    := load (next_file "stress/held_workers.coda");
+    let common := edited own "CURSOR" (digits cursor);
+    match has_one text 0 (size text) ["  @rt_runs_take("] with
+      | false -> (
+        let heap   := place_of text ":i32)\n" alloc;
+        let from   := number_from text (behind_open text heap) 0;
+        let blocks := load (next_file "stress/held_blocks.coda");
+        edited blocks "START" (digits from) |> append_bytes common
+      )
+      | true  -> (
+        let mark   := " := acas.i32.acq.rlx [";
+        let take   := place_of text "\n  @rt_runs_take(" 0 |> place_of text mark;
+        let table  := number_from text (take + size mark) 0 - 84;
+        let before := " := %0 - ";
+        let give   := place_of text "\n  @rt_runs_give(" 0 |> place_of text before;
+        let from   := number_from text (give + size before) 0 + 16384;
+        let units  := load (next_file "stress/held_units.coda");
+        let placed := edited units "TABLE" (digits table);
+        edited placed "START" (digits from) |> append_bytes common
+      )
+  )
+
+let behind_blank : bytes -> u32 -> u32 :=
+  | text i -> match get (text, i - 1) with
+    | 32 -> i
+    | _  -> behind_blank text (i - 1)
 
 let behind_open : bytes -> u32 -> u32 :=
   | text i -> match get (text, i - 1) with
