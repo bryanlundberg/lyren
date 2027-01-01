@@ -38,10 +38,11 @@ let env.package.graph.shelf
 let env.package.graph.mode_gains
 
 // A row for each function, input and number that some calls share: those three, how many
-// calls, and the name of the copy and one, or 0. A module can have so many.
+// calls, the name of the copy and one, or 0, and how many of the calls can run again. A
+// module can have so many.
 let most_rows := 128
 
-let row_size  := 20
+let row_size  := 24
 
 let row_count := mode_gains.extent
 
@@ -52,6 +53,11 @@ let uses := rows + most_rows * row_size
 
 // A byte for each name: a bit for each of the first eight inputs that decide.
 let deciding := uses + 2 * places.name_room
+
+// The block at hand, and a byte for each block: 1 if it can run more than once.
+let here  := deciding + places.name_room
+
+let again := here + 4
 
 // A small module can take so much work on top of its eighth.
 let spare_work := 512
@@ -64,6 +70,7 @@ let aim := (
 
 // What to do at each call of a function whose meanings are at hand.
 let errand := (
+  | counting
   | collecting
   | naming (u32, u32)
 )
@@ -100,9 +107,61 @@ let each_function : bytes -> aim -> u32 -> u32 :=
       let _  := match mode_gains.learn b at with
         | false -> 0
         | true  -> match it with
-          | deciders -> note_deciders b at
-          | sharers  -> each_call b (code.blocks b at) collecting at;
+          | deciders -> (
+            let _ := note_deciders b at;
+            each_call b (code.blocks b at) counting at
+          )
+          | sharers  -> (
+            let _ := code.blocks b at |> cells.load b |> mark_again b (cells.load b at);
+            each_call b (code.blocks b at) collecting at
+          );
       each_function b it (k + 1)
+    )
+
+// The only export of a program runs once, unless the program calls it. So do its blocks that
+// lie in no loop, and a copy for a call there would save next to nothing.
+let mark_again : bytes -> u32 -> u32 -> u32 :=
+  | b f count -> match runs_once b f with
+    | true  -> mark_loops b count count
+    | false -> mark_all b count
+
+let runs_once : bytes -> u32 -> bool :=
+  | b f -> match names.is_exported b f with
+    | false -> false
+    | true  -> match cells.load b places.export_count with
+      | 1 -> cells.load b (uses + 2 * f) = 0
+      | _ -> false
+
+let mark_all : bytes -> u32 -> u32 :=
+  | b left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (b, again + left - 1, 1);
+      mark_all b (left - 1)
+    )
+
+// A way around through a block leads over an edge from it or from one behind it to it or to
+// one in front of it. Go from the last block to the first and keep the least block that an
+// edge has led to. This can also mark a block that lies between two parts of a loop.
+let mark_loops : bytes -> u32 -> u32 -> u32 :=
+  | b least left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let n := left - 1;
+      let (edge, count) := flow.ending b n |> code.first_edge b;
+      let next := least_target b edge count least;
+      let _    := match next < left with
+        | true  -> put (b, again + n, 1)
+        | false -> put (b, again + n, 0);
+      mark_loops b next n
+    )
+
+let least_target : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b edge count least -> match count with
+    | 0 -> least
+    | _ -> (
+      let (next, left) := code.next_edge b edge count;
+      cells.load b edge |> lesser least |> least_target b next left
     )
 
 // The inputs of a block have no meaning. Those of the first one are the inputs themselves.
@@ -166,6 +225,7 @@ let calls_from : bytes -> u32 -> u32 -> errand -> u32 -> u32 :=
     | true  -> 0
     | false -> (
       let last := flow.ending b n;
+      let _    := cells.store4 b here n;
       let _    := flow.start b n |> code.after_list b |> calls_in b last what at;
       let _    := match code.operation b last with
         | 25 -> one_call b last what at
@@ -191,11 +251,13 @@ let one_call : bytes -> u32 -> errand -> u32 -> u32 :=
   | b call what from -> (
     let f := cells.load b (call + 2);
     match what with
-      | collecting -> (
+      | counting   -> (
         let cell := uses + 2 * f;
-        let _    := match cells.load b cell with
+        match cells.load b cell with
           | 65535 -> 0
-          | n     -> cells.store b cell (n + 1);
+          | n     -> cells.store b cell (n + 1)
+      )
+      | collecting -> (
         let count := cells.load b (call + 4) |> lesser 8;
         collect b f (get (b, deciding + f)) (call + 6) 0 count
       )
@@ -225,7 +287,8 @@ let row_at : u32 -> u32 :=
 
 let add_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b f k n word -> (
-    let row := row_at n;
+    let row  := row_at n;
+    let more := get (b, cells.load4 b here + again);
     match n with
       | _ when n = cells.load4 b row_count -> match n = most_rows with
         | true  -> 0
@@ -235,10 +298,13 @@ let add_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let _ := cells.store4 b (row + 8)  word;
           let _ := cells.store4 b (row + 12) 1;
           let _ := cells.store4 b (row + 16) 0;
+          let _ := cells.store4 b (row + 20) more;
           cells.store4 b row_count (n + 1)
         )
-      | _ when is_row b row f k word ->
-        cells.store4 b (row + 12) (cells.load4 b (row + 12) + 1)
+      | _ when is_row b row f k word -> (
+        let _ := cells.store4 b (row + 12) (cells.load4 b (row + 12) + 1);
+        cells.store4 b (row + 20) (cells.load4 b (row + 20) + more)
+      )
       | _                            -> add_row b f k (n + 1) word
   )
 
@@ -308,9 +374,10 @@ let choose : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // If all calls agree, `given` puts the number into the function itself.
 let is_wanted : bytes -> u32 -> u32 -> bool :=
-  | b row f -> match cells.load4 b (row + 12) = cells.load b (uses + 2 * f) with
-    | true  -> false
-    | false -> (
+  | b row f -> match cells.load4 b (row + 12) with
+    | _ when cells.load4 b (row + 20) = 0            -> false
+    | calls when calls = cells.load b (uses + 2 * f) -> false
+    | _ -> (
       let input := cells.load4 b (row + 4);
       cells.load4 b (row + 8) |> mode_gains.is_worth b f input
     )

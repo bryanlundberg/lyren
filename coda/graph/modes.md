@@ -21,7 +21,8 @@ the module keeps every byte.
 | Rule | Reason |
 | --- | --- |
 | The input is one of the first eight, an `i32` that a switch reads, or a comparison of it with a literal that a switch reads | No other number removes a block |
-| At least two blocks and a quarter of the weight go. At most 160 units stay | The walk over the blocks that are left is in [mode_gains.lyr](mode_gains.lyr). Each block and each instruction but a literal counts one |
+| At least a quarter of the weight goes. At most 160 units stay | The walk over the blocks that are left is in [mode_gains.lyr](mode_gains.lyr). Each block and each instruction but a literal counts one |
+| One of the calls can run again. The only export of a program runs once if the program does not call it, and so does each block of it that lies in no loop | A copy for a call that runs once saves next to nothing |
 | Some call of the function does not name the number | Else `given` needs no copy |
 | A function that calls itself hands the number on as it is | Else the copy runs once in front of the function. `permute` of [AWFY](../../.x/bench/awfy/README.md) took 19 % more instructions with such a copy |
 | The function does not come back to itself through another one, among the first 1,024 that it reaches | The same |
@@ -38,12 +39,14 @@ without `modes` in `all`:
 
 | Program | Instructions | Cycles | Copies |
 | --- | --- | --- | --- |
-| [Json](../../.x/bench/awfy/json.lyr) | 171 M → 151 M | 33 M → 29 M | `new_value` for each kind of value |
-| [Storage](../../.x/bench/awfy/storage.lyr) | 1,151 M → 1,129 M | 310 M → 312 M | The allocator for one size |
-| [documents](../../.x/bench/std/documents.lyr) | 1,086 M → 1,072 M | 248 M → 250 M | |
-| 35 others | Within 0.3 % | | |
+| [Json](../../.x/bench/awfy/json.lyr) | 171 M → 153 M | 33 M → 33 M, 34 M → 31 M in another run | `new_value` for each kind of value |
+| [Storage](../../.x/bench/awfy/storage.lyr) | 1,164 M → 1,143 M | 347 M → 357 M | The allocator for one size |
+| [documents](../../.x/bench/std/documents.lyr) | 1,077 M → 1,064 M | 274 M → 273 M | |
+| [finds](../../.x/bench/std/finds.lyr) | 1,555 M → 1,571 M | 338 M → 335 M | |
+| List, digits, rows and samples | Within 0.1 % | Within 1.3 % | |
+| 30 others | The same bytes | | |
 
-The machine was busy, so cycles of one or two percent say nothing. The module of Json grows
+The machine was busy, so a few percent of the cycles say nothing. The module of Json grows
 from 25,592 to 27,656 bytes, that of `optimize` from 572,560 to 573,064. Optimizing the latter
 took 2.6 s without and 3.1 s with the pass in a single run each. The tables lie in the room that passes
 on all functions share, so the tool asks for no more memory.
