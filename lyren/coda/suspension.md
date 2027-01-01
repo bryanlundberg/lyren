@@ -375,8 +375,8 @@ with `async` [waits](programs.lyr) for them like for a connection:
 - The variables of this program come from `/proc/self/environ`.
 
 `run_program` and `run_command` without `async` wait in their place, and so do all without
-a task beside them. An operation on files that names `async` gives a turn first and then
-runs at once, since Linux has no wait for a file. Other systems still need the generator.
+a task beside them. A read of a file that names `async` takes
+[a piece in each turn](files.md#beside-other-tasks).
 
 ### Replays
 
@@ -497,13 +497,14 @@ the [older backend](../compiler/backends/native/ring_process.lyr) has them. But 
 writes there after the call has returned, which the reach `"args"` rules out.
 The reach `!memory` allows it since [#3599](https://github.com/lyren-lang/lyren/issues/3599) was decided. Until the lowering uses it:
 
-- A path is opened so that the opening does not wait (`O_NONBLOCK`), and `fstat` says what
-  it is.
-- A regular file is read and written at once. The other tasks wait meanwhile, which
-  [rule 5](../.x/spec/29-concurrency.md#host-requests) allows where a target can only block.
-- A pipe, a terminal or a socket can wait for a peer in the same worker. It goes through
-  `epoll` like a connection, and never blocks. If nobody reads a pipe yet, opening it for
-  writing gives an error at once, and the request tries again at a timer.
+- A read with `async` opens its path without a wait (`O_NONBLOCK`) and waits in the same
+  `ppoll` or `poll` as the connections before [each piece](files.md#beside-other-tasks). So a
+  pipe, which can wait for a peer in the same worker, never blocks the others.
+- A regular file is always ready there. One piece of it is read at once, and the other tasks
+  wait meanwhile, which [rule 5](../.x/spec/29-concurrency.md#host-requests) allows where a
+  target can only block. In a program with workers it still comes as a whole.
+- Nothing writes with `async` yet. If nobody reads a pipe, opening it for writing would give
+  an error at once, and the request would try again at a timer.
 
 **A host that owns the loop.** There the program has no loop of its own. An export takes one
 batch, runs a [turn](#a-turn) for each task that is ready, and returns with the next

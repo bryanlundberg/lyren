@@ -18,6 +18,7 @@ reads it again 3,070. As [components](#a-component) of WASI 0.3 they take 1,239 
 | [kept_files.lyr](kept_files.lyr) | A file that is open while a function runs |
 | [component_files.lyr](component_files.lyr) | What the four above ask of the host in a component |
 | [native_files.lyr](native_files.lyr) | What reading asks of Linux or macOS |
+| [passed_files.lyr](passed_files.lyr) | A file that a task reads while others go on |
 | [native_figures.lyr](native_figures.lyr) | The time and the random bytes on Linux or macOS |
 | [native_writes.lyr](native_writes.lyr) | Writing and changing files on Linux or macOS |
 | [native_folders.lyr](native_folders.lyr) | Folders, links and the running folder there |
@@ -129,6 +130,26 @@ what the host says about a file, the name of a folder, and a path with a single 
   use.
 - The names in a folder come to the unused part of the heap too. Each record of the host is
   longer than what becomes of it, so the list for the program grows at the same place.
+
+## Beside other tasks
+
+`pour_file` and `take_text` with `async` in their row take at least 262,144 bytes in a turn,
+unless the file has no more then. The other tasks have a turn before the file is opened and
+before each piece. Each read has a file of its own, so two tasks can read at the same time.
+
+| | Before a piece |
+| --- | --- |
+| Linux, macOS | The file is open with `O_NONBLOCK`, and its descriptor waits with the [connections](../std/next/tcp.md). A regular file is ready at once, and a pipe when somebody has written or gone |
+| WASI | The others have their turn. A piece itself is read without a wait beside the others, so a slow host holds up all |
+| A program with workers | One turn in front of the whole file. The tables of descriptors belong to the first worker |
+
+A read that is given up or fails closes the file. The vec of `pour_file` has as many bytes as
+before then, and what `take_text` had goes back to the heap. The bytes of a text wait in a vec.
+A program for a processor copies them into the text. A command has too little memory for two
+of them, so its vec has four bytes in front and the length that the file has at first, and the
+buffer itself becomes the text. Only a file that changes its length meanwhile costs the copy.
+So a text of 32,000,000 bytes fits into the 64 MiB, and a longer one than there is room for
+gives the error 12.
 
 ## Open files
 

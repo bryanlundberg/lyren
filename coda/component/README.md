@@ -175,7 +175,8 @@ With `ip-name-lookup`, `resolve(N, OP) -> i32` runs a state machine: `resolve(0,
 
 `input_receive` and `input_wait` give the standard input to a program whose tasks wait for it beside connections, names and times, all in `tcp_next`. The world needs `stdin` and the clock, and no `wasi:sockets`. Such a program must not call `fd_read` as well, since that opens a second stream.
 
-- **WASI 0.3**: [hear.wat](glue/hear.wat) lets the host read up to 32,768 bytes ahead into the memory of `notes.wat` and copies them to the program (`multi-memory`). The read stays pending until bytes come, so a task that gives up cancels nothing and loses nothing. A read of no bytes would be simpler, but Wasmtime 52 answers it at once, even without input.
+- **WASI 0.3**: [hear.wat](glue/hear.wat) lets the host read up to 32,768 bytes ahead into the memory of `notes.wat` and copies them to the program (`multi-memory`). The read stays pending until bytes come, so a task that gives up cancels nothing and loses nothing.
+  A read of 0 bytes, which `tcp_wait` uses for a connection, is no wait here: Wasmtime 52 completes it at once for the standard input, whether or not there is any, and the program would spin through its rounds. A read of 1 byte or more does stay pending, but into the program's own memory it would have to be cancelled with its task, and bytes that come at that moment would be lost.
 - **WASI 0.2**: [sync_hear.wat](glue/sync_hear.wat) subscribes to `get-stdin` in the list of `sync_poll.wat` and reads without waiting, through `sync_bytes.wat` beside connections and else through [sync_take.wat](glue/sync_take.wat).
 
 [hears.coda](../../tests/compiler/coda/graph/modules/hears.coda) waits for two bytes that way: 2,067 bytes as a component of WASI 0.3 and 2,580 of WASI 0.2.

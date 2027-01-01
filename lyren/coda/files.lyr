@@ -291,22 +291,36 @@ let file_take_room : bytes -> u32 -> u32 -> u32 :=
 // How a file opens: 1 to go along a link, what may be made and lost, the rights that some
 // hosts hold it to, and 1 to write behind the end. A component asks for reading with 1 and
 // for writing with 2 in place of the rights, and has the address of a record at the end. A
-// program for a processor only opens a file to read it, so it needs none of this.
+// program for a processor only opens a file to read it, and its flag says whether that waits
+// for somebody who writes, as it does for a pipe.
 let file_way := (
   | way_to_read
+  | way_by_turns
   | way_to_fill
 )
 
 let file_push_way : bytes -> bytes -> file_way -> u32 -> u32 :=
   | e f way at -> match is_native f with
-    | true  -> 0
     | false -> file_push_rights e f way at
+    | true  -> (
+      let flag := match way with
+        | way_by_turns -> file_not_waiting f
+        | _            -> 0;
+      let _ := ir_vlist_push e f (emit_const32 e f flag at) at;
+      1
+    )
+
+// O_NONBLOCK of the system.
+let file_not_waiting : bytes -> u32 :=
+  | f -> match native_on_mac f with
+    | true  -> 4
+    | false -> 2048
 
 let file_push_rights : bytes -> bytes -> file_way -> u32 -> u32 :=
   | e f way at -> (
-    let (made, rights, access, record) := match way with
-      | way_to_read -> (0, 16386, 1, file_read_record)
-      | way_to_fill -> (9, 64, 2, file_fill_record);
+    let (made, rights, access) := match way with
+      | way_to_fill -> (9, 64, 2)
+      | _           -> (0, 16386, 1);
     match in_component f with
       | false -> (
         let _ := file_push_ways e f made rights at;
@@ -314,12 +328,20 @@ let file_push_rights : bytes -> bytes -> file_way -> u32 -> u32 :=
         4
       )
       | true  -> (
-        let _    := file_push_ways e f made access at;
-        let zero := emit_const32 e f 0 at;
-        let _    := component_push_record e f zero (emit_const32 e f record at);
+        let record := file_record_for e f way at;
+        let _      := file_push_ways e f made access at;
+        let _      := component_push_record e f (emit_const32 e f 0 at) record;
         5
       )
   )
+
+// Nobody else reads or writes before such a file is closed, unless it comes by turns. Then
+// its record belongs to the function.
+let file_record_for : bytes -> bytes -> file_way -> u32 -> u32 :=
+  | e f way at -> match way with
+    | way_to_read  -> emit_const32 e f file_read_record at
+    | way_to_fill  -> emit_const32 e f file_fill_record at
+    | way_by_turns -> fr_alloc_slot e f 16 8 at
 
 let file_push_ways : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f made rights at -> (

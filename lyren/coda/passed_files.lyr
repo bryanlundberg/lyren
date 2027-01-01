@@ -1,0 +1,226 @@
+// A file that a task reads with `async`, as `pour_file` or `take_text`. The other tasks have a
+// turn before it is opened and one before each piece. So a long file holds nobody up for its
+// whole length, and a task that is given up at once has asked for nothing.
+//
+// A program for a processor opens the file without a wait and puts its descriptor into the
+// table of net_waits.lyr. A regular file is always ready there, and a pipe once somebody has
+// written to it or has gone. A command of WASI does not wait so for a file yet. Its host
+// reads each piece at once, and only the turns between them belong to the others.
+//
+// A task that is given up closes the file. What had come goes back, and the vec of
+// `pour_file` has as many bytes as before, as behind a failure.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// How many bytes one turn takes at least, unless the file has no more now.
+let file_turn_most := 262144
+
+// A function without a stop has no other task, and the tasks of workers have no table.
+let lower_passed : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg part at -> match true with
+    | _ when opposite (st_stops f) -> lower_file         b e f arg part at
+    | _ when has_workers f         -> lower_passed_whole b e f arg part at
+    | _ when 0 < replay_mode f     -> lower_passed_whole b e f arg part at
+    | _ when part = rt_pour        -> lower_passed_file b e f arg at
+    | _                            -> lower_passed_text b e f arg at
+
+// Another task has a turn first, and then the file comes as a whole.
+let lower_passed_whole :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg part at -> (
+    let _ := st_turn e f at;
+    lower_file b e f arg part at
+  )
+
+let lower_passed_file : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let path := lower_scalar b e f arg at;
+    let vec  := lower_scalar b e f (next_sibling b arg) at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let _     := st_turn e f at;
+        let len_p := heap_addr_at e f vec 4 at;
+        let old   := emit_load32 e f len_p at;
+        let why   := file_passed e f path vec old passes_bytes at;
+        let sum   := emit_binary e f op_sub (emit_load32 e f len_p at) old at;
+        let given := host_either e f why why sum;
+        file_signed e f given at
+      )
+  )
+
+// The bytes wait in a vec of this function until all are there. Then they are a text, or
+// none if they are no UTF-8.
+let lower_passed_text : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let path := lower_scalar b e f arg at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let _    := st_turn e f at;
+        let _    := file_take_room f rt_load at;
+        let vec  := fr_alloc_slot e f 16 8 at;
+        let zero := emit_const32 e f 0 at;
+        let _    := emit_fill e f vec zero (emit_const32 e f 16 at) at;
+        let done := ir_new_i32_block e f 1;
+        let head := match is_command f with
+          | false -> zero
+          | true  -> file_text_room e f path vec done at;
+        let why  := file_passed e f path vec head passes_text at;
+        let text := ir_empty_block_at e f at;
+        let _    := ir_end_test e f why done (ir_vlist_push e f why at) 1 text 0 0;
+        let _    := ir_enter_block f text;
+        let from := emit_load32 e f vec at;
+        let len  := emit_load32 e f (heap_addr_at e f vec 4 at) at;
+        let stop := emit_binary e f op_add from len at;
+        let _    := match is_command f with
+          | false -> 0
+          | true  -> file_text_here e f vec from len stop done at;
+        let pair := command_pair e f (emit_binary e f op_add from head at) stop;
+        let made := emit_rt_call_n e f rt_text_made pair 2 1 at;
+        let _    := file_drop_passed e f vec at;
+        let _    := ir_end_jump f done (ir_vlist_push e f made at) 1;
+        let _    := ir_enter_block f done;
+        file_signed e f (ir_blk_args_vstart f done) at
+      )
+  )
+
+// The memory of a command is fixed, and a second copy would halve how long a text can be. So
+// its vec gets four bytes in front and as many behind them as the file has now. The value
+// is how many stand in front.
+let file_text_room : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f path vec done at -> (
+    let stat := ir_empty_block_at e f at;
+    let full := ir_empty_block_at e f at;
+    let made := ir_empty_block_at e f at;
+    let ask  := ir_new_i32_block  e f 1;
+    let zero := emit_const32 e f 0 at;
+    let four := emit_const32 e f 4 at;
+    let why  := file_look e f path (emit_const32 e f 1 at) at;
+    let _    := ir_end_test e f why ask (ir_vlist_push e f four at) 1 stat 0 0;
+    let _    := ir_enter_block f stat;
+    let size := 32 + (match in_component f with
+      | true  -> file_answer
+      | false -> file_record f);
+    let low   := emit_load32 e f (emit_const32 e f size at) at;
+    let high  := emit_load32 e f (emit_const32 e f (size + 4) at) at;
+    let most  := emit_const32 e f (buffer_most f - 4) at;
+    let short := emit_binary e f op_and (emit_binary e f op_eq high zero at)
+      (emit_binary e f op_lt_u low most at) at;
+    let need := host_either e f short (emit_binary e f op_add low four at) four;
+    let _    := ir_end_jump f ask (ir_vlist_push e f need at) 1;
+    let _    := ir_enter_block     f ask;
+    let cap  := ir_blk_args_vstart f ask;
+    let _    := native_vec_grow e f full vec zero zero cap at;
+    let _    := emit_store32 e f (heap_addr_at e f vec 4 at) four at;
+    let _    := ir_end_jump f made 0 0;
+    let _    := ir_enter_block f full;
+    let none := file_minus e f (emit_const32 e f 12 at);
+    let _    := ir_end_jump f done (ir_vlist_push e f none at) 1;
+    let _    := ir_enter_block f made;
+    four
+  )
+
+// If the file had that length, the buffer becomes the text, whose block has the same class.
+// Go on behind this if it had another one, or if the bytes are no UTF-8.
+let file_text_here :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f vec from len stop done at -> (
+    let same  := ir_empty_block_at e f at;
+    let whole := ir_empty_block_at e f at;
+    let other := ir_empty_block_at e f at;
+    let four  := emit_const32 e f 4 at;
+    let cap   := emit_load32 e f (heap_addr_at e f vec 8 at) at;
+    let _     := host_when e f (emit_binary e f op_eq cap len at) same other;
+    let _     := ir_enter_block f same;
+    let first := emit_binary e f op_add from four at;
+    let good  := emit_binary e f op_eq (text_call_end e f first stop at) stop at;
+    let _     := host_when e f good whole other;
+    let _     := ir_enter_block f whole;
+    let _     := emit_store32 e f from (emit_binary e f op_sub len four at) at;
+    let _     := ir_end_jump f done (ir_vlist_push e f from at) 1;
+    ir_enter_block f other
+  )
+
+// What becomes of the vec if the file does not come.
+let file_passing := (
+  | passes_bytes
+  | passes_text
+)
+
+// Put the bytes of the file behind the `old` ones of a vec. The answer is 0, or 0 minus the
+// number of an error, and the vec has nothing more then.
+let file_passed :
+  bytes -> bytes -> u32 -> u32 -> u32 -> file_passing -> u32 -> u32 :=
+  | e f path vec old what at -> (
+    let vl    := ir_vlist_push e f path at;
+    let more  := file_push_way e f way_by_turns at;
+    let file  := emit_rt_call_n e f rt_open vl (1 + more) 1 at;
+    let good  := ir_empty_block_at e f at;
+    let turn  := ir_empty_block_at e f at;
+    let piece := ir_empty_block_at e f at;
+    let over  := ir_empty_block_at e f at;
+    let lost  := ir_empty_block_at e f at;
+    let last  := ir_new_i32_block  e f 1;
+    let done  := ir_new_i32_block  e f 1;
+    let _     := ir_end_test e f (file_below_zero e f file)
+      done (ir_vlist_push e f file at) 1 good 0 0;
+    let _ := ir_enter_block f good;
+    let _ := match is_native f with
+      | true  -> native_pour_reserve e f file vec old
+      | false -> 0;
+    let _ := ir_end_jump f turn 0 0;
+    let _ := ir_enter_block f turn;
+    let _ := match is_native f with
+      | true  -> net_waits e f file net_reads piece at
+      | false -> (
+        let _ := clock_moved e f at;
+        turn_give_own e f piece at
+      );
+    // This goes on here only if the task is given up.
+    let _     := file_close_now e f file;
+    let _     := file_unpassed e f vec old what at;
+    let _     := net_canceled e f at;
+    let _     := ir_enter_block f piece;
+    let _     := file_pour_loop e f file vec (heap_addr_at e f vec 4 at) by_turns last;
+    let _     := ir_enter_block     f last;
+    let why   := ir_blk_args_vstart f last;
+    let most  := emit_binary e f op_eq why (emit_const32 e f 1 at) at;
+    let yet   := emit_binary e f op_eq why (emit_const32 e f (file_not_yet f) at) at;
+    let again := emit_binary e f op_or most yet at;
+    let _     := host_when e f again turn over;
+    let _     := ir_enter_block f over;
+    let _     := file_close_now e f file;
+    let _     := ir_end_test e f why lost 0 0 done (ir_vlist_push e f why at) 1;
+    let _     := ir_enter_block f lost;
+    let _     := file_unpassed e f vec old what at;
+    let _     := ir_end_jump f done (ir_vlist_push e f why at) 1;
+    let _     := ir_enter_block f done;
+    ir_blk_args_vstart f done
+  )
+
+// EAGAIN, which Linux and macOS number differently.
+let file_not_yet : bytes -> u32 :=
+  | f -> match native_on_mac f with
+    | true  -> 4294967261
+    | false -> 4294967285
+
+let file_unpassed : bytes -> bytes -> u32 -> u32 -> file_passing -> u32 -> u32 :=
+  | e f vec old what at -> match what with
+    | passes_bytes -> emit_store32 e f (heap_addr_at e f vec 4 at) old at
+    | passes_text  -> file_drop_passed e f vec at
+
+// Give the buffer of a vec back, which has none before the first byte.
+let file_drop_passed : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f vec at -> (
+    let some := ir_empty_block_at e f at;
+    let done := ir_empty_block_at e f at;
+    let cap  := emit_load32 e f (heap_addr_at e f vec 8 at) at;
+    let _    := host_when e f cap some done;
+    let _    := ir_enter_block f some;
+    let from := emit_load32 e f vec at;
+    let _    := req_emit_free_dyn e f from cap 1 1 at;
+    let _    := ir_end_jump f done 0 0;
+    ir_enter_block f done
+  )

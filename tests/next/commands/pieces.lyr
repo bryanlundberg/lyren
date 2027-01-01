@@ -1,0 +1,117 @@
+// pieces PATH writes a file of a million bytes and reads it in every way that has turns in
+// it: beside a counter, twice at once, given up half-way a hundred times, and while another
+// task makes it longer. Then it reads one that is not there.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, cell, mut, ref),
+  num.(u8, u32),
+  option.(some),
+  result.(err, ok, result),
+  task.(async, future, join, race),
+  text.(str, string),
+)
+let env.std.(fs, host.(argument), io.(println), text, vec)
+
+let take_text : ref string -> result string u32 / async, fs.read
+
+let pour_file : ref string -> mut (
+  vec u8
+) -> result u32 u32 / alloc, async, fs.read, state
+
+let give_turn : () -> () / async
+
+let main :=
+  | () -> match argument 0 with
+    | some path -> (
+      let text := text.repeat 100000 "0123456789";
+      let _    := fs.write_text path (ref text);
+      beside path (ref text);
+      at_once path (ref text);
+      println "${given_up 100 0 path} bytes of those given up";
+      grown path (ref text);
+      println "${length "no such file"}"
+    )
+    | _         -> println "pieces PATH"
+
+// Each piece of 262,144 bytes lets the counter go on.
+let beside :
+  ref string -> ref string ->
+    () / alloc, async, diverge, fail oom, fs.read, log, state :=
+  | path want -> (
+    let turns := mut (cell (u32 0));
+    let same  := (race (future (is_text path want), future (count turns))).await;
+    println "${same} ${2 < cell.get turns}"
+  )
+
+let count : mut (cell u32) -> bool / async, diverge, state :=
+  | turns -> (
+    cell.set turns (cell.get turns + 1);
+    give_turn ();
+    count turns
+  )
+
+let is_text : ref string -> ref string -> bool / async, fs.read :=
+  | path want -> match take_text path with
+    | ok got -> text.equal (string.view got) (string.view want)
+    | err _  -> false
+
+let is_bytes : ref string -> ref string -> bool / alloc, async, fs.read, state :=
+  | path want -> (
+    let data := mut (vec.empty ());
+    match pour_file path data with
+      | err _ -> false
+      | ok _  -> match str.from_utf8 (vec.view data) with
+        | ok got -> text.equal got (string.view want)
+        | err _  -> false
+  )
+
+let at_once :
+  ref string -> ref string -> () / alloc, async, fail oom, fs.read, log, state :=
+  | path want -> (
+    let (one, two, three) := (
+      join (
+        future (is_text  path want),
+        future (is_bytes path want),
+        future (is_text  path want),
+      )
+    ).await;
+    println "${one} ${two} ${three}"
+  )
+
+// What had come goes back each time, or a command would have no room in the end.
+let given_up : u32 -> u32 -> ref string -> u32 / async, diverge, fs.read :=
+  | 0 sum _    -> sum
+  | n sum path -> (
+    let got := (race (future (length path), future (turned 3))).await;
+    given_up (n - 1) (sum + got) path
+  )
+
+let length : ref string -> u32 / async, fs.read :=
+  | path -> match take_text path with
+    | ok got -> str.len (string.view got)
+    | err n  -> n
+
+let turned : u32 -> u32 / async, diverge :=
+  | 0 -> 0
+  | n -> (
+    give_turn ();
+    turned (n - 1)
+  )
+
+let grown :
+  ref string -> ref string ->
+    () / alloc, async, diverge, fail oom, fs.read, fs.write, log :=
+  | path more -> (
+    let (size, _) := (join (future (length path), future (added path more))).await;
+    println "${size}"
+  )
+
+let added : ref string -> ref string -> () / async, diverge, fs.write :=
+  | path more -> (
+    let _ := turned 3;
+    let _ := fs.append_text path more;
+    ()
+  )

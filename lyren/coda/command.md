@@ -177,21 +177,22 @@ as in a program for a processor, and `main` is polled [in rounds](suspension.md#
   `async` takes the same stream there and waits for that alone.
 
 So any nesting of `join`, `race` and scopes works, with timers, connections and files
-beside each other. A file still comes as a whole in the turn of its task.
+beside each other. A file comes [in pieces](files.md#beside-other-tasks), one in each turn of
+its task.
 [twice.lyr](../../tests/next/commands/twice.lyr) waits twice in each child.
 [sends.lyr](../../tests/next/commands/sends.lyr) and
 [talks.lyr](../../tests/next/commands/talks.lyr) serve and call in one program:
 
 | Program | WASI | Generator | Rounds |
 | --- | --- | ---: | ---: |
-| `beside` | 0.1 | 26,451 | 5,654 |
-| `beside` | 0.3 | 26,043 | 8,111 |
-| `sends` | 0.2 | 47,378 | 18,117 |
-| `sends` | 0.3 | 44,833 | 16,073 |
-| `talks` | 0.2 | 60,412 | 31,511 |
-| `talks` | 0.3 | 58,445 | 29,646 |
-| `finds` | 0.2 | 35,734 | 17,689 |
-| `finds` | 0.3 | 33,773 | 19,620 |
+| `beside` | 0.1 | 26,451 | 6,323 |
+| `beside` | 0.3 | 26,043 | 9,283 |
+| `sends` | 0.2 | 47,378 | 19,090 |
+| `sends` | 0.3 | 44,833 | 17,210 |
+| `talks` | 0.2 | 60,412 | 30,638 |
+| `talks` | 0.3 | 58,445 | 28,966 |
+| `finds` | 0.2 | 35,734 | 17,606 |
+| `finds` | 0.3 | 33,773 | 16,581 |
 
 Sizes are in bytes, on 2027-01-01.
 

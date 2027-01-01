@@ -273,9 +273,9 @@ let files_emit_pour : bytes -> bytes -> bytes -> bytes -> u32 :=
     let lost  := ir_empty_block e f;
     let good  := ir_empty_block e f;
     let _     := match is_native f with
-      | true  -> native_pour_reserve o e f file vec old
+      | true  -> native_pour_reserve e f file vec old
       | false -> 0;
-    let _   := file_pour_loop e f file vec len_p last;
+    let _   := file_pour_loop e f file vec len_p all_at_once last;
     let _   := ir_enter_block     f last;
     let why := ir_blk_args_vstart f last;
     let _   := file_close_now e f file;
@@ -291,24 +291,23 @@ let files_emit_pour : bytes -> bytes -> bytes -> bytes -> u32 :=
 // Reserve room for a regular file's `fstat` size before `file_pour_loop` reads it.
 // Errors, non-regular files, empty or out-of-range sizes, and allocation refusals
 // fall through to `done` so `file_pour_loop` handles the read unchanged.
-let native_pour_reserve :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | o e f file vec old -> (
+let native_pour_reserve : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f file vec old -> (
     let buf := emit_const32 e f native_facts_at 0;
     let vl  := ir_vlist_push e f file 0;
     let _   := ir_vlist_push e f buf  0;
     let _   := ir_vlist_push e f (emit_const32 e f 144 0) 0;
     let raw := emit_rt_call_n e f native_fstat vl 3 1 0;
-    let ans := match host_on_mac o with
+    let ans := match native_on_mac f with
       | true  -> raw
       | false -> emit_unary e f op_wrap raw 0;
     let done := ir_empty_block e f;
     let stat := ir_empty_block e f;
     let _    := host_when e f (file_below_zero e f ans) done stat;
     let _    := ir_enter_block f stat;
-    let (mode, size_at) := match host_on_mac o with
+    let (mode, size_at) := match native_on_mac f with
       | true  -> (emit_load16 e f (file_plus e f buf 4) 0, 96)
-      | false -> (emit_load32 e f (file_plus e f buf (linux_mode_at o)) 0, 48);
+      | false -> (emit_load32 e f (file_plus e f buf (linux_mode_of f)) 0, 48);
     let kind   := emit_binary e f op_and mode (emit_const32 e f 61440 0) 0;
     let is_reg := emit_binary e f op_eq  kind (emit_const32 e f 32768 0) 0;
     let sz_lo  := emit_load32 e f (file_plus e f buf size_at) 0;
@@ -338,9 +337,19 @@ let native_pour_reserve :
     ir_enter_block f done
   )
 
-// Go to `last` with 0 at the end of the file, or with 0 minus the number of an error.
-let file_pour_loop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f file vec len_p last -> (
+// Whether a read goes on to the end of the file or only as far as one turn of a task.
+let file_pace := (
+  | all_at_once
+  | by_turns
+)
+
+// Go to `last` with 0 at the end of the file, with 0 minus the number of an error, or with 1
+// if a turn is over before.
+let file_pour_loop : bytes -> bytes -> u32 -> u32 -> u32 -> file_pace -> u32 -> u32 :=
+  | e f file vec len_p pace last -> (
+    let first := match pace with
+      | all_at_once -> 0
+      | by_turns    -> emit_load32 e f len_p 0;
     let loop  := ir_empty_block e f;
     let room  := ir_empty_block e f;
     let tight := ir_empty_block e f;
@@ -356,15 +365,22 @@ let file_pour_loop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _     := host_when e f left room tight;
     let _     := ir_enter_block f room;
     let next  := emit_binary e f op_add (emit_load32 e f vec 0) len 0;
-    let came  := file_next e f file next left;
-    let _     := ir_end_test e f (emit_binary e f op_lt_s zero came 0) some 0 0
+    let count := match pace with
+      | all_at_once -> left
+      | by_turns    -> (
+        let most := emit_const32 e f file_turn_most 0;
+        host_either e f (emit_binary e f op_lt_u left most 0) left most
+      );
+    let came := file_next e f file next count;
+    let _    := ir_end_test e f (emit_binary e f op_lt_s zero came 0) some 0 0
       last (ir_vlist_push e f came 0) 1;
     let _      := ir_enter_block f some;
-    let _      := emit_store32 e f len_p (emit_binary e f op_add len came 0) 0;
-    let _      := ir_end_jump f loop 0 0;
+    let sum    := emit_binary e f op_add len came 0;
+    let _      := emit_store32 e f len_p sum 0;
+    let _      := file_pour_on e f sum first pace loop last;
     let _      := ir_enter_block f tight;
     let buffer := emit_const32 e f (waiting_at f + 4) 0;
-    let few    := file_next e f file buffer (emit_const32 e f (waiting_most f) 0);
+    let few    := file_next e f file buffer (emit_const32 e f (file_few_most f) 0);
     let _      := ir_end_test e f (emit_binary e f op_lt_s zero few 0) more 0 0
       last (ir_vlist_push e f few 0) 1;
     let _    := ir_enter_block f more;
@@ -373,11 +389,29 @@ let file_pour_loop : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let to   := emit_binary e f op_add (emit_load32 e f vec 0) len 0;
     let _    := emit_copy e f to buffer few 0;
     let _    := emit_store32 e f len_p need 0;
-    let _    := ir_end_jump f loop 0 0;
+    let _    := file_pour_on e f need first pace loop last;
     let _    := ir_enter_block f full;
     let none := file_minus e f (emit_const32 e f 12 0);
     ir_end_jump f last (ir_vlist_push e f none 0) 1
   )
+
+// How many bytes go through the buffer at once. A part knows whether the host of a component
+// has the first page. A body that reads by turns does not yet, and the short buffer fits
+// both.
+let file_few_most : bytes -> u32 :=
+  | f -> match in_component f with
+    | true  -> host_page_waits
+    | false -> waiting_most f
+
+let file_pour_on : bytes -> bytes -> u32 -> u32 -> file_pace -> u32 -> u32 -> u32 :=
+  | e f sum first pace loop last -> match pace with
+    | all_at_once -> ir_end_jump f loop 0 0
+    | by_turns    -> (
+      let came := emit_binary e f op_sub sum first 0;
+      let less := emit_binary e f op_lt_u came (emit_const32 e f file_turn_most 0) 0;
+      let more := ir_vlist_push e f (emit_const32 e f 1 0) 0;
+      ir_end_test e f less loop 0 0 last more 1
+    )
 
 let file_next : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f file at count -> (
