@@ -35,8 +35,10 @@ An [unnamed owner](lasting.lyr) gives its node and the expression where it ends
 plus one. Next come the node and type of each numeral
 checked against a type or given one by its uses or by default. A local name in this list
 reads the bound numeral at the indicated integer width, and the name of a declaration
-that [varies](fractions.md#declarations-that-vary) its value at that type. A zero ends
-the list. Next comes each product and each numeral that makes a value of the type
+that [varies](fractions.md#declarations-that-vary) its value at that type. A range
+`xs[a..b]` and the name `vec.view` are here too, with the type of the elements that the
+slice lends, which [decides how it shows](../interpret/arrays.md#how-they-show). A zero
+ends the list. Next comes each product and each numeral that makes a value of the type
 [expected](products.md#expected-records) and the name node of the declaration of that
 type. Between these rows stands each name of a declared overload set, or of a type with
 clauses, with the first clause of the group that the use chose. A zero ends them. Then

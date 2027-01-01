@@ -35,6 +35,14 @@ sparse 16-way trie ([stored_arrays.lyr](stored_arrays.lyr)), starting each
 element as the default of its type, so large arrays pay only for reached chunks
 and reach any element in at most one step per branch level.
 
+## How they show
+
+A slice of `u8` shows as `bytes "\xff"` and any other array, vec or slice as `[255]`, as
+[chapter 30](../.x/spec/30-execution.md#output) decides by the type. A value has no type
+here, so the checker gives each range and each `vec.view` the type of its elements, and
+the slice keeps a mark of it, see [slice_forms.lyr](slice_forms.lyr). Inside a generic
+function the first element tells. An empty slice from there is `unsupported 7` in `debug`.
+
 ## Copies
 
 An array copies if its elements do ([chapter 21](../.x/spec/21-resources.md#copying)).

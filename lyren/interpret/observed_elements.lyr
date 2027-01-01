@@ -1,6 +1,18 @@
+// How arrays, slices and vecs print, see slice_forms.lyr.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get)
+let env.s0.io.(write)
+let env.s0.mem.(bytes, put)
+
+let print_array : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b v out array -> match slice_shows v array with
+    | as_unknown  -> print_unfit v (main_place b v)
+    | as_octets   -> print_octet_slice b v out array
+    | as_elements -> (
+      let _ := write 91;
+      let _ := print_elements b v out array 0;
+      write 93
+    )
 
 // The elements of an array as its literal lists them, as in [7, 5, 12].
 let print_elements : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -10,28 +22,37 @@ let print_elements : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       let _ := match i with
         | 0 -> 0
         | _ -> print_text ", " 0;
-      let _ := match get (v, array + 1) with
-        | 0 -> print_result b v out (value_first v (value_first v array + i * 16))
-        | _ -> (
-          let storage := value_third v array;
-          print_written b v out (value_first v storage) (value_third v storage)
-            (value_first v array + i)
-        );
+      let _ := match seen_element v array i with
+        | 0       -> print_text "0" 0
+        | element -> print_result b v out element;
       print_elements b v out array (i + 1)
     )
 
-// The element wanted of an array of stack.array, see stored_arrays.lyr. It has a
-// value in its leaf if the run reached it, and is 0 if not.
-let print_written : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v out node span wanted -> match node with
-    | 0 -> print_text "0" 0
-    | _ when span = 1 -> (
-      let held := value_first v (node + wanted * 16);
-      match held with
-        | 0 -> print_text "0" 0
-        | _ -> print_result b v out held
+// A slice of u8 as the literal of its octets. To fetch and print one takes at most 8
+// thousand B0 instructions.
+let print_octet_slice : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b v out array -> (
+    let count := value_second v array;
+    let fits  := match text_limit < count with
+      | true  -> room_spent
+      | false -> room_for v (count * 8);
+    match fits with
+      | room_spent -> print_unfit v (main_place b v)
+      | room_left  -> (
+        let _ := print_text "bytes \"" 0;
+        let _ := keep_octets v out array 0 count;
+        let _ := print_octets out 0 count;
+        write 34
+      )
+  )
+
+let keep_octets : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v out array i count -> match count - i with
+    | 0 -> 0
+    | _ -> (
+      let octet := match seen_element v array i with
+        | 0       -> 0
+        | element -> value_first v element;
+      let _ := put (out, i, octet);
+      keep_octets v out array (i + 1) count
     )
-    | _ -> print_written b v out
-      (load_word v (node + (wanted / span) * 4))
-      (span / 16)
-      (wanted % span)
