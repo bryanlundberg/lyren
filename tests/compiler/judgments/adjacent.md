@@ -290,9 +290,9 @@ The programs beside the scenarios of the [replay](README.md).
 | [region_mark](cases/region_mark.lyr) | result_loan | The mark `x?` on a loan that names its region `r` is unsupported, as on any loan. |
 | [open_owner](cases/open_owner.lyr) | exclusive_open | A type of its own that holds a list does not open by value. |
 | [exclusive_open](cases/exclusive_open.lyr) | sum_loan | The constructor of a type of its own looks through a `mut` loan too: the run reads 5 and, after a write, 7. |
-| [array_slice](cases/array_slice.lyr) | argument | An array at a `ref (slice u8)` input is unsupported at the argument: chapter 10 lends its elements by a view that this fragment lacks. |
-| [array_slice_loan](cases/array_slice_loan.lyr) | array_slice | So is an exclusive loan of an array at a `mut (slice u8)` input. |
-| [array_slice_set](cases/array_slice_set.lyr) | array_slice | A loan selects the candidate that takes a loan first, and the view is missing after that. |
+| [array_slice](cases/array_slice.lyr) | argument | An array at a `ref (slice u8)` input lends its elements, by chapter 10: the run reads the first one. |
+| [array_slice_loan](cases/array_slice_loan.lyr) | array_slice | So does an exclusive loan of an array at a `mut (slice u8)` input: the write is in the array, (4, 7). |
+| [array_slice_set](cases/array_slice_set.lyr) | array_slice | A loan selects the candidate that takes a loan first, and no candidate gets the view yet: unsupported at the argument. |
 | [array_word](cases/array_word.lyr) | array_slice | Nothing proves that a `u32` index lies below the length, and the pure result does not name the failure of a check: an effect error at the index. |
 | [array_sum](cases/array_sum.lyr) | array_word | The sum `1 + 1` is exactly 2. The read returns the third octet, 30. |
 | [array_fin](cases/array_fin.lyr) | array_word | A `fin 5` may be 4, which is no index of four elements: an effect error too. |
