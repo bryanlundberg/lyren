@@ -36,6 +36,7 @@ Modules in the [full dialect](../../build/next.md). Their S0 counterparts remain
 | [text/terminated.lyr](text/terminated.lyr) | `env.std.text.terminated`, see [texts for C](text.md#texts-for-c) |
 | [parse.lyr](parse.lyr) | `env.std.parse`, see [numbers from texts](parse.md) |
 | [fmt.lyr](fmt.lyr) | `env.std.fmt`, see [numbers as texts](fmt.md) |
+| [host/input.lyr](host/input.lyr) | `env.std.host.input`, the [standard input](host.md) for a task |
 | [process.lyr](process.lyr) | `env.std.process`, see [programs beside the tasks](process.md) |
 | [net/query.lyr](net/query.lyr), [net/url.lyr](net/url.lyr) | `env.std.net.query` ([query pairs](url.md#query-pairs)), `env.std.net.url` ([URLs](url.md)) |
 | [net/tcp.lyr](net/tcp.lyr), [net/dns.lyr](net/dns.lyr), [net/address.lyr](net/address.lyr), [net/block.lyr](net/block.lyr) | `env.std.net.tcp` ([TCP](tcp.md)), `dns` ([hosts](dns.md)), `address` ([IPs](address.md)), `block` ([blocks](address.md#blocks)) |

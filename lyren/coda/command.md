@@ -159,6 +159,9 @@ as in a program for a processor, and `main` is polled [in rounds](suspension.md#
   later round `tcp_wait` tells whether it still waits, without a call of the host. A
   cancellation calls `tcp_forget`.
 
+- A command of Preview 1 that [waits for its input](input_waits.lyr) asks `poll_oneoff`
+  for that and the clock in one call.
+
 So any nesting of `join`, `race` and scopes works, with timers, connections and files
 beside each other. A file still comes as a whole in the turn of its task.
 [twice.lyr](../../tests/next/commands/twice.lyr) waits twice in each child.

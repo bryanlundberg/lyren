@@ -61,6 +61,7 @@ at its colon, as [EFF.HOST.002](../.x/tests/effects/host/operations.lyr) shows.
 | `run_command` | `u32 -> u32 -> ref string -> result (u32, string) u32 / async, process` | The same as above, and the other tasks run until the program ends, see [programs](../generate/turns.md#programs-beside-the-tasks) |
 | `pour_file` | `ref string -> mut (vec u8) -> result u32 u32 / alloc, async, fs.read, state` | The same as above, and the other tasks run until the file is read, see [files](../generate/turns.md#files-beside-the-tasks) |
 | `take_text` | `ref string -> result string u32 / async, fs.read` | The same for the text of a file |
+| `pour_input` | `u32 -> mut (vec u8) -> result u32 u32 / alloc, async, io, state` | Waits for the next bytes of the standard input. One that is given up has taken none |
 | `open_port`, `read_port`, `drop_peer`, `pair_peers`, `take_peer`, `call_peer`, `pour_peer`, `tell_peer` | See [connections](#connections) | Connections over TCP |
 | `take_signal` | `() -> result u32 u32 / async, process` | The number of the next signal, 2 or 15, once `watch_signals 1` has succeeded. It has no form without `async` |
 | `find_host` | `ref string -> result string u32 / async, net` | The addresses of a host, see [names of hosts](#names-of-hosts) |
@@ -68,7 +69,7 @@ at its colon, as [EFF.HOST.002](../.x/tests/effects/host/operations.lyr) shows.
 - An `err` holds the number that the system gives the error.
 - The name chooses the operation, in whatever module it stands. The declaration
   must have the type and the effect of the table, one of the two for
-  `run_command`, `pour_file` and `take_text`. So a program may declare an operation
+  `run_command`, `pour_file`, `pour_input` and `take_text`. So a program may declare an operation
   itself, but it cannot say that reading a file does something less.
 - `pour_file`, `pour_input`, `pour_open` and `pour_random` change the vec as
   `vec.append` would.
@@ -190,7 +191,7 @@ A handler that removes `process` must answer `take_variable` as well as `run_pro
 and `run_command`. A recorded run gives the value without any extra line break.
 See [EFF.HOST.081 and EFF.HOST.082](../.x/tests/effects/host/waits.lyr).
 
-A clause for `run_command`, `pour_file` or `take_text` answers it with and without
+A clause for `run_command`, `pour_file`, `pour_input` or `take_text` answers it with and without
 `async`, as [EFF.HOST.052](../.x/tests/effects/host/waits.lyr) shows. A recorded run has
 both by the same name, the ones with `async` in the order in which the tasks start them.
 

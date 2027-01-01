@@ -1,0 +1,62 @@
+// Reads the standard input beside a clock. The first wait for bytes is given up and has
+// taken none, so the next one gets all of them.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(i64, u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  task.(async, future, join, race),
+)
+let env.std.(
+  host.input,
+  host.(reason),
+  io.(println),
+  process.(sleep),
+  time.(duration),
+  vec,
+)
+
+let after : i64 -> () / async :=
+  | milliseconds -> sleep (duration (nanoseconds := milliseconds * 1000000,))
+
+let ticks : u32 -> () / alloc, async, diverge, fail oom, log :=
+  | 0 -> ()
+  | n -> (
+    after 20;
+    println "tick ${n}";
+    ticks (n - 1)
+  )
+
+let more : mut (vec u8) -> () / alloc, async, diverge, fail oom, io, log, state :=
+  | data -> match input.read_into 100 data with
+    | err cause -> println (reason cause)
+    | ok 0      -> println "${vec.len data} bytes"
+    | ok _      -> more data
+
+let soon : mut (vec u8) -> option u32 / alloc, async, fail oom, io, state :=
+  | data -> match input.read_into 100 data with
+    | ok n  -> some n
+    | err _ -> some 0
+
+let main :=
+  | () -> (
+    let data  := mut (vec.empty ());
+    let first := (
+      race (
+        future (soon data),
+        future (
+          after 1;
+          none
+        )
+      )
+    ).await;
+    let what := match first with
+      | none   -> "given up"
+      | some _ -> "input";
+    println "${what} ${vec.len data}";
+    let _ := (join (future (more data), future (ticks 3))).await;
+    println "end"
+  )

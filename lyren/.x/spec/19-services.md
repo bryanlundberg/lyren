@@ -77,6 +77,7 @@ function for each request, and `env.std.fs` the ones for an open file:
 | --- | --- |
 | `argument` | `u32 -> option string / io`, counted from zero |
 | `read_input_into` | `u32 -> mut (vec u8) -> result u32 io_error / io` and the effects of `vec.append`, `0` at the end |
+| `input.read_into` of `env.std.host.input` | The same with `async`. Other tasks go on until there is some input, as the standard input can wait for a peer. A cancelled read has taken nothing |
 | `open`, `read_from` of `env.std.fs` | A file that a function has on loan while it is open, and `ref handle -> u32 -> mut (vec u8) -> result u32 io_error / fs.read` for its next bytes, as `read_input_into` |
 | `write_output`, `write_error` | `bytes -> result () io_error / io` |
 | `print`, `print_error` | `string -> result () io_error / io` |
