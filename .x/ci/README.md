@@ -20,6 +20,13 @@ here the tests of the command line:
 
 ## Keep a run short
 
+The times below are mostly of machines with 32 processors. Since 31 December 2026 the
+jobs run on hosted machines with four, where a run of all suites takes about ten minutes.
+The aim of 60 seconds for a whole run ended with the larger machines. More lanes cannot
+help here, since each processor is busy. What helps is work that does not run again:
+suites that [passed on main](../../tests/compiler/native/README.md#take-passes-from-earlier-runs)
+with the same inputs, and the stop at the first failure.
+
 The longest jobs overlap on separate GitHub-hosted runners. Linux replay
 uses `nproc` to size its worker pool. The groups below can run concurrently
 even when they outnumber the available processors.

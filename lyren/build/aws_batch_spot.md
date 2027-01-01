@@ -12,6 +12,12 @@ build coordinator. The dependent proofs still run in the
 [handoff suite](tests/handoff.lyr). This small search takes less time
 locally than provisioning a worker.
 
+Nobody has run this on AWS. Only the containers and a mock endpoint were checked, and no
+trial is planned: it costs money and can show neither a faster build nor a takeover by
+another host. Whoever pays for an account can follow the steps. A trial that decides
+something needs a real build as its load, with the [shared cache](shared_cache.md)
+between two hosts.
+
 ## Build and check the image locally
 
 Start in a clean, trusted checkout on Linux x86-64 or Apple silicon.
