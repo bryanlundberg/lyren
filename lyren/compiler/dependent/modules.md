@@ -16,6 +16,8 @@ let around : ∀ {a : type 0} {x y : a} -> x = y -> x = x :=
 `lyr check` and `lyr types` find the files of the modules and their imports. An import of
 a module gives its name, here `path`, and one with a list gives the names in it, here
 `symm`. A list can hold paths with lists of their own. A sum gives its constructors too.
+A selection can give a name another one here, as in `let env.sorting.(occurs := count)`.
+Modules and the words of `env.core` keep their names (E31).
 
 - **One unit.** The [driver](../../cli/unit.lyr) puts the modules in front of the file, as
   for a program of the full dialect. Each ends with a header,

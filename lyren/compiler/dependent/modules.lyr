@@ -6,10 +6,9 @@
 //
 //     let env.module := env.std.proof.path
 //
-// The buckets hold the names of one module at a time, those that it declares and those
-// that it imports. A closed module (18) has its path, its names and the module that
-// closed before it. Its names are the chains of the buckets as one list, so neither the
-// kernel nor a later module can tell them from the names of a unit.
+// The buckets hold the names of one module at a time, also those that it imports. A closed
+// module (18) has its path, its names and the module that closed before it. Its names are
+// the chains of the buckets as one list, so nobody can tell them from those of a unit.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, size)
@@ -270,25 +269,29 @@ let part_end : bytes -> u32 -> u32 :=
     | true  -> i
     | false -> part_end b (i + 1)
 
-// Take the elements of a list, each with the front of its path: names of the module in
-// front of the list, and modules with or without a list of their own. A plain name stands
-// for a module where the front only holds some, as in env.std.(map, set).
+// Take the elements of a list: names of the module in front of it, and modules with or
+// without a list of their own. A plain name is a module in env.std.(map, set).
 let elements : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reach front _ -> match arena.failed b with
     | true  -> 0
     | false -> (
-      let from := here b;
-      let end  := step b;
-      let path := joined_path b front from (path_end b end);
+      let from  := here b;
+      let end   := step b;
+      let other := arena.token b = 22;
+      let (place, last) := match other with
+        | false -> (from, end)
+        | true  -> (let _ := advance b; (here b, step b));
+      let path := joined_path b front place (path_end b last);
       let _    := match arena.token b with
+        | _ when arena.failed b -> 0
+        | _ when other          -> import_name b reach front (spelled b 1 from end) path
         | 46 -> (
           let _ := advance b;
           elements b reach path (expect b 40)
         )
-        | _ when arena.failed b            -> 0
-        | _ when holds_modules b front     -> bind_module b reach path
-        | _ when first b path = end - from -> import_name b reach front path
-        | _                                -> bind_module b reach path;
+        | _ when holds_modules b front       -> bind_module b reach path
+        | _ when first b path = last - place -> import_name b reach front 0 path
+        | _                                  -> bind_module b reach path;
       match arena.token b with
         | 44 -> (
           let _ := advance b;
@@ -410,11 +413,11 @@ let bind_module : bytes -> u32 -> u32 -> u32 :=
     let module := find b path;
     let from   := arena.at_pos b path;
     let end    := from + first b path;
-    bind b reach (spelled b (step_start b from end) end) module
+    bind b reach (spelled b 21 (step_start b from end) end) module
   )
 
-let spelled : bytes -> u32 -> u32 -> u32 :=
-  | b from end -> node b 21 from (end - from) 0 (syntax.spelling b from end 1)
+let spelled : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b tag from end -> node b tag from (end - from) 0 (syntax.spelling b from end 1)
 
 let step_start : bytes -> u32 -> u32 -> u32 :=
   | b from i -> match i with
@@ -453,19 +456,23 @@ let is_path : bytes -> u32 -> u32 -> u32 -> bool :=
       | _                                                           -> false
   )
 
-// Import a name of the module in front of the list.
-let import_name : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b reach front path -> match declares_words b front 0 with
-    | true  -> 0
-    | false -> (
-      let module := find b front;
-      let from   := arena.at_pos b path;
-      let length := first b path;
-      let hash   := syntax.spelling b from (from + length) 1;
-      let id     := node b 1 from length 0 hash;
-      let entry  := exported b module id;
-      let _      := terms.remember b id (second b entry);
-      bind b reach id entry
+// Import a name of the module in front of the list, here as local if that is not zero, as
+// in env.sorting.(occurs := count). Modules and words of env.core keep theirs (E31).
+let import_name : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reach front local path -> match true with
+    | _ when holds_modules b front    -> arena.reject_at b 31 local
+    | _ when declares_words b front 0 -> match local with
+      | 0 -> 0
+      | _ -> arena.reject_at b 31 local
+    | _ -> (
+      let from  := arena.at_pos b path;
+      let id    := spelled b 1 from (from + first b path);
+      let entry := exported b (find b front) id;
+      let _     := terms.remember b id    (second b entry);
+      let _     := terms.remember b local (second b entry);
+      match local with
+        | 0 -> bind b reach id    entry
+        | _ -> bind b reach local entry
     )
 
 let declares_words : bytes -> u32 -> u32 -> bool :=
