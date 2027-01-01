@@ -231,6 +231,27 @@ and the types, and share [all other statements](statements.lyr). A program shoul
 of the two, since both SELECTs together do not fit in one
 [syntax tree](../../syntax/README.md#limits-and-cost).
 
+## What is left of SQLike
+
+Each row is a step of its own, in the order that gives programs the most. A step comes
+with a case that works, a case that fails and leaves the tables alone, and a line in the
+lists above. The SQLike revision is the one of the [cases](#sqlike-cases-and-benchmarks).
+
+| Step | Forms |
+| --- | --- |
+| Queries in queries | Scalar and correlated subqueries, `EXISTS`, `IN (SELECT ...)`, derived tables, `UNION` and its kin, `WITH`, also recursive |
+| Values | BLOB literals, bindings and files, the affinity and collation of a column in comparisons, groups, keys and indexes, a real as a text |
+| Writes from queries | `INSERT ... SELECT`, `UPDATE ... FROM`, `CREATE TABLE ... AS SELECT` |
+| Schema | Columns without a type, `STRICT`, keys of several columns, `WITHOUT ROWID`, any `CHECK`, computed defaults, generated columns, views |
+| Rules between tables | Foreign keys with their actions, then triggers before and after a write |
+| Indexes | Several columns, a `WHERE`, expressions, and the `PRAGMA` that lists tables and indexes |
+| Files | Trees of several pages, overflow pages and quoted names in an export, and the import of a file, which leaves the database alone if it refuses one |
+| Functions | Windows with their frames, dates, `json_extract`, the JSON operators, `json_each` and `json_tree` |
+| Evidence | The rest of the compatibility corpus, the differential families and the failures of preparation, and the benchmarks with 1,000 and 5,000 rows |
+
+Connections to files, storage in a browser and synchronization are no part of this
+package. They need an interface to the host first.
+
 ## SQLite files
 
 `env.std.sqlite.image.export db` returns a `vec u8` in SQLite format 3. The writer
