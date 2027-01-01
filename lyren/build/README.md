@@ -103,6 +103,7 @@ bytes.
 | Limit of a target (`build`, `test`, `run`, `profile`) | Past it |
 | --- | --- |
 | `2,600,000` bytes (with comments and input records) | Locationless error, or `T1` for file suites |
+| `2,359,295` bytes of these in the joined unit, comments too | `E1` |
 | `465,982` tokens | `E5` |
 | `16,384` distinct names (including locals and labels) | `E3` |
 | `555,000` instructions before unreachable-code removal | `E6` |
