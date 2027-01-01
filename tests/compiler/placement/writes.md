@@ -28,7 +28,7 @@ evaluator say of them.
 | write_unproved | `a[i] := 1` where nothing bounds `i`, so the program checks it. | `value 1` |
 | write_closed | A clause value that writes through a loan that it captured. | `value 4` |
 | write_place | `mut xs[0]` of an array that a plain `let` bound gives a new place with a copy of the element. | `value 1` |
-| write_lent | `mut x` of a mutable place lends `x`, and without the answers of the checker the generator cannot tell. | unsupported name at `mut` |
+| write_lent | `mut x` of a mutable place lends `x`, and without the answers of the checker the generator cannot tell. | unsupported expression at `q` |
 
 The checker accepts write_elements, kinds, loans, failure and loop. The first, the third
 and the fourth run there and give the same values, the same log and the same failure.
