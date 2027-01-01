@@ -275,6 +275,36 @@ reuses scratch space after loop analysis, so that rewrite runs alone.
 See [steady_reads](../../tests/compiler/coda/graph/modules/steady_reads.coda)
 for a conditional entry, two latches and a wide load.
 
+## A loop that a switch can skip
+
+A loop often stands behind a test, as in `? n { 0 ↦ out, _ ↦ loop }`. No block leads to it
+alone, so there is no place in front of the loop where an invariant runs only if the loop
+does. If nothing else of a function moves, [entries.lyr](entries.lyr) gives the edge a block:
+
+```text
+^0:  ? n { 0 ↦ ^3(7), _ ↦ ^1(n, 0) }        ^0:  ? n { 0 ↦ ^3(7), _ ↦ ^1 }
+                                            ^1:  p := x × x            → ^2(n, 0)
+^1(i, s):  p := x × x   t := s + p ...      ^2(i, s):  t := s + p ...
+```
+
+- The edge has to be the only one into the loop from outside. So two arms of a switch that
+  both enter it get no block, nor does a loop with two entries.
+- Only what each turn does can move, as many of these loops have few turns. So a value in
+  a rare arm stays there, and so does all of a loop with a call that stays.
+- It is the same work as in front of any other loop: whole instructions that cannot trap,
+  and loads of fixed addresses in the memory. Checks, charges and other actions keep their
+  order and their number.
+- The block exists only if something stands in it. The next run finds a loop with a block
+  in front, so no edge gets a second one, and products can come apart there, too.
+
+In [loop_entries.coda](../../tests/compiler/coda/graph/modules/loop_entries.coda) `plain` and
+`skipped` are the same loop in both shapes, and `both_arms`, `calling` and `rarely` must not
+change. Of the 20 programs of [AWFY](../../.x/bench/awfy/README.md) and of the
+[library](../../.x/bench/std/) that were compared, two have such a loop: `sort` takes 110.7
+instead of 115.1 million cycles on an Apple M2 Max (41 runs in turn while other builds ran,
+with as many instructions), and `groups` 0.3 % fewer instructions in the same time. Eight
+tools of the compiler have none. The optimizer does at most 0.2 % more work for them.
+
 ## A counter that only stops the loop
 
 [remaining.lyr](remaining.lyr) converts a single-entry, direct-backedge loop with literal start `a < n` (`i <u n`, step `i + 1` or `1 + i`, only read by compare and step; [regroup.lyr](regroup.lyr) counts up to 3 readers; `even.without` strips ≤ 1 add—see `remaining_two_adds` in [remaining.txt](../../tests/compiler/coda/graph/remaining.txt) and `remaining_large_case` in [remaining.coda](../../tests/compiler/coda/graph/modules/remaining.coda)) into a countdown from `n - a` (`i - 1`, switching directly on `0`, safe even at `n = 2^32 - 1`; recognized by [ahead](ahead.lyr) and [abreast](abreast.lyr)).

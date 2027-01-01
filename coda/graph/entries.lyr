@@ -1,0 +1,78 @@
+// The edges that enter loops which a switch can skip. No block leads to such a loop
+// alone, so hoist.lyr lets what it moves stand on the edge: rewrite.lyr writes a new
+// block for that, as for the prefix of steady.lyr. The other ways of the switch do
+// nothing more than before. A later run sees a loop with a block in front of it, so no
+// edge gets a second one.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.rings
+
+let env.package.graph.detours
+
+// So many edges of a function can get a block in one run.
+let {pub} most := 16
+
+// The only edge from a switch at the end of block p into the loop at h, or 0.
+let {pub} edge_of : bytes -> u32 -> u32 -> u32 :=
+  | b p h -> (
+    let last := flow.ending b p;
+    match code.operation b last with
+      | 24 when flow.dominates b p h -> (
+        let (way, left) := code.first_edge b last;
+        unique b h way left 0
+      )
+      | _                            -> 0
+  )
+
+// Two arms of one switch can name the same block.
+let {pub} unique : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h way left found -> match left with
+    | 0 -> found
+    | _ -> (
+      let (next, rest) := code.next_edge b way left;
+      match cells.load b way with
+        | n when n = h -> match found with
+          | 0 -> unique b h next rest way
+          | _ -> 0
+        | _            -> unique b h next rest found
+    )
+
+// Hand the list of each switch to its edge. The table of the edges takes the room where
+// rings.lyr knows the loops, so the walk finds all of them before the first row.
+let {pub} give_lists : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count k -> match k with
+    | _ when k = reached -> (
+      let stop := flow.ending b (count - 1) |> code.after_ending b;
+      detours.begin_up_to b stop
+    )
+    | _ -> (
+      let (p, way) := edge_at b (flow.nth b reached k);
+      match way with
+        | 0 -> give_lists b reached count (k + 1)
+        | _ -> (
+          let head := cells.load b (stand.hoist_head + 2 * p);
+          let _    := cells.store b (stand.hoist_head + 2 * p) 0;
+          let _    := give_lists b reached count (k + 1);
+          let _    := detours.add_list b way head;
+          stand.set_guests b p 1
+        )
+    )
+
+// The switch in front of the loop at block h and the edge, if something is to go there.
+let edge_at : bytes -> u32 -> (u32, u32) :=
+  | b h -> match rings.is_header b h with
+    | false -> (0, 0)
+    | true  -> match rings.way_in b h with
+      | 0 -> (0, 0)
+      | n -> match cells.load b (stand.hoist_head + 2 * (n - 1)) with
+        | 0 -> (0, 0)
+        | _ -> (n - 1, edge_of b (n - 1) h)

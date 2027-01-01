@@ -8,7 +8,8 @@
 // A scalar load also needs a fixed in-bounds address and stable memory.
 // Loops are scanned outer-to-inner in dominator-tree preorder so invariants
 // in nested loops move straight to the outermost valid preheader.
-// If none move, steady.lyr can split an entry edge for a trapping read.
+// A loop that a switch can skip gets a new block on the edge into it, see entries.lyr.
+// If none move, steady.lyr can split such an edge for a trapping read.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -54,6 +55,10 @@ let env.package.graph.steady_calls
 
 let env.package.graph.steady
 
+let env.package.graph.entries
+
+let env.package.graph.diamonds
+
 // Count a whole reduction as one change. Otherwise count instructions moved.
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at reached count values -> match reduction.found b at count values with
@@ -64,7 +69,7 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let sunk := sink.function b reached count values moved;
           let flat := match reached < 3 with
             | true  -> 0
-            | false -> diamonds b reached 0 0;
+            | false -> diamonds.function b reached 0 0;
           moved + sunk + flat
         )
 
@@ -72,14 +77,91 @@ let invariants : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached count values -> match rings.find b reached count with
     | 0 -> 0
     | _ -> (
-      let _     := cells.clear b stand.hoist_head (stand.hoist_head + 2 * count);
-      let _     := cells.clear b stand.hoist_dest (stand.hoist_dest + 2 * values);
-      let _     := spread.begin b;
-      let _     := regroup.forget b;
-      let found := each_header b reached 0 0;
-      match literals_out b reached 0 found with
-        | 0 -> steady.find b reached count values
-        | n -> n
+      let _   := cells.clear b stand.hoist_head (stand.hoist_head + 2 * count);
+      let _   := cells.clear b stand.hoist_dest (stand.hoist_dest + 2 * values);
+      let _   := spread.begin b;
+      let _   := regroup.forget b;
+      let all := each_header b reached 0 0 |> literals_out b reached 0;
+      match all with
+        | 0 -> match steady.find b reached count values with
+          | 0 -> each_entered b reached count 0 0 0
+          | n -> n
+        | _ -> all
+    )
+
+// The loops that a switch leads into, if nothing else of the function moves. What moves
+// stands in the list of the block with the switch until entries.lyr gives it to the edge.
+// The next run finds a block in front of the loop.
+let each_entered : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count k found loops -> match k with
+    | _ when k = reached          -> on_edges b reached count found
+    | _ when loops = entries.most -> on_edges b reached count found
+    | _ -> (
+      let h    := flow.nth b reached k;
+      let more := match rings.is_header b h with
+        | false -> 0
+        | true  -> match rings.way_in b h with
+          | 0 -> 0
+          | n -> entered b h (n - 1) (2 * reached + k + 1);
+      match more with
+        | 0 -> each_entered b reached count (k + 1) found loops
+        | _ -> each_entered b reached count (k + 1) (found + more) (loops + 1)
+    )
+
+let on_edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count found -> match found with
+    | 0 -> 0
+    | _ -> (
+      let _ := entries.give_lists b reached count 0;
+      found
+    )
+
+// One list cannot serve two loops. Most of these loops have few turns, so only what each
+// turn does moves. Nothing moves if a call stays in the loop.
+let entered : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h p stamp -> match true with
+    | _ when 0 < cells.load b (stand.hoist_head + 2 * p) -> 0
+    | _ when entries.edge_of b p h = 0 -> 0
+    | _ -> (
+      let total := rings.members b h stamp;
+      let moved := match steady.inspect b total with
+        | steady.calls       -> 0
+        | steady.quiet_calls -> 0
+        | steady.stable      -> until_none b (h, p) reads total 0 |> done b p true total
+        | steady.unstable -> until_none b (h, p) wholes total 0 |> done b p false total;
+      match moved with
+        | 0 -> rings.let_go b total
+        | _ -> moved
+    )
+
+let until_none : bytes -> (u32, u32) -> round -> u32 -> u32 -> u32 :=
+  | b (h, p) mode total found -> match each_turn b h p mode total 0 found with
+    | next when next = found            -> found
+    | next when max_per_loop < next + 1 -> next
+    | next -> until_none b (h, p) mode total next
+
+let each_turn : bytes -> u32 -> u32 -> round -> u32 -> u32 -> u32 -> u32 :=
+  | b h p mode total i found -> match i with
+    | _ when i = total -> found
+    | _ -> (
+      let n    := rings.member b i;
+      let more := match rings.first_way b h |> comes_by b h n with
+        | true  -> scan_block b p mode found n
+        | false -> found;
+      each_turn b h p mode total (i + 1) more
+    )
+
+// Whether each way back to h comes through block n.
+let comes_by : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h n e -> match e with
+    | 0 -> true
+    | _ -> (
+      let from := rings.way_from b e;
+      match flow.dominates b h from with
+        | false -> comes_by b h n (rings.next_way b e)
+        | true  -> match flow.dominates b n from with
+          | true  -> comes_by b h n (rings.next_way b e)
+          | false -> false
     )
 
 // A block behind a loop can read a literal from it, since `share` keeps the first of two that
@@ -445,166 +527,3 @@ let hoist_op : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           )
       )
   )
-
-// Hoist tiny pure arms of a two-way comparison switch into the switching block so
-// `line` can fold both edges into the merge block for conditional selection.
-let diamonds : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b reached k found -> match k with
-    | _ when k = reached -> found
-    | _ -> (
-      let h    := flow.nth b reached k;
-      let more := diamond_at b h (flow.ending b h);
-      diamonds b reached (k + 1) (found + more)
-    )
-
-let diamond_at : bytes -> u32 -> u32 -> u32 :=
-  | b h last -> match code.finish b last with
-    | words.switch -> match is_word_cmp b (cells.load b (last + 2)) with
-      | false -> 0
-      | true  -> (
-        let (e1, left) := code.first_edge b last;
-        match left with
-          | 2 -> diamond_pair b h e1 (code.after_edge b e1)
-          | _ -> 0
-      )
-    | _            -> 0
-
-let is_word_cmp : bytes -> u32 -> bool :=
-  | b v -> match stand.definition b v with
-    | 0  -> false
-    | at -> match code.form b at with
-      | words.pair -> code.operation b at - words.first_comparison < 4
-      | _          -> false
-
-let diamond_pair : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b h e1 e2 -> (
-    let a := cells.load b e1;
-    let c := cells.load b e2;
-    match a = c with
-      | true  -> 0
-      | false -> (
-        let ta := arm_target b h a;
-        let tc := arm_target b h c;
-        match ta with
-          | _ when 0 < ta -> diamond_left b h a c e2 (ta - 1) tc
-          | _ when 0 < tc -> diamond_right b h a c e1 (tc - 1)
-          | _             -> 0
-      )
-  )
-
-let diamond_left : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b h a c e2 m tc -> match tc with
-    | _ when tc = m + 1 ->
-      match one_word_diff b m (flow.ending b a + 2) (flow.ending b c + 2) with
-        | true  -> hoist_arm b h a + hoist_arm b h c
-        | false -> 0
-    | _ when c = m -> match can_choose b h m (flow.ending b a + 2) e2 with
-      | true  -> hoist_arm b h a
-      | false -> 0
-    | _            -> 0
-
-let diamond_right : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b h a c e1 m -> match a = m with
-    | false -> 0
-    | true  -> match can_choose b h m e1 (flow.ending b c + 2) with
-      | true  -> hoist_arm b h c
-      | false -> 0
-
-// Return `target + 1` if block `n` is a single-predecessor pure arm with at most one
-// non-literal word op (plus up to two literals) ending in `jump target`, or 0.
-let arm_target : bytes -> u32 -> u32 -> u32 :=
-  | b h n -> match n = h with
-    | true  -> 0
-    | false -> match sink.is_one_edge b n with
-      | false -> 0
-      | true  -> arm_body_target b h n
-
-let arm_body_target : bytes -> u32 -> u32 -> u32 :=
-  | b h n -> (
-    let list := flow.start  b n;
-    let last := flow.ending b n;
-    match sink.brought_to b n + cells.load b list with
-      | 0 -> arm_jump_target b h n list last
-      | _ -> 0
-  )
-
-let arm_jump_target : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b h n list last -> match code.finish b last with
-    | words.jump -> (
-      let t := cells.load b (last + 2);
-      match t = n with
-        | true  -> 0
-        | false -> arm_check_target b h n list last t
-    )
-    | _          -> 0
-
-let arm_check_target : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b h n list last t -> match t = h with
-    | true  -> 0
-    | false -> (
-      let body := code.after_list b list;
-      match arm_pure b body last (flow.first_value b n) 0 0 with
-        | true  -> t + 1
-        | false -> 0
-    )
-
-let arm_pure : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b at last v ops lits -> match at with
-    | _ when at = last    -> 0 < ops + lits
-    | _ when is_moved b v -> false
-    | _                   -> arm_step b at last v ops lits
-
-let arm_step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b at last v ops lits -> match code.form b at with
-    | words.literal -> match lits < 2 with
-      | true  -> arm_pure b (code.after b at) last (v + 1) ops (lits + 1)
-      | false -> false
-    | words.pair    -> match is_pure_arm_pair b at ops with
-      | true  -> arm_pure b (code.after b at) last (v + 1) 1 lits
-      | false -> false
-    | words.single  -> match ops = 0 with
-      | true  -> arm_pure b (code.after b at) last (v + 1) 1 lits
-      | false -> false
-    | _             -> false
-
-let is_pure_arm_pair : bytes -> u32 -> u32 -> bool :=
-  | b at ops -> match ops = 0 with
-    | false -> false
-    | true  -> match code.operation b at - 4 < 4 with
-      | true  -> false
-      | false -> true
-
-// For two words, speculate only one short arm on a loop back-edge.
-let can_choose : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b h m w1 w2 -> match one_word_diff b m w1 w2 with
-    | true  -> true
-    | false -> sink.paired_latch b h w1 w2
-
-let one_word_diff : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b m w1 w2 ->
-    diff_scan b (flow.first_value b m) (w1 + 4) (w2 + 4) 0 (cells.load b (w1 + 2)) 0
-
-let diff_scan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b first p1 p2 i count diffs -> match i with
-    | _ when i = count -> diffs = 1
-    | _ when cells.load b p1 = cells.load b p2 ->
-      diff_scan b first (p1 + 2) (p2 + 2) (i + 1) count diffs
-    | _ when diffs = 1 -> false
-    | _ when homes.type b (first + i) < 2 ->
-      diff_scan b first (p1 + 2) (p2 + 2) (i + 1) count 1
-    | _                                   -> false
-
-let hoist_arm : bytes -> u32 -> u32 -> u32 :=
-  | b h n -> (
-    let list := flow.start b n;
-    let body := code.after_list b list;
-    hoist_arm_from b h body (flow.ending b n) (flow.first_value b n) 0
-  )
-
-let hoist_arm_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b h at last v count -> match at with
-    | _ when at = last -> count
-    | _ -> (
-      let _ := append b v h;
-      hoist_arm_from b h (code.after b at) last (v + 1) (count + 1)
-    )

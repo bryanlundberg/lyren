@@ -358,6 +358,14 @@ payloads, arm effects and later readers. The [runs](rewrites.txt) check
 a hit, both misses, wraparound and a bad address on each path. See the
 [proof](../../../../coda/graph/README.md#a-scaled-result).
 
+### Loop entries
+
+[loop_entries](modules/loop_entries.coda) has one loop behind a block and behind a switch,
+see [the reasons](../../../../coda/graph/reduction.md#a-loop-that-a-switch-can-skip). Compare
+[the new blocks](modules/loop_entries_after.coda), which a second run leaves alone. The
+`loop_entry_` runs of [loop_actions.txt](loop_actions.txt) have no turn, several ways out, a
+charge and output in each turn, and an address that only traps if the loop runs.
+
 ### Steady reads
 
 [steady_reads](modules/steady_reads.coda) checks the

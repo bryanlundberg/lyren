@@ -1,0 +1,181 @@
+// Hoist tiny pure arms of a two-way comparison switch into the switching block so
+// `line` can fold both edges into the merge block for conditional selection.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.homes
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.sink
+
+let env.package.graph.sink.(append, is_moved)
+
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k found -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let h    := flow.nth b reached k;
+      let more := diamond_at b h (flow.ending b h);
+      function b reached (k + 1) (found + more)
+    )
+
+let diamond_at : bytes -> u32 -> u32 -> u32 :=
+  | b h last -> match code.finish b last with
+    | words.switch -> match is_word_cmp b (cells.load b (last + 2)) with
+      | false -> 0
+      | true  -> (
+        let (e1, left) := code.first_edge b last;
+        match left with
+          | 2 -> diamond_pair b h e1 (code.after_edge b e1)
+          | _ -> 0
+      )
+    | _            -> 0
+
+let is_word_cmp : bytes -> u32 -> bool :=
+  | b v -> match stand.definition b v with
+    | 0  -> false
+    | at -> match code.form b at with
+      | words.pair -> code.operation b at - words.first_comparison < 4
+      | _          -> false
+
+let diamond_pair : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h e1 e2 -> (
+    let a := cells.load b e1;
+    let c := cells.load b e2;
+    match a = c with
+      | true  -> 0
+      | false -> (
+        let ta := arm_target b h a;
+        let tc := arm_target b h c;
+        match ta with
+          | _ when 0 < ta -> diamond_left b h a c e2 (ta - 1) tc
+          | _ when 0 < tc -> diamond_right b h a c e1 (tc - 1)
+          | _             -> 0
+      )
+  )
+
+let diamond_left : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h a c e2 m tc -> match tc with
+    | _ when tc = m + 1 ->
+      match one_word_diff b m (flow.ending b a + 2) (flow.ending b c + 2) with
+        | true  -> hoist_arm b h a + hoist_arm b h c
+        | false -> 0
+    | _ when c = m -> match can_choose b h m (flow.ending b a + 2) e2 with
+      | true  -> hoist_arm b h a
+      | false -> 0
+    | _            -> 0
+
+let diamond_right : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h a c e1 m -> match a = m with
+    | false -> 0
+    | true  -> match can_choose b h m e1 (flow.ending b c + 2) with
+      | true  -> hoist_arm b h c
+      | false -> 0
+
+// Return `target + 1` if block `n` is a single-predecessor pure arm with at most one
+// non-literal word op (plus up to two literals) ending in `jump target`, or 0.
+let arm_target : bytes -> u32 -> u32 -> u32 :=
+  | b h n -> match n = h with
+    | true  -> 0
+    | false -> match sink.is_one_edge b n with
+      | false -> 0
+      | true  -> arm_body_target b h n
+
+let arm_body_target : bytes -> u32 -> u32 -> u32 :=
+  | b h n -> (
+    let list := flow.start  b n;
+    let last := flow.ending b n;
+    match sink.brought_to b n + cells.load b list with
+      | 0 -> arm_jump_target b h n list last
+      | _ -> 0
+  )
+
+let arm_jump_target : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h n list last -> match code.finish b last with
+    | words.jump -> (
+      let t := cells.load b (last + 2);
+      match t = n with
+        | true  -> 0
+        | false -> arm_check_target b h n list last t
+    )
+    | _          -> 0
+
+let arm_check_target : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h n list last t -> match t = h with
+    | true  -> 0
+    | false -> (
+      let body := code.after_list b list;
+      match arm_pure b body last (flow.first_value b n) 0 0 with
+        | true  -> t + 1
+        | false -> 0
+    )
+
+let arm_pure : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at last v ops lits -> match at with
+    | _ when at = last    -> 0 < ops + lits
+    | _ when is_moved b v -> false
+    | _                   -> arm_step b at last v ops lits
+
+let arm_step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at last v ops lits -> match code.form b at with
+    | words.literal -> match lits < 2 with
+      | true  -> arm_pure b (code.after b at) last (v + 1) ops (lits + 1)
+      | false -> false
+    | words.pair    -> match is_pure_arm_pair b at ops with
+      | true  -> arm_pure b (code.after b at) last (v + 1) 1 lits
+      | false -> false
+    | words.single  -> match ops = 0 with
+      | true  -> arm_pure b (code.after b at) last (v + 1) 1 lits
+      | false -> false
+    | _             -> false
+
+let is_pure_arm_pair : bytes -> u32 -> u32 -> bool :=
+  | b at ops -> match ops = 0 with
+    | false -> false
+    | true  -> match code.operation b at - 4 < 4 with
+      | true  -> false
+      | false -> true
+
+// For two words, speculate only one short arm on a loop back-edge.
+let can_choose : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h m w1 w2 -> match one_word_diff b m w1 w2 with
+    | true  -> true
+    | false -> sink.paired_latch b h w1 w2
+
+let one_word_diff : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b m w1 w2 ->
+    diff_scan b (flow.first_value b m) (w1 + 4) (w2 + 4) 0 (cells.load b (w1 + 2)) 0
+
+let diff_scan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b first p1 p2 i count diffs -> match i with
+    | _ when i = count -> diffs = 1
+    | _ when cells.load b p1 = cells.load b p2 ->
+      diff_scan b first (p1 + 2) (p2 + 2) (i + 1) count diffs
+    | _ when diffs = 1 -> false
+    | _ when homes.type b (first + i) < 2 ->
+      diff_scan b first (p1 + 2) (p2 + 2) (i + 1) count 1
+    | _                                   -> false
+
+let hoist_arm : bytes -> u32 -> u32 -> u32 :=
+  | b h n -> (
+    let list := flow.start b n;
+    let body := code.after_list b list;
+    hoist_arm_from b h body (flow.ending b n) (flow.first_value b n) 0
+  )
+
+let hoist_arm_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h at last v count -> match at with
+    | _ when at = last -> count
+    | _ -> (
+      let _ := append b v h;
+      hoist_arm_from b h (code.after b at) last (v + 1) (count + 1)
+    )
