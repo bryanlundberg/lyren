@@ -107,7 +107,6 @@ separately from the cases exercised by this stage.
 | Issue | Contract | Cases |
 | --- | --- | --- |
 | [#10334](https://github.com/lyren-lang/lyren/issues/10334) | [Shared loans in local storage](26-destruction.md#shared-loans-in-local-storage) | [Overwrites and escapes](../tests/ownership/borrows/fixed_loans.lyr) |
-| [#10220](https://github.com/lyren-lang/lyren/issues/10220) | [Loans carried by values](23-provenance.md#loans-carried-by-values) | [Tuple extraction and addresses](../tests/ownership/pointers/reads.lyr) |
 | [#9833](https://github.com/lyren-lang/lyren/issues/9833) [#7740](https://github.com/lyren-lang/lyren/issues/7740) | [Native programs and fuel](30-execution.md#native-programs-and-fuel) | [Countdown](../tests/evaluation/programs/effects.lyr) and [teardown](30-execution.md#distinguishing-runs) |
 | [#9830](https://github.com/lyren-lang/lyren/issues/9830) | [Awaited signals](19-services.md#awaited-signals) | [Delivery and cleanup](../tests/effects/host/cleanup.lyr) |
 | [#9948](https://github.com/lyren-lang/lyren/issues/9948) | [macOS frameworks](35-abi.md#macos-frameworks) | [Import metadata](../tests/abi/link/metadata.lyr) |

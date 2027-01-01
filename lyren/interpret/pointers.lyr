@@ -179,6 +179,7 @@ let admits_access : bytes -> u32 -> u32 -> bool -> u32 -> bool :=
   | v node storage writes at -> (
     let owner := owner_of v (root_of v storage) (run_binding_count v);
     let lives := match owner with
+      | 0 when lost_place v storage -> true
       | 0 -> kept_number v (root_of v storage)
       | _ -> true;
     let permitted := match true with
@@ -407,19 +408,6 @@ let keeps_loans : bytes -> u32 -> u32 -> u32 :=
         | false -> broken v broken_conflict at
     )
 
-// What a part of a tuple holds. A pattern may bind the loan ref x there and derive a
-// pointer from it, which has to find the place of x. So the loan is a node as well.
-let follow_loan : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b v part value -> match true with
-    | _ when opposite (run_marked v mark_pointers) -> value
-    | _ when run_marked v mark_updates             -> value
-    | _ when run_halted v -> value
-    | _ when opposite (reached_kind v value) -> value
-    | _ when opposite (writes_ref b v part)  -> value
-    | _ when owned_storage v value ->
-      derive_node v value value_loan reads_only (node_start b part)
-    | _                            -> value
-
 // Whether a part is written as ref x for a place x.
 let writes_ref : bytes -> bytes -> u32 -> bool :=
   | b v part -> (
@@ -449,7 +437,13 @@ let viewed_value : bytes -> u32 -> u32 :=
 // place stays the caller's.
 let bind_passed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v pattern value state at -> match true with
-    | _ when state = held_pending -> bind_argument v value state at
+    | _ when state = held_pending -> (
+      let index := bind_argument v value state at;
+      let _     := match run_marked v mark_pointers with
+        | true  -> note_shown b v pattern value index
+        | false -> 0;
+      index
+    )
     | _ when lends_new_array b v pattern value state ->
       bind_argument v (new_place v value at) state at
     | _ when run_marked v mark_updates  -> match state = held_lent with
@@ -566,6 +560,7 @@ let make_pointer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _            -> lacking v lacking_expression (node_start b source);
     let made := match true with
       | _ when run_halted v      -> 0
+      | _ when lost_loan v value -> lacking v lacking_loan (node_start b source)
       | _ when parts             -> derive_node v value value_pointer permission at
       | _ when loan_node v value -> derive_node v value value_pointer permission at
       | _ when opposite (pointed_storage v value) ->

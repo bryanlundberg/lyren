@@ -53,8 +53,10 @@ This run gives `value 7`. With `let y := x;` before the write it stops as
 - **Origin.** A loan of a place and a pointer to it form a tree under the
   owner. `ptr.from_ref` derives a pointer that reads and `ptr.from_mut` one that
   also writes. A copy of a pointer is the same origin.
-  In a tuple such as `(ref x, 0)`, the loan of a number or a truth value is in that tree
-  as well, so a pointer from it names `x`. In an option it is not yet.
+  The loan of a number or a truth value is in that tree as well, whether a local, a tuple,
+  an option or an input has it, so a pointer from it names `x`. So is the result `r.w` of
+  a function that gives a `ref` and that got the whole record from a local of its caller
+  ([lent_results.lyr](lent_results.lyr)).
 - **Conflicts.** A write through one origin ends every other one that is not
   above it in the tree, and a read ends the exclusive ones among them. Making an
   origin that writes counts as a write and making one that reads as a read. A
@@ -62,8 +64,10 @@ This run gives `value 7`. With `let y := x;` before the write it stops as
   shows at the next use of the pointer that it ended, and a pointer that no
   later use reaches breaks nothing.
 - **Addresses.** The address of a number or a truth value is where the run keeps its
-  storage. It is never zero, a place ends before the next one starts, and no later place
-  gets the same address. It is no constant of the program. For a
+  storage, also for a field of a record. Chapter 24 leaves the order of plain fields open,
+  so the distance between two of them says nothing. An element of an array has none here.
+  An address is never zero, a place ends before the next one starts, and no later place
+  gets the same one. It is no constant of the program. For a
   [binary floating format](words/formats.lyr), one element spans 2, 4,
   8 or 16 bytes at 16, 32, 64 or 128 bits respectively. An exact rational
   has no such size, and only the integer widths 8, 16, 32, 64 and 128
@@ -97,10 +101,11 @@ misaligned or of storage without a value.
 
 Unsupported are the address of a place that holds no single number or truth value, and a
 move of its pointer by anything but zero. So is each access of a register, since nothing
-gives a program one. Unsupported are a pointer to a value with an owner in it, as a box or a vec, to a
-text, a sum with a payload or a failure, to a top-level value, to a part of what an input
-only lends, and to a name that a clause value captured. So are a slice of an array while
-a pointer names something in it, `mem.replace` and `mem.swap`, and a captured place that
+gives a program one. Unsupported are a pointer to a value with an owner in it, as a box
+or a vec, to a text, a sum with a payload or a failure, to a top-level value, to a part
+of what an input only lends if no local holds the whole of it, as in `f (g t)` and
+`f t.b`, and to a name that a clause value captured. So are a slice of an array while a
+pointer names something in it, `mem.replace` and `mem.swap`, and a captured place that
 is read where it runs after a pointer to it was made: the run cannot tell when the
 capture lent it.
 
