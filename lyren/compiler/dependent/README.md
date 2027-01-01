@@ -32,7 +32,7 @@ export PATH="$PWD/.work/bin:$PATH"
 
 [compiler/.config.lyr](../.config.lyr) assembles `//compiler:dependent_core` in this order (all share one arena; pass in this order to [join.sh](../../../.x/join.sh) for manual builds):
 
-1. [arena.lyr](arena.lyr): registers, first error, records.
+1. [arena.lyr](arena.lyr): registers, first error, records. [memos.lyr](memos.lyr): what the kernel remembers.
 2. [syntax.lyr](syntax.lyr): lexer, parser, natural numbers (imports [steps.lyr](../steps.lyr) for blocks).
 3. [trust.lyr](trust.lyr) (assumptions), [ledger.lyr](ledger.lyr) ([dependency replay](trusted.md#cross-checking-dependencies)), [terms.lyr](terms.lyr) (resolution, types, levels, implicit extraction), [faces.lyr](faces.lyr) ([dimensions](faces.md#terms-and-faces)).
 4. [substitution.lyr](substitution.lyr): binder instantiation, reduction, conversion (neutral-identity keys; fresh key per binder opening).

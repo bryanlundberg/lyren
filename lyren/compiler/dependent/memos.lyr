@@ -1,0 +1,134 @@
+// What the kernel remembers of its checks, in the tables behind the records of a wide
+// arena. A small arena has none, and a checker in it repeats work.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+let env.package.dependent.arena.(
+  clear_words, closed_type, failed, first, is_wide, load32, oldest, second, sort_code,
+  store32, third
+)
+
+// The wide arena holds 1,024 derivation slots at (size b - 16388) (12 bytes each),
+// 512 check slots at (size b - 4100) (8 each) and the generation word at (size b - 4).
+// Index by word address. A stride of five visits every slot in both tables.
+let {super} memo_begin : bytes -> u32 :=
+  | b -> match is_wide b with
+    | true  -> (
+      let next := load32 b (size b - 4) + 1;
+      match true with
+        | _ when load32 b 52 = 5242880 -> (
+          let _ := clear_words b (size b - 16388) (size b - 4);
+          store32 b (size b - 4) 1
+        )
+        | _ when next < 5242880 -> store32 b (size b - 4) next
+        | _ -> (
+          let _ := clear_words b (size b - 16388) (size b - 4);
+          store32 b (size b - 4) 1
+        )
+    )
+    | false -> 0
+
+// Return 0 when term is closed and memoable in [base, perm), 1 to skip memo
+// and keep scope, or a shorter effective scope.
+let {super} memo_scope : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b scope kind term -> match worth_memo kind with
+    | false -> 1
+    | true  -> match in_perm b term with
+      | false -> 1
+      | true  -> relevant_scope b scope term
+
+// Skip constant-time leaves, sums, constructors and checked opaque definitions.
+let worth_memo : u32 -> bool :=
+  | k -> match k with
+    | _ when k - 34 < 2 -> false
+    | _ when k - 49 < 2 -> false
+    | 67                -> false
+    | _                 -> 9 < k
+
+// For permanent terms in child-before-parent order (byte 25 = 0),
+// strip bindings strictly newer than the term.
+let {super} relevant_scope : bytes -> u32 -> u32 -> u32 :=
+  | b scope term -> match scope with
+    | 0 -> 0
+    | _ when term < first b scope -> match get (b, 25) with
+      | 0 -> relevant_scope b (third b scope) term
+      | _ -> scope
+    | _                           -> scope
+
+let {super} memo_derive_get : bytes -> u32 -> u32 :=
+  | b term -> match is_wide b with
+    | true  -> (
+      let slot := (size b - 16388) + term / 4 % 1024 * 12;
+      match load32 b (slot + 8) with
+        | _ when 0 < load32 b slot - term          -> 0
+        | stamp when stamp = load32 b (size b - 4) -> load32 b (slot + 4)
+        | stamp when stamp = load32 b 52           -> load32 b (slot + 4)
+        | _                                        -> 0
+    )
+    | false -> 0
+
+// Codes and permanent types use the generation. Scratch types use the round (slot 52).
+let {super} memo_derive_save : bytes -> u32 -> u32 -> u32 :=
+  | b term res -> match res with
+    | 0               -> 0
+    | _ when failed b -> 0
+    | _ -> (
+      let (value, stamp) := match permanent_type b res with
+        | 0  -> (res, load32 b 52)
+        | ty -> (ty, load32 b (size b - 4));
+      memo_derive_put b term value stamp
+    )
+
+let permanent_type : bytes -> u32 -> u32 :=
+  | b res -> match true with
+    | _ when in_perm b res     -> res
+    | _ when closed_type b res -> match second b (first b res) with
+      | n when n < sort_code -> n + sort_code
+      | _                    -> 0
+    | _                        -> 0
+
+// Whether the term lies in the permanent region of this recheck_from call.
+let in_perm : bytes -> u32 -> bool :=
+  | b term -> match is_wide b with
+    | true  -> (
+      let perm := load32 b 44;
+      let top  := oldest b;
+      match perm with
+        | 0 -> false
+        | _ -> term - top < perm - top
+    )
+    | false -> false
+
+let memo_derive_put : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b term val stamp -> match is_wide b with
+    | true  -> (
+      let slot := (size b - 16388) + term / 4 % 1024 * 12;
+      let _    := store32 b slot term;
+      let _    := store32 b (slot + 4) val;
+      store32 b (slot + 8) stamp
+    )
+    | false -> 0
+
+let {super} memo_check : bytes -> u32 -> u32 -> bool -> bool :=
+  | b term scope save -> match is_wide b with
+    | true  -> (
+      let slot  := (size b - 4100) + term / 4 % 512 * 8;
+      let stamp := check_stamp b scope;
+      match save with
+        | true  -> (
+          let _ := store32 b slot term;
+          let _ := store32 b (slot + 4) stamp;
+          true
+        )
+        | false -> match load32 b slot = term with
+          | true  -> load32 b (slot + 4) = stamp
+          | false -> false
+    )
+    | false -> false
+
+// Closed formation uses the generation below first_round. An open pair
+// uses its scope's birth round and record index, independent of later rewinds.
+let check_stamp : bytes -> u32 -> u32 :=
+  | b scope -> match scope with
+    | 0 -> load32 b (size b - 4)
+    | _ -> load32 b scope / 65536 * 262144 + scope / 20
