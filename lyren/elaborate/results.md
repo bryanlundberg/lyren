@@ -14,7 +14,11 @@ whose `e` nothing gives is unsupported `generic` as `none` is.
 A match takes `ok p` and `err p` with any pattern for the payload. On any
 other subject they are type errors, or while a local or a
 declaration that is no constructor has the name, unsupported `pattern`. A
-lone `ok` or `err` binds the value like any other name. A sum of the unit
+lone `ok` or `err` against a result is the constructor without its payload,
+which [chapter 2](../.x/spec/02-language.md#constructor-patterns) rejects, as it
+does a lone `some` against an option. `ok _` tests for success and `_` takes
+every value. Neither word is a keyword, so against any other type a lone `ok`
+binds the value like any other name. A sum of the unit
 may declare constructors `ok` and `err`, which hide the prelude's.
 
 Coverage splits a result into its two cases. `never` is the standard type
