@@ -261,7 +261,7 @@ Made without asking the owner first; reopen in the linked place if needed.
 | `with HANDLER` at line end handles the block below without parentheses | [Handlers](../lyren/.x/spec/03-syntax.md#layout-of-sequences) |
 | S0 gets no new features; C0 gets repairs only | [No S0 is left](GOALS.md#no-s0-is-left) |
 | A lent unnamed owner lives to the end of the enclosing expression where the result may retain the loan; longer loans need a named owner | [Owners without a name](../lyren/.x/spec/26-destruction.md), [#5196](https://github.com/lyren-lang/lyren/issues/5196) |
-| One text type `str` (loan `ref str`); growable array is `vec`; `vector` stays mathematical | [#4502](https://github.com/lyren-lang/lyren/issues/4502), [text operations](../lyren/.x/tests/operations/README.md#text-operations) |
+| One text type `str` (loan `ref str`); growable array is `vec`; `vector` stays mathematical | [Chapter 14](../lyren/.x/spec/14-data.md#literal-ownership), [what is left](GOALS.md#one-text-type), [text operations](../lyren/.x/tests/operations/README.md#text-operations) |
 | `env.std.html` pages are programs (elements handle block messages, attributes are lines; no value trees). `show` accepts `"""` [templates](../lyren/elaborate/templates.md) with context-checked holes (same for `env.std.sqlite`); unsafe holes show `misplaced` | [html.md](../lyren/std/next/html.md) |
 
 ### Started and not finished

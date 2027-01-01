@@ -11,6 +11,7 @@ this page with the commit that moves a goal.
 | [No S0 is left](#no-s0-is-left) | `git grep -l 'env\.s0\.'` | [Retiring S0](../lyren/.x/spec/32-toolchain.md#retiring-s0) |
 | [Builds share verified results](#builds-share-verified-results) | [Benchmarks](../lyren/build/shared_cache.md) | [Distributed builds](../lyren/build/distributed.md) |
 | [Mathematics in the dependent dialect](#mathematics-in-the-dependent-dialect) | [Library](../lyren/std/proof/README.md) | [Chapter 48](../lyren/.x/spec/48-mathematical-foundations.md) |
+| [One text type](#one-text-type) | `git grep -w 'string\.view'` | [Chapter 14](../lyren/.x/spec/14-data.md#literal-ownership) |
 | [Windows without WSL](#windows-without-wsl) | [Systems](../coda/system/README.md) | The steps below |
 
 Ownership, dependent types and effects come before all of these, see the
@@ -81,6 +82,22 @@ sums, quotients, resizing with fixed points, and choice exist.
    second checker needs them, and nothing claims soundness before.
 2. [Nested sums](../lyren/compiler/dependent/sums.md#nested-types) through older sums
    with paths or with nested types of their own.
+
+## One text type
+
+[Chapter 14](../lyren/.x/spec/14-data.md#literal-ownership) has one name for a text:
+`str` owns its bytes, `ref str` is the loan of a text or of a part, an address and a
+length, and `mut str` is the loan that may grow. The tools still read `string` for the
+owner and `str` for the loan, and `string.view` leads from one to the other. Cases in the
+new spelling are pending.
+
+1. The checker, the evaluator and `next_coda` read `ref string` and `str` as one type, and
+   an owner is lent where a loan is expected, as [an array is as a
+   slice](../lyren/.x/spec/10-elaboration.md#borrowed-views). No source changes yet.
+2. One commit renames all sources by a program: `str` to `ref str`, then `string` to
+   `str`, `string.view x` to `x`, and the modules `string` and `str` become one. It has to
+   land while nobody else has open work, since it touches most files.
+3. `ref (vec a)` and `slice a` become one type in the same way.
 
 ## Windows without WSL
 
