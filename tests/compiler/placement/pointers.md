@@ -9,6 +9,7 @@ say of them.
 | pointer_shared | Pointers that read, from a function, in a function value and in a future. | `value (7, 4, 0x1p-1, 3)` |
 | pointer_place | Writes from a call, an arm and a function value, and copies from before them. | `log 2`, `log 3`, then `value (6, 1, 11)` |
 | pointer_input | A function writes its own input, and a second local hides a written one. | `value (false, 4)` |
+| pointer_lent | Two pointers to a field that a function lends, one of them through a function that picks an input. The generator gives the value, since nothing asks for an address. | `value 42` |
 | pointer_request | A written local as the input of an operation, which copies it. | `value 40` |
 | pointer_failure | A write before a failure stays. | `value (3, ok 2, err 30)` |
 | place_turns | 100,000 turns whose number has a record, since a call takes it, in a unit that writes a local. | `value 705282704` |
