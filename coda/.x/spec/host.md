@@ -183,6 +183,30 @@ The types are those of the table above without `flat` and `hid`, and each fits t
 type of the function. Symbols are distinct. C passes a pointer as an `i64`. Reading what
 it points to needs [owned memory](#34-owned-memory-at-the-boundary).
 
+C can also call an export through its address, as a comparison for `qsort` or a handler:
+
+```text
+export @compare as c "ly_compare" (i64, i64, i64) → i32
+%0 := addr_of @compare
+```
+
+- `addr_of @f` gives the machine address as an `i64`, which is how Coda holds every pointer of
+  C. It names an export with a signature for C, and any other function is refused. So no
+  internal address gets out, a reference of the type `fn` needs no convention, and a call
+  through one needs no check of it.
+- Each entry from outside gets the full `room`. Its frames start behind those that the module
+  has in use, whose end the module keeps in a word of its memory. So the stack of a
+  module that C calls back has a bound if the producer states how deep the entries nest. An
+  entry past that bound traps before it writes a frame.
+- An import with the reach `!all` may call an export. Nothing is known behind it, see below.
+- A callback comes on the thread of the call that handed it out. An export that another thread
+  may enter says `shared`, and then it has a memory of its own for its frames. An entry on
+  any other thread traps.
+- `export @tick as irq "TIMER0" () → ()` is a handler of an [interrupt](../../system/README.md).
+  It takes and gives nothing and saves each register that it changes. Each priority has a room
+  of its own, and the bound of the stack adds the rooms of those that can interrupt each
+  other.
+
 ### 3.3 What a pass may assume
 
 A call of an import is an action. It keeps its place among the actions, calls and traps,
