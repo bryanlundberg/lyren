@@ -65,6 +65,15 @@ evaluator, generator and `next_coda` hand its components directly into the recor
 double ownership, see
 [made_elsewhere.lyr](../.x/tests/types/products/made_elsewhere.lyr).
 
+## Names for a product
+
+`let pair := (u64, u64)` gives the type a name, as `let word := u64` does
+([chapter 2](../.x/spec/02-language.md)). It makes no new type, so `(1, 2)` is a `pair`. A
+tuple of values looks the same, so [named_products.lyr](named_products.lyr) asks each part:
+`(u32, option u32)` is a type, and `(8, 16)` and `(u32 8, 16)` are values. A part can be a
+function type, an applied type or another such name. See
+[TYP.PROD.260 to 263](../.x/tests/types/products/aliases.lyr).
+
 ## Expected numbers
 
 Where the type expected is a type that `new` makes of a number type, a numeral is the

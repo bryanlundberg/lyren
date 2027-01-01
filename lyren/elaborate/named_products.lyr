@@ -1,0 +1,62 @@
+// A name for a product type, as let pair := (u64, u64). By chapter 2 the name stands for
+// the type and makes no new one, as let word := u64 does. A tuple of values looks the
+// same, so each part tells whether it writes a type:
+//
+//   let pair  := (u64, option u32)     a type, since each part is one
+//   let sizes := (8, 16)               a value
+//
+// A constructor of both, as box, makes a type if it stands over one.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Whether the value of a declaration without a signature is a product of types.
+let names_product : bytes -> bytes -> u32 -> bool :=
+  | b e value -> (
+    let node := unwrapped b value;
+    match node_kind b node = tree_tuple with
+      | false -> false
+      | true  -> write_types b e (first_child b node)
+  )
+
+let write_types : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node with
+    | 0 -> true
+    | _ -> match writes_type b e node with
+      | false -> false
+      | true  -> write_types b e (next_sibling b node)
+
+let writes_type : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match elaborate_step e (node_start b node) with
+    | false -> false
+    | true  -> (
+      let inner := unwrapped b node;
+      let first := first_child b inner;
+      match node_kind b inner with
+        | 1 -> type_argument_name b e inner type_universe
+        | 7 when makes_applied b e first -> writes_type b e (last_sibling b first)
+        | 8 -> node_detail b inner * (first + 1) = 40
+        | 9 -> write_types b e first
+        | 6 when node_detail b inner = 10 -> write_types b e first
+        | _                               -> false
+    )
+
+// Whether a name takes types and makes one.
+let makes_applied : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match true with
+    | _ when opposite (node_kind b head = tree_name) -> false
+    | _ when 0 < find_local b e head                 -> false
+    | _ -> match find_declaration b e head with
+      | 0     -> 0 < applied_kind (word_code b head)
+      | found -> (
+        let ty   := check_declaration b e (found - 1);
+        let kind := declaration_kind e (found - 1);
+        makes_type < inferred_sort b e (found - 1) kind ty
+      )
+
+// Whether a value writes a type that its name stands for: a width, or a product.
+let writes_alias : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e value written -> match true with
+    | _ when writes_width b e (unwrapped b value) -> true
+    | _ when 0 < written -> false
+    | _                  -> names_product b e value
