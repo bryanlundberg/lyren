@@ -110,7 +110,7 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
 
 #### Generator, bootstrap, syntax, and S0 modules
 - [Growable vecs](../lyren/generate/vecs.md#runtime) keep 16 bytes beside
-  the header in generated programs. With `lyr build --dialect full --memory 16`,
+  the header in generated programs. With `lyr build --dialect full --generator 16`,
   [inline_vecs](../tests/compiler/program/inline_vecs.lyr) reads 128,000 rows
   twice. Compare wider rows in the [SQLite benchmark](../lyren/std/sqlite/README.md)
   to measure the first move to a separate buffer.
@@ -125,7 +125,7 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
   two closures from the same body call different targets and give 1 and 5.
 - [Stored functions](../tests/next/stored/transcript.txt) in the [CLI replay](../.x/cli_tests.lyr)
   give 21 for a partial application of a record field in Coda and the evaluator.
-  `--memory 256` still selects the generator and reports N38. The [frame limit
+  `--generator 256` still reports N38. The [frame limit
   pair](../tests/next/units/transcript.txt) gives 7 twice in Coda and reaches
   N39 only on the larger generator input. Next, lower that field in the
   generator and check the [comparison list](../tests/compiler/soundness/evaluated.txt).

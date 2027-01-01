@@ -453,7 +453,7 @@ program contract](../.x/spec/33-build.md#one-checked-program) governs
 which refusals may switch lowerings. The [retirement checks](../.x/spec/32-toolchain.md#retiring-s0)
 also cover builds that still invoke the generator.
 
-`lyr build [--memory MIB|--frame-room KIB] [--stack KIB] [--steps N] [--target NAME|--origins] FILE... [--out PROGRAM]`
+`lyr build [--memory MIB|--generator MIB|--frame-room KIB] [--stack KIB] [--steps N] [--target NAME|--origins] FILE... [--out PROGRAM]`
 compiles
 units in the [direct Coda fragment](../coda/README.md) via `next_coda` -> `coda_lower` ->
 `coda_close` -> `coda_finish` -> `optimize` -> host target (`x64_linux` ELF / `aarch64_macos` Mach-O + SDK `ld`), reporting `through Coda`.
@@ -467,8 +467,8 @@ has a generated image, its optional Coda acceleration can still warn
 and leave that image in use.
 
 Both read `comptime` from the
-[same tree](../interpret/stages.md) (direct path supports `u32` and `u64`); explicit `--memory` or
-`--stack` alone forces the generator. On Linux, [Coda passes](../generate/program.md#through-coda)
+[same tree](../interpret/stages.md) (direct path supports `u32` and `u64`); explicit
+`--generator MIB` leaves the direct compiler out, which compares the two. On Linux, [Coda passes](../generate/program.md#through-coda)
 also speed up generator binaries.
 
 For another system, use `lyr build --target x64_windows total.lyr --out total.exe`.
@@ -497,9 +497,14 @@ does not trigger this write.
 
 `lyr run FILE... [-- ARGS...]` executes natively with live args/stdin/files via
 [host module](../std/next/host.md) (e.g. `lyr run tests/next/host/cat.lyr -- tests/next/host/cat.txt`).
-Generator [machine](../generate/program.md) defaults to `256` MiB (`15` MiB with
-[other workers](../generate/turns.md#tasks-on-other-workers)); `--memory` selects `16`,
-`32`, `64`, `128`, `256`, `512`, or `1,024` MiB (Linux rejects > RAM).
+`--memory MIB` says how much memory the program has: `16`, `32`, `64`, `128`, `256`, `512`
+or `1,024` MiB. Without it a program of the direct compiler has
+[2,000 MiB](../coda/programs.md#large-blocks), and one of the
+[generator](../generate/program.md) `256` MiB, or `15` MiB with
+[other workers](../generate/turns.md#tasks-on-other-workers). The frames and the texts of
+the program are a part of it. Pages that nobody uses cost nothing, but Linux does not start
+a program of the generator with more than the machine has. `--generator MIB` states the
+same and takes the generator alone.
 
 ### What a program costs
 
@@ -548,8 +553,8 @@ spin: Out of fuel after 5 billion steps
 ```
 
 A step is an instruction of [B0](../bootstrap/b0/README.md), which only the process linker
-counts, so `--steps` always takes the generator and that linker. It goes with `--memory` and
-with no other option of `lyr build`. Each [worker](../compiler/backends/native/workers.md) has
+counts, so `--steps` always takes the generator and that linker. It goes with `--memory`
+or `--generator` and with no other option of `lyr build`. Each [worker](../compiler/backends/native/workers.md) has
 `N` billion steps of its own, which may bring a second line. When the first thread has spent
 its steps, a worker that waits for a line, a connection or a lock
 [ends within half a second](../generate/turns.md#tasks-with-connections). One that computes

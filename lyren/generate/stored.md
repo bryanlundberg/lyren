@@ -233,7 +233,7 @@ let flip : ops -> ops :=
 
 The evaluator and the direct Coda compiler both give 21 for these examples when
 `combine` is `| a b -> a * 10 + b`. The [CLI cases](../../tests/next/stored/transcript.txt)
-also select the generator with `--memory 256`. It reports N38
+also select the generator with `--generator 256`. It reports N38
 `unsupported expression` at `swapped m.combine`. The expression lowering sends a
 function-valued result to [`function_at`](arrows.lyr), which marks it unsupported when
 it cannot match the result to a stored arrow. [#232](https://github.com/lyren-lang/lyren/issues/232)

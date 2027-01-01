@@ -10,8 +10,8 @@ and its exit status. An output of 4,096 bytes or more shows its length.
 
 The replay asks for 16 MiB so that programs soon reach a limit. A program with
 workers gets [15 MiB](../../../lyren/generate/room.lyr). To reproduce
-[full_before_spawn.lyr](full_before_spawn.lyr), omit `--memory`. An explicit
-`--memory 16` leaves enough room to start a worker that waits for a caller.
+[full_before_spawn.lyr](full_before_spawn.lyr), omit `--generator`. An explicit
+`--generator 16` leaves enough room to start a worker that waits for a caller.
 `NAME.256.out` is for a run with 256 MiB. The comment at the top of a program says what it
 shows. To add one, write both files. A program without its `.out` and an `.out` without
 its program stop the replay, and it prints how many runs passed.

@@ -11,15 +11,17 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put)
 
-// --memory sets generator memory as a power of two in bytes. The
+// --memory says how much memory a program has, as a power of two in bytes, whichever
+// compiler makes it. --generator says the same and leaves the direct compiler out. The
 // alternative --frame-room sets the direct recursion allowance in KiB.
 // A small Linux machine starts a program of 256 MiB and refuses one that asks for more
 // than it has. Memory that nobody touches costs nothing. A program with other workers has
 // 15 MiB unless --memory asks for a size, which 32 more tells the generator.
 let memory_choice := (
   | usual_memory
-  | asked_memory u32
-  | asked_frames u32
+  | asked_memory    u32
+  | asked_generator u32
+  | asked_frames    u32
 )
 
 // What a program may take: its memory, the KiB of its stack or 0 if nobody asked, and its
@@ -33,7 +35,7 @@ let rule_room : native_room := native_room (usual_memory, 0, usual_limit)
 // next_coda lacks parts that the generator has, so two units may take different ways, and
 // then their programs say nothing of the sources. A unit that asks for its memory always
 // takes the generator, and here it asks for the usual size.
-let one_way : native_room := native_room (asked_memory 28, 0, without_limit)
+let one_way : native_room := native_room (asked_generator 28, 0, without_limit)
 
 let cost_command : u32 -> u32 :=
   | path -> (
@@ -129,7 +131,7 @@ let more_options : u32 -> native_room -> u32 -> (native_room, program_aim, u32) 
             | asked_frames _ -> match wanted with
               | asked_frames _ -> fail "Give --frame-room only once."
               | _              -> fail separate
-            | asked_memory _ -> match wanted with
+            | _ -> match wanted with
               | asked_frames _ -> fail separate
               | _              -> unexpected word;
           more_options next (native_room (wanted, stack, limit)) target
@@ -182,6 +184,10 @@ let memory_option : u32 -> (memory_choice, u32) :=
       let power := option (at + 1) |> memory_power;
       (asked_memory power, at + 2)
     )
+    | word when matches word "--generator"  -> (
+      let power := option (at + 1) |> memory_power;
+      (asked_generator power, at + 2)
+    )
     | _                                     -> (usual_memory, at)
 
 let memory_power : u32 -> u32 :=
@@ -193,26 +199,48 @@ let memory_power : u32 -> u32 :=
     | _ when matches mib "256"  -> 28
     | _ when matches mib "512"  -> 29
     | _ when matches mib "1024" -> 30
-    | _ -> fail "Expected --memory 16, 32, 64, 128, 256, 512 or 1024 for the MiB."
+    | _ -> fail "Expected 16, 32, 64, 128, 256, 512 or 1024 for the MiB of the memory."
 
 let memory_text : memory_choice -> u32 :=
   | choice -> (
     let power := match choice with
-      | usual_memory   -> 28
-      | asked_memory n -> n + 32
-      | asked_frames _ -> fail "--frame-room requires direct native compilation.";
+      | usual_memory      -> 28
+      | asked_memory    n -> n + 32
+      | asked_generator n -> n + 32
+      | asked_frames _    -> fail "--frame-room requires direct native compilation.";
     let byte := alloc 1;
     let _    := put (byte, 0, power);
     literal byte
   )
 
+// How many pages of 64 KiB the direct compiler gives a program that asks for its memory, or
+// 0 for the usual ones.
+let asked_pages : memory_choice -> u32 :=
+  | choice -> match choice with
+    | asked_memory n    -> pages_of (n - 16)
+    | asked_generator _ -> 0
+    | asked_frames _    -> 0
+    | usual_memory      -> 0
+
+let pages_of : u32 -> u32 :=
+  | power -> match power with
+    | 0 -> 1
+    | _ -> 2 * pages_of (power - 1)
+
+// An N behind the letters of a request, and the count of pages in a word.
+let with_pages : u32 -> [u32] -> [u32] :=
+  | pages input -> match pages with
+    | 0 -> input
+    | _ -> [literal "N", sep_u32 pages, ..input]
+
 // PEQ and PMQ may guess that the program needs a checked recursion, see
 // ../coda/recursion.md. With --stack alone PE and PM try the ordinary path first. An
 // explicit frame budget requests the checked path from the start, even without --stack.
-let coda_program : accepted -> u32 -> u32 -> u32 -> u32 -> direct_result :=
-  | unit image log kib stack -> (
+let coda_program :
+  accepted -> u32 -> u32 -> memory_choice -> u32 -> direct_result :=
+  | unit image log memory stack -> (
     let accepted (_, _, _, marks) := unit;
-    let limits := (kib, stack, log);
+    let limits := (memory, stack, log);
     match record_byte (native_selector 0) 0 with
       | 69 -> coda_target "x64_linux"     "PE" "PEQ" "PEF" (marks, image) limits
       | 77 -> coda_target "aarch64_macos" "PM" "PMQ" "PMF" (marks, image) limits
@@ -220,12 +248,16 @@ let coda_program : accepted -> u32 -> u32 -> u32 -> u32 -> direct_result :=
   )
 
 let coda_target :
-  bytes -> bytes -> bytes -> bytes -> (u32, u32) -> (u32, u32, u32) -> direct_result :=
-  | target plain guessed framed (marks, image) (kib, stack, log) ->
+  bytes -> bytes -> bytes -> bytes -> (u32, u32) -> (memory_choice, u32, u32) ->
+    direct_result :=
+  | target plain guessed framed (marks, image) (memory, stack, log) ->
     match coda_answer "lsp_check" (end_of marks) with
       | direct_skipped why   -> direct_skipped why
       | direct_object marked -> (
-        let input := [marked, image];
+        let kib := match memory with
+          | asked_frames n -> n
+          | _              -> 0;
+        let input := with_pages (asked_pages memory) [marked, image];
         match stack with
           | _ when 0 < kib -> (
             let module := direct_program framed [sep_u32 kib, ..input];

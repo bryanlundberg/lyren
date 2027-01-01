@@ -120,7 +120,7 @@ Compiled code has no scalar form to fall back on. `next_coda` refuses
 of 128 bits. Direct comparisons of `simd.count_true` can run in Coda when the
 other side is another count or a natural literal that fits in 32 bits.
 On refusal `lyr build` tries the [generator](../generate/README.md), which has no
-vectors, and answers `N38`. With `--memory` it asks the generator alone. A suite with
+vectors, and answers `N38`. With `--generator` it asks the generator alone. A suite with
 [env.std.testing](../std/next/testing.md) needs the generator too, so `lyr test` gives
 `N38` for one with a vector.
 

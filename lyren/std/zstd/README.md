@@ -270,8 +270,7 @@ of 48,000,000 bytes with a window of 1 MiB in 4 MB of memory, and `into` took 93
 The loops that take most of the time call nothing, so what they need stays in registers.
 Reading goes in turns of 64 sequences: [one loop](sequences.lyr) takes their numbers from
 the bits, and the next one puts their bytes. Longer or unusual sequences leave these loops
-for slower ones that check each thing. There are no lanes of `simd`, since a program built
-with `--memory` cannot have them yet.
+for slower ones that check each thing. There are no lanes of `simd` yet.
 
 ## How it is tested
 

@@ -238,8 +238,6 @@ ms per step for the pyramid of 820 boxes in the plane. The one with vectors take
 [0.14 ms](README.md#speed-as-a-native-program) now.
 
 - For riscv64, loongarch64, ppc64le and s390x a back end needs such registers, too.
-- `lyr build --memory N` goes around Coda and answers `N38` for a vector. Without the
-  option it works.
 - The arrays of a function have [the same limit](#memory-of-a-world) as in a world.
 
 No way to build has threads that share an array.

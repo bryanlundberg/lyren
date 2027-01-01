@@ -307,8 +307,8 @@ rounds.
   in a process also compiles the shaders.
 - **Size.** A native program has a heap of 256 MiB, and values and gradients each
   double their buffer as they grow. A tape of 6.6 million items fit, one of
-  11.6 million ended with `oom`. The option `--memory` chooses another
-  [compiler path](../../lyren/build/next.md) that did not finish this program.
+  11.6 million ended with `oom`. A heap of today has [2,000 MiB](../../lyren/coda/programs.md#large-blocks),
+  and no one has measured a larger tape in it.
 - **Other hosts.** The M5 of the [KPIs](#performance-kpis) and other GPUs have not
   run this benchmark.
 
