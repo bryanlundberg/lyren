@@ -47,6 +47,9 @@ let last :=
   | (xs : slice u32) (i : u32) {h @ 0 : i < slice.len xs} : u32 -> xs[i]
 ```
 
+A text literal on one line tells its own length, so `name "abc"` may call a function that
+asks for `0 < str.len s`. A multiline literal does not yet.
+
 It is the length where the call starts. Behind a push or a pop of a `mut` vec in the body,
 `h` still speaks of the old one, and so does a proof that a call names. A call shows the
 statement by a guard, by the bounds of a part such as `xs[0..5]` or by a proof of its own

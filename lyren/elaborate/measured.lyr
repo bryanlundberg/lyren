@@ -37,6 +37,50 @@ let read_element_of : bytes -> bytes -> bytes -> u32 -> u32 :=
       )
   )
 
+// A text literal without holes. Nothing but its length counts, as for any other text, and
+// its bytes tell that. So a call of first : str {h @ 0 : 0 < str.len s} may take "abc".
+let read_text : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> (
+    let length := match type_kind e (resolve e (marked_type b e node)) = type_str with
+      | true  -> literal_length b (node_start b node) (node_end b node)
+      | false -> 0;
+    match length with
+      | 0 -> some_value b e p node
+      | _ -> steps.add_number p (length - 1) length_form
+  )
+
+// The bytes of a literal on one line, counted from one, or zero for a multiline literal
+// and for one that the text rules refuse.
+let literal_length : bytes -> u32 -> u32 -> u32 :=
+  | b start end -> match source_byte b start with
+    | 34 when end = start + 2                -> 1
+    | 34 when source_byte b (start + 1) = 34 -> 0
+    | 34 -> text_length b (start + 1) (end - 1) 1
+    | _  -> 0
+
+let text_length : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i stop length -> match true with
+    | _ when opposite (i < stop) -> length
+    | _ when opposite (source_byte b i = 92) ->
+      text_length b (i + 1) stop (length + 1)
+    | _ when contents_simple (source_byte b (i + 1)) < 256 ->
+      text_length b (i + 2) stop (length + 1)
+    | _ when opposite (source_byte b (i + 1) = 117) -> 0
+    | _ -> (
+      let (next, scalar) := contents_hex b (i + 3) 0 0;
+      match next with
+        | 0 -> 0
+        | _ -> text_length b next stop (length + encoded_length scalar)
+    )
+
+// The bytes that UTF-8 takes for a scalar.
+let encoded_length : u32 -> u32 :=
+  | scalar -> match scalar with
+    | _ when scalar < 128   -> 1
+    | _ when scalar < 2048  -> 2
+    | _ when scalar < 65536 -> 3
+    | _                     -> 4
+
 // The type of the lengths, u32 as slice.len gives it.
 let length_form := 32
 
