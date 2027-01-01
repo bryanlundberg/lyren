@@ -18,6 +18,8 @@ Root keys `(logical origin, member label, role, target)` order lexicographically
 2. **Maximize versions**: maximize direct versions in canonical root/label order, then remaining edge versions in canonical BFS order (each instance visited once; sibling edges sorted by unsigned UTF-8 `(normalized label, role, target)`; proper prefixes sort first).
 3. **Minimize canonical bytes**: tie-break by canonical graph encoding (sorted instances by `(origin, name, numeric version, role, target, binding vector)`, active edges, sorted features, content identity, edition, ordered roots; length-prefixed UTF-8 + little-endian `u64` counts; no timestamps or host paths).
 
+[`env.std.pkg.choice`](../../std/pkg/README.md) finds the graph of these rules over an index in memory, for packages that the caller gives in canonical order. It is the reference for the rows of [packages.jsonl](../tests/packages.jsonl) about versions, ranges and budgets.
+
 Use propagation, memoized conflicts and branch bounds; never publish the first feasible graph without proving optimality (parallelism/cache warmth cannot break ties). Exhaustion reports inconclusive and preserves the old lock. Inconsistency computes a deterministic irreducible conflict by canonical deletion trials (budget-limited reports cannot claim irreducibility).
 
 ## Lock and store

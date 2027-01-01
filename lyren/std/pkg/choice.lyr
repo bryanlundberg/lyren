@@ -1,0 +1,284 @@
+// The choice rule of chapter 44 over an index in memory. Packages and releases are
+// numbers, and the caller gives the packages in the canonical order of origin and name,
+// so nothing here depends on a path, a clock or the order of a registry.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+)
+
+let env.std.(pkg.version.(below, permits, range, version), vec)
+
+// An edge: which package it wants and which of its versions may come.
+let {pub} need := (
+  package : u32,
+  allowed : range,
+)
+
+// A release and its own edges, which are `count` needs from `first` on.
+let {pub} release := (
+  package : u32,
+  version : version,
+  first   : u32,
+  count   : u32,
+)
+
+// The releases that can be had, in any order, and the needs of all of them.
+let {pub} index := (
+  releases : slice release,
+  needs    : slice need,
+)
+
+// The best graph has this many versions beside the first one of a package. Or no graph
+// fits. Or the steps ended before one of these was shown, and the old lock stays.
+let {pub} outcome := (
+  | chosen u32
+  | impossible
+  | unknown
+)
+
+// What a partial graph has. The edges stand in the order in which they are met: those of
+// the roots first, and those of an instance behind all that were there.
+let graph := (
+  steps  : u32,
+  spare  : u32,
+  edges  : vec need,
+  owners : vec u32,
+  picked : vec u32,
+)
+
+let found := (
+  | fits
+  | fails
+  | spent
+)
+
+let root_owner := u32 4294967295
+
+// Choose a release for each edge within a number of steps, and leave the choices of the
+// edges in `picked`, those of the roots first. One version of a package is better than
+// two. Then the version of the first root counts, then that of the next one, then those
+// of the other edges in the order in which they are met.
+let {pub} choose :
+  u32 -> index -> slice need -> mut (vec u32) ->
+    outcome / alloc, fail oom, state, diverge :=
+  | steps from roots picked -> (
+    let g := mut (
+      graph (
+        steps  := steps,
+        spare  := 0,
+        edges  := vec.empty (),
+        owners := vec.empty (),
+        picked := vec.empty (),
+      )
+    );
+    let end := widen 0 from roots g;
+    vec.truncate 0 picked;
+    match end with
+      | chosen n -> (
+        copy_picks 0 (vec.view g.picked) picked;
+        chosen n
+      )
+      | other    -> other
+  )
+
+// Allow one more version beside the others at a time, so the first graph has the fewest.
+let widen :
+  u32 -> index -> slice need -> mut graph ->
+    outcome / alloc, fail oom, state, diverge :=
+  | more from roots g -> (
+    vec.truncate 0 g.edges;
+    vec.truncate 0 g.owners;
+    vec.truncate 0 g.picked;
+    g.spare := more;
+    add_edges roots root_owner 0 (slice.len roots) g;
+    match settle 0 from g with
+      | fits  -> chosen more
+      | spent -> unknown
+      | fails -> match more < slice.len from.releases with
+        | true  -> widen (more + 1) from roots g
+        | false -> impossible
+  )
+
+let settle : u32 -> index -> mut graph -> found / alloc, fail oom, state, diverge :=
+  | k from g when k < vec.len g.edges -> try_below k none g.edges[k] from g
+  | _ from g -> match loops from g with
+    | true  -> fails
+    | false -> fits
+
+// Take the greatest version of the edge below the last one that failed.
+let try_below :
+  u32 -> option version -> need -> index -> mut graph ->
+    found / alloc, fail oom, state, diverge :=
+  | k last wanted from g -> match (greatest wanted last from.releases, g.steps) with
+    | (none, _) -> fails
+    | (_, 0)    -> spent
+    | (some r, n) -> (
+      g.steps := n - 1;
+      let picks := vec.view g.picked;
+      let known := holds r 0 picks;
+      let cost  := match known with
+        | true  -> 0
+        | false -> match shares wanted.package 0 picks from.releases with
+          | true  -> u32 1
+          | false -> 0;
+      let next := some (version_of r from.releases);
+      match g.spare < cost with
+        | true  -> try_below k next wanted from g
+        | false -> (
+          let before := vec.len g.edges;
+          let spare  := g.spare;
+          g.spare := spare - cost;
+          push r g.picked;
+          match known with
+            | true  -> ()
+            | false -> add_own r from g;
+          match settle (k + 1) from g with
+            | fails -> (
+              vec.truncate before g.edges;
+              vec.truncate before g.owners;
+              vec.truncate k      g.picked;
+              g.spare := spare;
+              try_below k next wanted from g
+            )
+            | end   -> end
+        )
+    )
+
+let greatest : need -> option version -> slice release -> option u32 / diverge :=
+  | wanted last all -> greatest_from 0 none wanted last all
+
+let greatest_from :
+  u32 -> option u32 -> need -> option version -> slice release ->
+    option u32 / diverge :=
+  | i best wanted last all when i < slice.len all -> (
+    let one  := all[i];
+    let open := match last with
+      | none   -> true
+      | some v -> below one.version v;
+    let own  := decide_bool (one.package = wanted.package);
+    let fits := open ∧ own ∧ permits wanted.allowed one.version;
+    let next := match (fits, best) with
+      | (false, _) -> best
+      | (_, none)  -> some i
+      | (_, some held) -> match below (version_of held all) one.version with
+        | true  -> some i
+        | false -> best;
+    greatest_from (i + 1) next wanted last all
+  )
+  | _ best _ _ _ -> best
+
+let version_of : u32 -> slice release -> version :=
+  | i all when i < slice.len all -> all[i].version
+  | _ _ -> version (major := 0, minor := 0, patch := 0)
+
+let holds : u32 -> u32 -> slice u32 -> bool / diverge :=
+  | r i picks when i < slice.len picks -> match picks[i] with
+    | one when one = r -> true
+    | _                -> holds r (i + 1) picks
+  | _ _ _ -> false
+
+let shares : u32 -> u32 -> slice u32 -> slice release -> bool / diverge :=
+  | package i picks all when i < slice.len picks -> (
+    let same := match picks[i] with
+      | r when r < slice.len all -> decide_bool (all[r].package = package)
+      | _                        -> false;
+    match same with
+      | true  -> true
+      | false -> shares package (i + 1) picks all
+  )
+  | _ _ _ _ -> false
+
+let add_own : u32 -> index -> mut graph -> () / alloc, fail oom, state, diverge :=
+  | r from g when r < slice.len from.releases -> (
+    let one := from.releases[r];
+    add_edges from.needs r one.first (one.first + one.count) g
+  )
+  | _ _ _ -> ()
+
+let add_edges :
+  slice need -> u32 -> u32 -> u32 -> mut graph ->
+    () / alloc, fail oom, state, diverge :=
+  | needs owner i end g when i < end ∧ i < slice.len needs -> (
+    push needs[i] g.edges;
+    push owner g.owners;
+    add_edges needs owner (i + 1) end g
+  )
+  | _ _ _ _ _ -> ()
+
+// Whether the chosen instances need one another in a ring. Instances that need only ones
+// that are done are done too, so what is left at the end stands in or behind a ring.
+let loops : index -> mut graph -> bool / alloc, fail oom, state, diverge :=
+  | from g -> (
+    let done := mut (vec.empty ());
+    fill (slice.len from.releases) done;
+    rounds (slice.len from.releases) (vec.view g.owners) (vec.view g.picked) done;
+    left 0 (vec.view g.picked) (vec.view done)
+  )
+
+let fill : u32 -> mut (vec bool) -> () / alloc, fail oom, state, diverge :=
+  | 0 _    -> ()
+  | n done -> (
+    push false done;
+    fill (n - 1) done
+  )
+
+let rounds : u32 -> slice u32 -> slice u32 -> mut (vec bool) -> () / state, diverge :=
+  | 0 _ _ _ -> ()
+  | n owners picks done -> match finish 0 false owners picks done with
+    | true  -> rounds (n - 1) owners picks done
+    | false -> ()
+
+// Mark each instance whose own edges all lead to marked ones, and say whether one was.
+let finish :
+  u32 -> bool -> slice u32 -> slice u32 -> mut (vec bool) -> bool / state, diverge :=
+  | i new owners picks done when i < slice.len picks -> (
+    let r     := picks[i];
+    let stays := marked r (vec.view done) ∨ waits r 0 owners picks (vec.view done);
+    match stays with
+      | false when r < vec.len done -> (
+        done[r] := true;
+        finish (i + 1) true owners picks done
+      )
+      | _                           -> finish (i + 1) new owners picks done
+  )
+  | _ new _ _ _ -> new
+
+let marked : u32 -> slice bool -> bool :=
+  | r done when r < slice.len done -> done[r]
+  | _ _ -> true
+
+let waits : u32 -> u32 -> slice u32 -> slice u32 -> slice bool -> bool / diverge :=
+  | r i owners picks done when i < slice.len owners ∧ i < slice.len picks -> (
+    let met := match owners[i] with
+      | owner when owner = r -> marked picks[i] done
+      | _                    -> true;
+    match met with
+      | false -> true
+      | true  -> waits r (i + 1) owners picks done
+  )
+  | _ _ _ _ _ -> false
+
+let left : u32 -> slice u32 -> slice bool -> bool / diverge :=
+  | i picks done when i < slice.len picks -> match marked picks[i] done with
+    | true  -> left (i + 1) picks done
+    | false -> true
+  | _ _ _ -> false
+
+let copy_picks :
+  u32 -> slice u32 -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | i from to when i < slice.len from -> (
+    push from[i] to;
+    copy_picks (i + 1) from to
+  )
+  | _ _ _ -> ()
+
+let push : a -> mut (vec a) -> () / alloc, fail oom, state :=
+  | x xs -> match vec.push x xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

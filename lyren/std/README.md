@@ -92,6 +92,7 @@ joins before its own code.
 | [net](net/README.md) | Addresses of the Internet, URLs and [messages and cookies of HTTP](net/http/README.md), without connections |
 | [Lyren modules](next/README.md) | Standard modules written in the full language |
 | [num](num/README.md) | Checked arithmetic, integer division, bits and numerals |
+| [pkg](pkg/README.md) | Release versions, ranges and the choice of a package graph |
 | [probe](probe/journeys.md) | Browser journeys, request fixtures and [pixel comparison](probe/pixels.md) |
 | [proof](proof/README.md) | Laws checked by the dependent checker |
 | [ptr](ptr/README.md) | Addresses, origins, loans and device mappings |

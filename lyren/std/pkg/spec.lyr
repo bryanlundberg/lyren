@@ -1,0 +1,159 @@
+// The rows of lyren/.x/tests/packages.jsonl that an index in memory decides. Each test
+// names its rows. Package 0 is the direct one and package 1 its child, and so on.
+let env.core.(
+  array.(array, slice),
+  bool.(bool),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u32),
+  option.(none, some),
+  text.(str, string),
+)
+
+let env.std.(
+  pkg.choice.(choose, chosen, impossible, index, need, outcome, release, unknown),
+  pkg.version.(below, exactly, meet, permits, range, read, version),
+  testing.(expect, it, suite),
+  vec,
+)
+
+let main :=
+  | () -> with suite
+    with it "reads a release version and nothing beside it"
+      expect (shown "1.10.0") "1.10.0"
+      expect (shown "0.0.0")  "0.0.0"
+      expect (shown "18446744073709551.2.3") "18446744073709551.2.3"
+      expect (shown "1.9")       "none"
+      expect (shown "01.9.0")    "none"
+      expect (shown "1.9.0-rc1") "none"
+      expect (shown "1..0")      "none"
+      expect (shown "1.9.0.1")   "none"
+      expect (shown "1.9.99999999999999999999") "none"
+      expect (shown "") "none"
+    with it "orders versions as numbers (packages_numeric)"
+      expect (said (below (v 1 9  0) (v 1 10 0))) "true"
+      expect (said (below (v 1 10 0) (v 1 9  0))) "false"
+      expect (said (below (v 1 9  0) (v 1 9  0))) "false"
+      expect (said (below (v 1 9  9) (v 2 0  0))) "true"
+    with it "keeps the end of a range out (packages_edge)"
+      expect (said (permits major_one (v 1 0  0))) "true"
+      expect (said (permits major_one (v 1 99 9))) "true"
+      expect (said (permits major_one (v 2 0  0))) "false"
+      expect (said (permits (exactly (v 1 2 3)) (v 1 2 3))) "true"
+      expect (said (permits (exactly (v 1 2 3)) (v 1 2 4))) "false"
+    with it "meets two ranges (packages_supplied_intersect, packages_supplied_conflict)"
+      let host   := span (v 3 0 0) (v 5 0 0)
+      let plugin := span (v 3 2 0) (v 4 0 0)
+      let both   := meet host plugin
+      expect (said (permits both (v 3 1 0))) "false"
+      expect (said (permits both (v 3 5 0))) "true"
+      expect (said (permits both (v 4 1 0))) "false"
+      expect (said (permits (meet major_one host) (v 1 5 0))) "false"
+      expect (said (permits (meet major_one host) (v 3 5 0))) "false"
+    with it "prefers one version to two (packages_dedup)"
+      expect (pair (any, exactly (v 1 0 0)) (v 1 0 0, v 2 0 0)) "0: 1.0.0 1.0.0"
+    with it "takes the newest that both permit (packages_recent, packages_numeric)"
+      expect (pair (any, any) (v 1 0  0, v 2 0  0)) "0: 2.0.0 2.0.0"
+      expect (pair (any, any) (v 1 9  0, v 1 10 0)) "0: 1.10.0 1.10.0"
+      expect (pair (any, any) (v 1 10 0, v 1 9  0)) "0: 1.10.0 1.10.0"
+    with it "keeps two versions where nothing else fits (packages_split)"
+      expect (
+        pair (exactly (v 2 0 0), exactly (v 1 0 0)) (v 1 0 0, v 2 0 0)
+      ) "1: 2.0.0 1.0.0"
+    with it "finds nothing where no version fits (packages_edge)"
+      expect (pair (major_one, any) (v 2 0 0, v 3 0 0)) "impossible"
+    with it "goes back to an older release that lets the graph stand"
+      expect (back 1000) "0: 1.0.0 1.0.0 1.0.0"
+    with it "refuses a graph with a ring"
+      expect (ring ()) "impossible"
+    with it "says that it does not know when its steps end (packages_budget)"
+      expect (back 2) "unknown"
+      expect (back 0) "unknown"
+
+let v :=
+  | a b c -> version (major := a, minor := b, patch := c)
+
+let span : version -> version -> range :=
+  | from until -> range (from := from, until := until)
+
+let any       := span (v 0 0 0) (v 9 0 0)
+
+let major_one := span (v 1 0 0) (v 2 0 0)
+
+let shown : str -> string / alloc, fail oom :=
+  | text -> match read text with
+    | some one -> spelled one
+    | none     -> string.copy "none"
+
+let said : bool -> string / alloc, fail oom :=
+  | yes -> "${yes}"
+
+let spelled : version -> string / alloc, fail oom :=
+  | one -> "${one.major}.${one.minor}.${one.patch}"
+
+// Two edges of the roots to one package with these two releases.
+let pair :
+  (range, range) -> (version, version) -> string / alloc, fail oom, state, diverge :=
+  | (a, b) (x, y) -> (
+    let releases : array release 2 := [only 0 x, only 0 y];
+    let roots    : array need 2    := [want 0 a, want 0 b];
+    // No release here has needs of its own.
+    told 1000 releases[0..2] roots[0..2] roots[0..2]
+  )
+
+// The newest release of the first package needs a version of the second one that does
+// not exist, and the older one leads on to a third package.
+let back : u32 -> string / alloc, fail oom, state, diverge :=
+  | steps -> (
+    let releases : array release 4 := [
+      release (package := 0, version := v 1 0 0, first := 0, count := 1),
+      release (package := 0, version := v 2 0 0, first := 1, count := 1),
+      release (package := 1, version := v 1 0 0, first := 2, count := 1),
+      only 2 (v 1 0 0),
+    ];
+    let needs : array need 3 := [want 1 any, want 1 (exactly (v 5 0 0)), want 2 any];
+    let roots : array need 1 := [want 0 any];
+    told steps releases[0..4] needs[0..3] roots[0..1]
+  )
+
+let ring : () -> string / alloc, fail oom, state, diverge :=
+  | () -> (
+    let releases : array release 2 := [
+      release (package := 0, version := v 1 0 0, first := 0, count := 1),
+      release (package := 1, version := v 1 0 0, first := 1, count := 1),
+    ];
+    let needs : array need 2 := [want 1 any, want 0 any];
+    let roots : array need 1 := [want 0 any];
+    told 1000 releases[0..2] needs[0..2] roots[0..1]
+  )
+
+let want : u32 -> range -> need :=
+  | package allowed -> need (package := package, allowed := allowed)
+
+let only : u32 -> version -> release :=
+  | package one -> release (package := package, version := one, first := 0, count := 0)
+
+// How many versions are beside the first ones, and the release of each edge.
+let told :
+  u32 -> slice release -> slice need -> slice need ->
+    string / alloc, fail oom, state, diverge :=
+  | steps releases needs roots -> (
+    let picked := mut (vec.empty ());
+    let all    := index (releases := releases, needs := needs);
+    match choose steps all roots picked with
+      | chosen more -> listed 0 (vec.view picked) releases "${more}:"
+      | impossible  -> string.copy "impossible"
+      | unknown     -> string.copy "unknown"
+  )
+
+let listed :
+  u32 -> slice u32 -> slice release -> string ->
+    string / alloc, fail oom, state, diverge :=
+  | i picks releases text when i < slice.len picks -> match picks[i] with
+    | r when r < slice.len releases -> (
+      let one := spelled releases[r].version;
+      listed (i + 1) picks releases "${text} ${one}"
+    )
+    | _                             -> string.copy "no release"
+  | _ _ _ text -> text

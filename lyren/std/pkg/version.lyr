@@ -1,0 +1,91 @@
+// Release versions and ranges of chapter 44: three numbers without leading zeros, which
+// order as numbers, and half-open ranges between two of them. No rule widens a range.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  text.(str),
+)
+
+let {pub} version := (
+  major : u64,
+  minor : u64,
+  patch : u64,
+)
+
+// The versions from the first one on and below the second one.
+let {pub} range := (
+  from  : version,
+  until : version,
+)
+
+// 1.9.0 is a version, and 1.9, 01.9.0, 1.9.0-rc1 and a number of 20 digits are none. A
+// preview has a place beside this order, since only its exact spelling selects it.
+let {pub} read : str -> option version :=
+  | text -> (
+    let b := str.bytes text;
+    match number b 0 with
+      | none -> none
+      | some (major, a) -> match behind_dot b a with
+        | none -> none
+        | some (minor, c) -> match behind_dot b c with
+          | some (patch, end) when end = slice.len b ->
+            some (version (major := major, minor := minor, patch := patch))
+          | _                                        -> none
+  )
+
+let behind_dot : slice u8 -> u32 -> option (u64, u32) :=
+  | b at when at < slice.len b -> match b[at] with
+    | 46 -> number b (at + 1)
+    | _  -> none
+  | _ _ -> none
+
+// The number that starts here and where it ends. A zero stands alone.
+let number : slice u8 -> u32 -> option (u64, u32) :=
+  | b at when at < slice.len b -> match b[at] with
+    | 48 -> some (0, at + 1)
+    | c when 48 < c ∧ c < 58 -> digits b (at + 1) (u64 c - 48)
+    | _                      -> none
+  | _ _ -> none
+
+let digits : slice u8 -> u32 -> u64 -> option (u64, u32) :=
+  | b at n when at < slice.len b -> match b[at] with
+    | c when 47 < c ∧ c < 58 -> match n < 1000000000000000000 with
+      | true  -> digits b (at + 1) (n * 10 + (u64 c - 48))
+      | false -> none
+    | _                      -> some (n, at)
+  | _ at n -> some (n, at)
+
+let {pub} below : version -> version -> bool :=
+  | a b -> match true with
+    | _ when a.major < b.major -> true
+    | _ when b.major < a.major -> false
+    | _ when a.minor < b.minor -> true
+    | _ when b.minor < a.minor -> false
+    | _                        -> a.patch < b.patch
+
+let {pub} permits : range -> version -> bool :=
+  | r v -> match below v r.from with
+    | true  -> false
+    | false -> below v r.until
+
+// The range of one version alone.
+let {pub} exactly : version -> range :=
+  | v ->
+    range (
+      from  := v,
+      until := version (major := v.major, minor := v.minor, patch := v.patch + 1),
+    )
+
+// What two consumers of one edge permit together. An empty range permits nothing.
+let {pub} meet : range -> range -> range :=
+  | a b -> (
+    let from := match below a.from b.from with
+      | true  -> b.from
+      | false -> a.from;
+    let until := match below a.until b.until with
+      | true  -> a.until
+      | false -> b.until;
+    range (from := from, until := until)
+  )
