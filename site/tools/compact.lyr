@@ -1,7 +1,9 @@
 // Read the fixed sources of the resolver on stdin. These
 // bootstrap units share one scope, have only single-line imports of names
 // and contain no multiline strings. Halve indentation to fit the binder in
-// C0, keeping the order of block columns. Emit the memory request first.
+// C0, keeping the order of block columns. For the same reason the space around := and ->
+// goes, as far as no string is near. Emit the memory request first. dense in
+// .x/first_stage.sh follows the same rules.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
@@ -63,10 +65,66 @@ let indent : bytes -> u32 -> u32 :=
     | 32 -> indent b (i + 1)
     | _  -> i
 
+// The rest of a line from its indentation on. Spaces that align := or -> become one in
+// front of a string, and in a line without one no space stays around them.
 let emit : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> (
+    let start := indent b i;
+    let _     := copy b i start;
+    words b start end (string_start b start end)
+  )
+
+let copy : bytes -> u32 -> u32 -> u32 :=
   | b i end -> match i with
-    | _ when i = end -> write 10
+    | _ when i = end -> 0
     | _ -> (
       let _ := write (get (b, i));
-      emit b (i + 1) end
+      copy b (i + 1) end
     )
+
+let string_start : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i with
+    | _ when i = end         -> end
+    | _ when get (b, i) = 34 -> i
+    | _                      -> string_start b (i + 1) end
+
+let words : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end quote -> match i with
+    | _ when i = end -> write 10
+    | _ -> match get (b, i) with
+      | 32 when i < quote -> spaces b i (indent b i) end quote
+      | x -> (
+        let _ := write x;
+        words b (i + 1) end quote
+      )
+
+// The spaces from i up to next.
+let spaces : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i next end quote -> match quote - next with
+    | _ when quote < next + 3 -> plain b i next end quote
+    | _ -> match joins b next with
+      | false -> plain b i next end quote
+      | true  -> (
+        let _ := match quote = end with
+          | true  -> copy b next (next + 2)
+          | false -> (
+            let _ := write 32;
+            copy b next (next + 3)
+          );
+        words b (next + 3) end quote
+      )
+
+let plain : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i next end quote -> (
+    let _ := copy b i next;
+    words b next end quote
+  )
+
+// Whether := or -> stands here with a space behind it.
+let joins : bytes -> u32 -> bool :=
+  | b i -> match get (b, i + 2) with
+    | 32 -> match get (b, i) with
+      | 58 -> get (b, i + 1) = 61
+      | 45 -> get (b, i + 1) = 62
+      | _  -> false
+    | _  -> false

@@ -44,7 +44,7 @@ These checks do not authenticate the launcher, the provider or checkout sources.
 then builds the buffered filter and C0. It requires C0 to reproduce the pinned
 image before building the process binder and Linux linker. Fixed units use
 [the compactor](tools/compact.lyr) and must fit its 256 KiB input and C0's
-122,879-byte source limit after compaction. Keep the fixed source lists in
+122,879-byte source limit after compaction. The binder has 116,311 bytes then. Keep the fixed source lists in
 order and free of multiline strings. [The resolver](tools/first.lyr) then
 joins the builder with its imports. The saved lowerer image is a test oracle
 only.
@@ -96,7 +96,9 @@ cmp .work/first/site .work/replay/site
 ../site-boot .work/play --wasm .work/play-tools
 ```
 
-The Linux replay executes the seed and successive native generations.
+The Linux replay executes the seed and successive native generations. The job `components`
+of CI runs it, which took 11 seconds on its first run, so a new compiler image fails there until
+the launcher has its digest.
 Expect the replay success line, two silent comparisons and exit 0 throughout.
 Also check that repeating the first command exits 1 before writing to the
 existing directory. These Linux steps are required to establish native
