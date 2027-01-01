@@ -58,7 +58,7 @@ let sum :=
       | _               -> total
 ```
 
-[interfaces.lyr](interfaces.lyr) initially assumes the written or empty row; if the inferred row differs after numeral settling, [callees.lyr](callees.lyr) re-checks the unit (provisional verdicts from changed rows do not stick; cyclic `attempt` needs an expected error type, else `unsupported recursion`; see [functions.lyr](../.x/tests/evaluation/programs/functions.lyr), [claims.lyr](../.x/tests/evaluation/programs/claims.lyr), [chapter 28](../.x/spec/28-computation.md)). Masks, host ops, parameterless ops, and fixed-address failures survive re-readings; other inferred rows, local regions, effect variables, function inputs, or loan/arena/function results give `unsupported recursion`, as do other signature-free recursive functions.
+[interfaces.lyr](interfaces.lyr) initially assumes the written or empty row; if the inferred row differs after numeral settling, [callees.lyr](callees.lyr) re-checks the unit (provisional verdicts from changed rows do not stick; cyclic `attempt` needs an expected error type, else `unsupported recursion`; see [functions.lyr](../.x/tests/evaluation/programs/functions.lyr), [claims.lyr](../.x/tests/evaluation/programs/claims.lyr), [chapter 28](../.x/spec/28-computation.md)). Masks, host ops, parameterless ops, and fixed-address failures survive re-readings; other inferred rows, local regions (a written `state s` of an input is fine), effect variables, function inputs, or loan/arena/function results give `unsupported recursion`, as do other signature-free recursive functions.
 
 ### Sizes, bounds, and graphs
 

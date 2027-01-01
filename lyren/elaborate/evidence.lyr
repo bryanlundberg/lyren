@@ -126,7 +126,20 @@ let read_amount : bytes -> bytes -> bytes -> u32 -> u32 :=
           | _  -> steps.product;
         steps.compute p action left right exact
       )
+      | 7 -> read_extent b e p node
       | _ -> steps.add_unread p
+  )
+
+// The length of an input in a proposition. Its name has a note with the step of the
+// length, in the body and for as long as a call gives it one, see read_owed.
+let read_extent : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p node -> (
+    let head := first_child b node;
+    let name := unwrapped b (next_sibling b head);
+    match true with
+      | _ when opposite (measures_length b e head) -> steps.add_unread p
+      | _ when unmarked b e name -> steps.add_unread p
+      | _                        -> read_length b e p name
   )
 
 // A name that the checker did not reach or refused. The unit has its verdict then, and
@@ -146,8 +159,11 @@ let hold_claims : bytes -> bytes -> bytes -> u32 -> u32 :=
       let _     := match claim with
         | 0 -> 0
         | _ -> (
-          let _ := leave_unsettled b e p claim;
-          steps.hold p (read_claim b e p claim)
+          let _     := leave_unsettled b e p claim;
+          let shown := read_claim b e p claim;
+          // The length of a vec may be another one where the body names the proof.
+          let _ := swap_note e (proof_name b pattern) shown;
+          steps.hold p shown
         );
       hold_claims b e p (next_sibling b pattern)
     )
@@ -241,10 +257,10 @@ let read_proved_call : bytes -> bytes -> bytes -> u32 -> u32 :=
     let known := match place with
       | 0 -> 0
       | _ -> elaborate_type_base + (place - 1) * 16;
-    let given  := read_arguments b e p (next_sibling b head) |> as_part;
-    let _      := read_proofs b e p (given_evidence b node);
     let value  := declared_value e (marked_meaning e head);
     let inputs := first_child b (first_child b (first_child b value));
+    let given  := read_owed b e p inputs (next_sibling b head) |> as_part;
+    let _      := read_proofs b e p (given_evidence b node);
     let owed   := state_claims b e p inputs given known node;
     let _      := steps.ask p steps.claimed owed 0 head;
     some_value b e p node
@@ -260,6 +276,43 @@ let read_arguments : bytes -> bytes -> bytes -> u32 -> u32 :=
       let first := read_value b e p argument;
       steps.add_pair p first (read_arguments b e p (next_sibling b argument))
     )
+
+// The same for the inputs of a function that asks for proofs, where an input of which
+// a length can be asked gets the length of its argument.
+let read_owed : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e p pattern argument -> match argument with
+    | 0 -> 0
+    | _ when pattern = 0              -> read_arguments b e p argument
+    | _ when slack () < reading_calls -> steps.spoil p
+    | _ when in_braces b pattern  -> read_owed b e p (next_sibling b pattern) argument
+    | _ when in_braces b argument -> read_owed b e p pattern (next_sibling b argument)
+    | _ -> (
+      let name  := written_name b pattern;
+      let ty    := marked_type b e name;
+      let sized := match ty with
+        | 0 -> false
+        | _ -> is_measured e ty;
+      let first := match sized with
+        | true  -> read_owed_length b e p argument
+        | false -> read_value b e p argument;
+      let rest := next_sibling b argument;
+      steps.add_pair p first (read_owed b e p (next_sibling b pattern) rest)
+    )
+
+// The argument may be lent exclusively, so it is read as any other one behind its
+// length, which ends what is known of it from here on.
+let read_owed_length : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p argument -> (
+    let operand := place_given b e argument;
+    let whole   := read_sized b e p operand;
+    let known   := length_step b e p operand whole;
+    let _       := match loose_binder b e operand with
+      | 0 -> 0
+      | _ -> read_value b e p argument;
+    match known with
+      | 0 -> steps.add_free p length_form
+      | _ -> known
+  )
 
 let as_part : u32 -> steps.part :=
   | step -> match step with
@@ -285,10 +338,9 @@ let read_proof : bytes -> bytes -> bytes -> u32 -> u32 :=
     match ty with
       | _ when node_kind b node = tree_apply -> read_lemma b e p node
       | 0 -> steps.add_truth p 1
-      | _ when 0 < type_second e ty -> match note_of e (binder_named e node) with
+      | _ -> match note_of e (binder_named e node) with
         | 0     -> steps.add_unread p
         | shown -> shown
-      | _                           -> read_claim b e p (type_first e ty)
   )
 
 // A lemma may ask for proofs itself, which its call owes as any other one does.

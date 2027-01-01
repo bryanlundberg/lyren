@@ -1,0 +1,188 @@
+// RUN.PROG - 09 and 10, Propositions about lengths. slice.len xs, vec.len xs and str.len s
+// of an input are numbers of a proposition, see lyren/elaborate/propositions.md. #10340.
+
+// A call with a part of an array shows the length by its bounds.
+let slice_length := (
+  id := "RUN.PROG.885",
+  source := raw """
+    let last :=
+      | (xs : slice u32) (i : u32) {h @ 0 : i < slice.len xs} : u32 -> xs[i]
+
+    let main :=
+      | () -> (
+        let a := [u32 1, 2, 3];
+        last a[0..3] 2
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+// The part has two elements.
+let slice_length_short := (
+  id := "RUN.PROG.886",
+  source := raw """
+    let last :=
+      | (xs : slice u32) (i : u32) {h @ 0 : i < slice.len xs} : u32 -> xs[i]
+
+    let main :=
+      | () -> (
+        let a := [u32 1, 2, 3];
+        last a[0..2] 2
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := missing_evidence,
+    at := (line := 7, text := "last a"),
+    message := "The part has two elements.",
+  ),
+)
+
+// A guard on the same slice shows it.
+let guarded_length := (
+  id := "RUN.PROG.887",
+  source := raw """
+    let last :=
+      | (xs : slice u32) (i : u32) {h @ 0 : i < slice.len xs} : u32 -> xs[i]
+
+    let get : slice u32 -> u32 -> u32 :=
+      | ys i when i < slice.len ys -> last ys i
+      | _ _ -> 7
+
+    let main :=
+      | () -> (
+        let a := [u32 1, 2, 3];
+        get a 5
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "7", native := pass),
+)
+
+// A proof of the caller says the same about its own input.
+let proof_passed_on := (
+  id := "RUN.PROG.888",
+  source := raw """
+    let last :=
+      | (xs : slice u32) (i : u32) {h @ 0 : i < slice.len xs} : u32 -> xs[i]
+
+    let get :=
+      | (ys : slice u32) (j : u32) {k @ 0 : j < slice.len ys} : u32 ->
+        last ys j {h := k}
+
+    let main :=
+      | () -> (
+        let a := [u32 1, 2, 3];
+        get a 1
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "2", native := pass),
+)
+
+// Each round keeps the statement for the next one.
+let rounds_of_a_loop := (
+  id := "RUN.PROG.889",
+  source := raw """
+    let sum :=
+      | (xs : slice u32) (i : u32) (acc : u32) {h @ 0 : i ≤ slice.len xs} : u32 ->
+        match i < slice.len xs with
+          | true  -> sum xs (i + 1) (acc + xs[i])
+          | false -> acc
+
+    let main :=
+      | () -> (
+        let a := [u32 1, 2, 3];
+        sum a 0 0
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "6", native := pass),
+)
+
+// The writes change no length.
+let filled_through_loan := (
+  id := "RUN.PROG.890",
+  source := raw """
+    let fill :=
+      | (buf : mut (slice u32)) (i : u32) (limit : u32) {h @ 0 : limit ≤ slice.len buf}
+        : () / state -> match i < limit with
+          | true  -> (
+            buf[i] := 1;
+            fill buf (i + 1) limit
+          )
+          | false -> ()
+
+    let main :=
+      | () -> (
+        let a := mut [u32 0, 0, 0];
+        fill a[0..3] 0 3;
+        (a[0], a[1], a[2])
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(1, 1, 1)", native := pass),
+)
+
+// The pop comes after the call.
+let length_of_lent_vec := (
+  id := "RUN.PROG.891",
+  source := raw """
+    let front :=
+      | (v : ref (vec u32)) {h @ 0 : 0 < vec.len v} : u32 -> v[0]
+
+    let main : () -> u32 / alloc, state :=
+      | () -> (
+        let v := mut (vec.empty ());
+        let _ := vec.push (u32 4) v;
+        match 0 < vec.len v with
+          | true  -> (
+            let n := front v;
+            let _ := vec.pop v;
+            n
+          )
+          | false -> 9
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "4", native := pass),
+)
+
+// str.len counts bytes.
+let length_of_text := (
+  id := "RUN.PROG.892",
+  source := raw """
+    let size :=
+      | (s : str) {h @ 0 : 1 < str.len s} : u32 -> str.len s
+
+    let pick : str -> u32 :=
+      | s when 1 < str.len s -> size s
+      | _                    -> 0
+
+    let main :=
+      | () -> pick "abc"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "3", native := pass),
+)
+
+// The second proof compares the two.
+let two_lengths := (
+  id := "RUN.PROG.893",
+  source := raw """
+    let f :=
+      | (xs : slice u32) (ys : slice u32) (i : u32) {h @ 0 : i < slice.len xs}
+        {k @ 0 : slice.len xs = slice.len ys} : u32 -> xs[i] + ys[i]
+
+    let main :=
+      | () -> (
+        let a := [u32 1, 2, 3];
+        f a[0..2] a[1..3] 0
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "3", native := pass),
+)

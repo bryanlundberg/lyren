@@ -36,6 +36,22 @@ generator. [claims.lyr](claims.lyr) is the checker's part. The settling filter a
 number is a numeral, the name of an input, of an index or of a declared constant, or a
 sum or product of these. `=` binds before `∨`, so `a = b ∨ a < 9` joins two propositions.
 
+The length of an input is a number too: `slice.len xs`, `vec.len xs` and `str.len s`,
+where the name is that of a whole input:
+
+```lyren
+let env.core.array.(slice)
+let env.core.num.(u32)
+
+let last :=
+  | (xs : slice u32) (i : u32) {h @ 0 : i < slice.len xs} : u32 -> xs[i]
+```
+
+It is the length where the call starts. Behind a push or a pop of a `mut` vec in the body,
+`h` still speaks of the old one, and so does a proof that a call names. A call shows the
+statement by a guard, by the bounds of a part such as `xs[0..5]` or by a proof of its own
+([cases](../.x/tests/evaluation/programs/length_claims.lyr)).
+
 `x = y` may also name two inputs of one floating type. It says that they are one value
 with the same bits, by [chapter 15](../.x/spec/15-numeric.md#floating-semantics), so
 `refl` shows `x = x` for a NaN too, where the comparison `x ≤ x` is false. No order of
@@ -181,8 +197,8 @@ other, and a declaration of the unit hides all three words.
 
 - A proof as an input of a function with several clauses or with a signature, of a clause
   value or of a constant: `binder` at the braces, or `type` in a signature.
-- `{h @ 1 : p}`, `-` in a proposition, and one that speaks of a part of an input:
-  `binder` at the place. So is `t = u` for open function types, and for two types of which
+- `{h @ 1 : p}`, `-` in a proposition, and one that speaks of a part of an input, as
+  `slice.len p.xs`, or of a capacity: `binder` at the place. So is `t = u` for open function types, and for two types of which
   none is written as a function type, as `u32 = u32`.
 - A function that asks for a proof anywhere but at the head of a call with all its
   arguments, as in `map f xs`: `expression` at its name or at the call. Its type does not

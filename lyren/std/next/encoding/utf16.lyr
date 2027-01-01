@@ -257,7 +257,7 @@ let encode_chunk :
       | false -> ((u64 at << 32) | 0);
     let s0 := u32 (p0 >> 32);
     let c0 := u32 (p0 & 4294967295);
-    match 4 ≤ limit ∧ c0 ≤ limit - 4 ∧ s0 < slice.len data with
+    match 4 ≤ limit ∧ limit ≤ slice.len buf ∧ c0 ≤ limit - 4 ∧ s0 < slice.len data with
       | true  -> fill_u16_le (limit - c0) s0 data buf limit c0
       | false -> p0
   )
@@ -316,69 +316,62 @@ let fill_u16_ascii_be :
       )
   | _ at _ _ _ out -> ((u64 at << 32) | u64 out)
 
-let fill_u16_le :
-  u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 -> u32 -> u64 / state s :=
-  | rem at data buf limit out
-    when 0 < rem
-      ∧ at < slice.len data
-      ∧ limit ≤ slice.len buf
-      ∧ 4 ≤ limit
-      ∧ out ≤ limit - 4
-      ∧ data[at] < 128 -> (
+// The caller shows once that the buffer holds limit bytes and a pair of units. Each round
+// passes both proofs on.
+let fill_u16_le :=
+  | (rem : u32) (at : u32) (data : bytes) (buf : mut {s} (slice u8)) (limit : u32)
+    (out : u32) {room @ 0 : limit ≤ slice.len buf} {pair @ 0 : 4 ≤ limit}
+    : u64 / state s -> match rem with
+      | 0 -> ((u64 at << 32) | u64 out)
+      | _ when 0 < rem ∧ at < slice.len data ∧ out ≤ limit - 4 ∧ data[at] < 128 -> (
         buf[out] := data[at];
         buf[out + 1] := 0;
         fill_u16_le (rem - 1) (at + 1) data buf limit (out + 2)
       )
-  | rem at data buf limit out
-    when 0 < rem
-      ∧ 2 ≤ slice.len data
-      ∧ at ≤ slice.len data - 2
-      ∧ limit ≤ slice.len buf
-      ∧ 4 ≤ limit
-      ∧ out ≤ limit - 4
-      ∧ data[at] < 224 -> (
-        let code := ((u32 data[at] & 31) << 6) | (u32 data[at + 1] & 63);
-        buf[out] := u8 (code & 255);
-        buf[out + 1] := u8 ((code >> 8) & 255);
-        fill_u16_le (rem - 1) (at + 2) data buf limit (out + 2)
-      )
-  | rem at data buf limit out
-    when 0 < rem
-      ∧ 3 ≤ slice.len data
-      ∧ at ≤ slice.len data - 3
-      ∧ limit ≤ slice.len buf
-      ∧ 4 ≤ limit
-      ∧ out ≤ limit - 4
-      ∧ data[at] < 240 -> (
-        let code := (
-          (u32 data[at] & 15) << 12
-        ) | ((u32 data[at + 1] & 63) << 6) | (u32 data[at + 2] & 63);
-        buf[out] := u8 (code & 255);
-        buf[out + 1] := u8 ((code >> 8) & 255);
-        fill_u16_le (rem - 1) (at + 3) data buf limit (out + 2)
-      )
-  | rem at data buf limit out
-    when 0 < rem
-      ∧ 4 ≤ slice.len data
-      ∧ at ≤ slice.len data - 4
-      ∧ limit ≤ slice.len buf
-      ∧ 4 ≤ limit
-      ∧ out ≤ limit - 4 -> (
-        let code := (
-          (u32 data[at] & 7) << 18
-        ) | (
-          (u32 data[at + 1] & 63) << 12
-        ) | ((u32 data[at + 2] & 63) << 6) | (u32 data[at + 3] & 63);
-        let above := code - 65536;
-        let hi    := 55296 + (above >> 10);
-        let lo    := 56320 + (above & 1023);
-        buf[out] := u8 (hi & 255);
-        buf[out + 1] := u8 ((hi >> 8) & 255);
-        buf[out + 2] := u8 (lo & 255);
-        buf[out + 3] := u8 ((lo >> 8) & 255);
-        fill_u16_le (rem - 1) (at + 4) data buf limit (out + 4)
-      )
-  | _ at _ _ _ out -> ((u64 at << 32) | u64 out)
+      | _
+        when 0 < rem
+          ∧ 2 ≤ slice.len data
+          ∧ at ≤ slice.len data - 2
+          ∧ out ≤ limit - 4
+          ∧ data[at] < 224 -> (
+            let code := ((u32 data[at] & 31) << 6) | (u32 data[at + 1] & 63);
+            buf[out] := u8 (code & 255);
+            buf[out + 1] := u8 ((code >> 8) & 255);
+            fill_u16_le (rem - 1) (at + 2) data buf limit (out + 2)
+          )
+      | _
+        when 0 < rem
+          ∧ 3 ≤ slice.len data
+          ∧ at ≤ slice.len data - 3
+          ∧ out ≤ limit - 4
+          ∧ data[at] < 240 -> (
+            let code := (
+              (u32 data[at] & 15) << 12
+            ) | ((u32 data[at + 1] & 63) << 6) | (u32 data[at + 2] & 63);
+            buf[out] := u8 (code & 255);
+            buf[out + 1] := u8 ((code >> 8) & 255);
+            fill_u16_le (rem - 1) (at + 3) data buf limit (out + 2)
+          )
+      | _
+        when 0 < rem
+          ∧ 4 ≤ slice.len data
+          ∧ at ≤ slice.len data - 4
+          ∧ out ≤ limit - 4 -> (
+            let code := (
+              (u32 data[at] & 7) << 18
+            ) | (
+              (u32 data[at + 1] & 63) << 12
+            ) | ((u32 data[at + 2] & 63) << 6) | (u32 data[at + 3] & 63);
+            let above := code - 65536;
+            let hi    := 55296 + (above >> 10);
+            let lo    := 56320 + (above & 1023);
+            buf[out] := u8 (hi & 255);
+            buf[out + 1] := u8 ((hi >> 8) & 255);
+            buf[out + 2] := u8 (lo & 255);
+            buf[out + 3] := u8 ((lo >> 8) & 255);
+            fill_u16_le (rem - 1) (at + 4) data buf limit (out + 4)
+          )
+      | _ -> ((u64 at << 32) | u64 out)
 
 let fill_u16_be :
   u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 -> u32 -> u64 / state s :=

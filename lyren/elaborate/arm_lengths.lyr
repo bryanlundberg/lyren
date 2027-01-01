@@ -1,0 +1,69 @@
+// The lengths of the inputs that a clause may change, from one arm of a match to the
+// next. Each arm starts from what was known where its guard ran, so a push in one says
+// nothing about another. Behind the match a length counts that every arm kept.
+//
+// The first three such inputs have a word each, as more would need steps of their own.
+// Only an input with elements that hold no vec takes part: what is known of an inner
+// length has a table of its own, see inserted.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let arm_lengths : bytes -> bytes -> (u32, u32, u32) :=
+  | b e -> (length_at b e 0, length_at b e 1, length_at b e 2)
+
+let length_at : bytes -> bytes -> u32 -> u32 :=
+  | b e place -> match resized_input b e (load_word e clause_inputs) place with
+    | 0     -> 0
+    | input -> note_of e (named_input b input)
+
+// The input of the clause at this place among those that may get another length, or zero.
+let resized_input : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e input place -> match input with
+    | 0 -> 0
+    | _ when opposite (resizes b e input) ->
+      resized_input b e (next_sibling b input) place
+    | _ -> match place with
+      | 0 -> input
+      | _ -> resized_input b e (next_sibling b input) (place - 1)
+
+let resizes : bytes -> bytes -> u32 -> bool :=
+  | b e input -> (
+    let binder := named_input b input;
+    match true with
+      | _ when binder = 0 -> false
+      | _ when opposite (node_kind b binder = tree_name) -> false
+      | _ when opposite (holds_row b e binder)           -> false
+      | _ when steady b e binder -> false
+      | _ -> (
+        let row := lent_type e (marked_type b e binder);
+        integer_type e (resolve e (type_first e row))
+      )
+  )
+
+// The lengths that two ways have in common. Zero stands for any other one.
+let common_lengths : (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32, u32) :=
+  | left right -> (
+    let (a, b, c) := left;
+    let (x, y, z) := right;
+    (common_length a x, common_length b y, common_length c z)
+  )
+
+let common_length : u32 -> u32 -> u32 :=
+  | left right -> match left = right with
+    | true  -> left
+    | false -> 0
+
+let set_lengths : bytes -> bytes -> (u32, u32, u32) -> u32 :=
+  | b e lengths -> (
+    let (first, second, third) := lengths;
+    let _ := set_length b e 0 first;
+    let _ := set_length b e 1 second;
+    set_length b e 2 third
+  )
+
+let set_length : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e place length ->
+    match resized_input b e (load_word e clause_inputs) place with
+      | 0     -> 0
+      | input -> note e (named_input b input) length
