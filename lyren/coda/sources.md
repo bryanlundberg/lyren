@@ -201,7 +201,8 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     [float_round](../../tests/compiler/coda/next/float_programs.txt).
 21. [lane_ops.lyr](lane_ops.lyr) holds the vector forms as rows of the builder,
     [lanes.lyr](lanes.lyr) lowers operations on [vectors and masks](README.md#vectors-of-lanes), and
-    [lane_moves.lyr](lane_moves.lyr) loads, stores and shuffles. [features.lyr](features.lyr)
+    [lane_moves.lyr](lane_moves.lyr) loads, stores and shuffles, and
+    [lane_print.lyr](lane_print.lyr) prints. [features.lyr](features.lyr)
     lowers the [tests for a processor](README.md#features-of-the-processor).
 22. [ops.lyr](ops.lyr) lowers arithmetic, bitwise, shift (with guards), division,
     comparison, logical and checked conversion operations. [products.lyr](products.lyr) has
