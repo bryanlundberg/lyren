@@ -44,6 +44,19 @@ let {pub} row_room := 32768
 // but only `given` uses them.
 let {pub} stop := rows + 12 * row_room
 
+// Behind them, two bytes for each function: which of its first four inputs are below which
+// others at every call. The interval of each input alone cannot tell, since calls with
+// (0, 1) and (1, 2) leave room for (1, 1). Bit 4 i + j says that no call so far failed to
+// show input i below input j, both as unsigned i32.
+let orders := stop + 8 * row_room
+
+let {pub} order_of : bytes -> u32 -> u32 :=
+  | b f -> cells.load b (orders + 2 * f)
+
+// A call shows these orders, and of the ones before only those stay.
+let {pub} set_order : bytes -> u32 -> u32 -> u32 :=
+  | b f left -> cells.store b (orders + 2 * f) left
+
 // What the calls that were seen so far give an input.
 let {pub} given := (
   | nothing
@@ -73,6 +86,7 @@ let {pub} add : bytes -> u32 -> u32 -> bool :=
         let _ := cells.store b (firsts + 2 * f) first;
         let _ := cells.store4 b row_count (first + inputs);
         let _ := cells.clear b (place first) (first + inputs |> place);
+        let _ := cells.store b (orders + 2 * f) 65535;
         true
       )
   )
@@ -185,6 +199,7 @@ let {pub} escape : bytes -> u32 -> u32 :=
     | false -> 0
     | true  -> (
       let f := cells.load b (at + 2);
+      let _ := cells.store b (orders + 2 * f) 0;
       names.code b f |> imports.inputs b |> lose b f
     )
 
@@ -287,7 +302,18 @@ let {pub} inputs : bytes -> u32 -> u32 -> u32 -> u32 :=
 let {pub} unconstrained : bytes -> u32 -> u32 -> bool :=
   | b f at -> match applying b with
     | false -> true
-    | true  -> untouched b (row_of b f 0) (imports.inputs b at)
+    | true  -> match ordered b f with
+      | 0 -> untouched b (row_of b f 0) (imports.inputs b at)
+      | _ -> false
+
+// The orders that every call of a function shows, see shown_orders. A function that nobody
+// calls has none, and neither has one with a caller outside the direct list.
+let {pub} ordered : bytes -> u32 -> u32 :=
+  | b f -> match applying b with
+    | false -> 0
+    | true  -> match row_of b f 0 |> given_to b with
+      | nothing -> 0
+      | _       -> order_of b f
 
 let untouched : bytes -> u32 -> u32 -> bool :=
   | b r left -> match left with

@@ -1,0 +1,128 @@
+// Whether one word is below another on every path to an operation, both as unsigned i32.
+//
+// The switches on the way tell it, and so do checks. If every call of a function passes an
+// argument that is below another one, the body of the function knows that as well. While
+// callers walks over the module the first time, each call says which of these orders it
+// shows. It knows nothing about the inputs of its own function then, so a function that
+// calls itself has to show the order for the next round on its own.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.affine
+
+let env.package.graph.cells
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.interface
+
+let env.package.graph.number
+
+let env.package.graph.stand
+
+let env.package.graph.trip_counts.(current, door)
+
+let env.package.graph.value_facts
+
+let env.package.graph.window
+
+// Limit the search for comparisons that dominate the operation.
+let levels := 32
+
+let {pub} below : bytes -> u32 -> u32 -> u32 -> window.search :=
+  | b n x y -> is_below b n x y levels window.empty
+
+let is_below : bytes -> u32 -> u32 -> u32 -> u32 -> window.search -> window.search :=
+  | b n x y left found -> match n with
+    | 0               -> shown b x y (window.checked b x y found)
+    | _ when left = 0 -> shown b x y (window.checked b x y found)
+    | _ -> (
+      let next := window.switched b (door n) x y found;
+      match next with
+        | window.proved  -> next
+        | window.refuted -> next
+        | _              -> is_below b (flow.parent b n) x y (left - 1) next
+    )
+
+// The orders that each call shows hold in the whole function.
+let shown : bytes -> u32 -> u32 -> window.search -> window.search :=
+  | b x y seen -> match stand.name b |> interface.ordered b with
+    | 0      -> seen
+    | orders -> each_order b orders 0 x y seen
+
+let each_order :
+  bytes -> u32 -> u32 -> u32 -> u32 -> window.search -> window.search :=
+  | b left place x y seen -> match left with
+    | 0 -> seen
+    | _ when left % 2 = 0 -> each_order b (left / 2) (place + 1) x y seen
+    | _ -> (
+      let next := window.from_order b (place / 4) (place % 4) x y seen;
+      match next with
+        | window.proved  -> next
+        | window.refuted -> next
+        | _              -> each_order b (left / 2) (place + 1) x y next
+    )
+
+// A call shows the callee what its arguments can be, and which are below which.
+let {pub} observe : bytes -> u32 -> u32 :=
+  | b at -> match interface.collecting b with
+    | false -> 0
+    | true  -> (
+      let f    := cells.load b (at + 2);
+      let left := interface.order_of b f |> keep_orders b at 0 0;
+      let _    := interface.set_order b f left;
+      interface.observe b at
+    )
+
+// Of the orders left from a place on, those that this call shows, lowest bit first.
+let keep_orders : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at place kept left -> match left with
+    | 0 -> kept
+    | _ when left % 2 = 0 -> keep_orders b at (place + 1) kept (left / 2)
+    | _ -> match shows b at (cells.load b (at + 4)) (place / 4) (place % 4) with
+      | true  ->
+        keep_orders b at (place + 1) (kept + number.power place) (left / 2)
+      | false -> keep_orders b at (place + 1) kept (left / 2)
+
+let shows : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at count i j -> match true with
+    | _ when i = j                -> false
+    | _ when opposite (i < count) -> false
+    | _ when opposite (j < count) -> false
+    | _ -> (
+      let x := cells.load b (at + 6 + 2 * i);
+      let y := cells.load b (at + 6 + 2 * j);
+      match homes.type b x + homes.type b y with
+        | 0 -> is_less b (stand.resolve b x) (stand.resolve b y)
+        | _ -> false
+    )
+
+let is_less : bytes -> u32 -> u32 -> bool :=
+  | b x y -> (
+    let (_, high) := value_facts.interval b x;
+    let (low, _)  := value_facts.interval b y;
+    match high < low with
+      | true  -> true
+      | false -> match is_ahead b x y high with
+        | true  -> true
+        | false -> match below b (cells.load b current) x y with
+          | window.proved -> true
+          | _             -> false
+  )
+
+// Whether y is a fixed step past x and that sum does not wrap, as i + 2 and i + 1.
+let is_ahead : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b x y high -> (
+    let (step, first) := (affine.address b y, affine.address b x);
+    match affine.difference b step first with
+      | affine.unknown -> false
+      | affine.fixed n -> match n with
+        | 0 -> false
+        | _ -> opposite (4294967295 - n < high)
+  )
+
+let opposite : bool -> bool :=
+  | true  -> false
+  | false -> true

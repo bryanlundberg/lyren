@@ -21,8 +21,7 @@ Divisions stay while divisor can be `0`. An `i64` mask can guard a shift count, 
 with unrestricted inputs. At each direct call or tail call it reads the
 unsigned interval of each `i32` or `i64` argument under the current path conditions.
 The [input table](interface.lyr) keeps the smallest lower bound and the
-largest upper bound across those sites. The facts of one argument do
-not constrain another. An unrestricted argument rules out a bound even
+largest upper bound across those sites. An unrestricted argument rules out a bound even
 if every other site supplies a constant.
 
 Take a [recursive call](../../tests/compiler/coda/graph/modules/arguments.coda)
@@ -31,6 +30,23 @@ for any input. A caller passing `x & 3` supplies `[0, 3]`. Together
 these imply `[0, 7]`, so the check for a value below eight can go. The
 proof of the recursive edge uses no assumption about incoming arguments.
 Changing the step to two makes eight reachable and preserves the check.
+
+Intervals alone lose what two arguments have in common: calls with `(0, 1)` and `(1, 2)`
+leave room for `(1, 1)`. So each call also says which of its first four `i32` arguments
+are below which others ([call_orders.lyr](call_orders.lyr)), by their intervals, by a
+fixed step between them that does not wrap, or by a comparison on the way. An order that
+every call shows holds in the function, as `i <u j` does in a
+[loop over pairs](../../tests/compiler/coda/graph/modules/ordered_arguments.coda) that
+goes on with `(i, j + 1)` and `(i + 1, i + 2)`. One call with an equal pair, a step that
+may wrap or a caller that nobody sees keeps the comparison. Orders are unsigned, and those
+of `i64` arguments are not kept.
+
+In the usual order this finds fewer loops than it could, since `jumps` has made loops of
+most functions that call themselves last. With one more `callers` in front of `jumps`
+[NBody](../../.x/bench/awfy/nbody.lyr) lost the comparison of `i < j` in each round, and
+took 16.9 ms on an Apple M3 Pro as before (the median of 25 runs in turn). Eight programs
+of that suite had no other change. So the order stays as it is. The pass itself takes
+154 ms in place of 142 on the verifier of Coda.
 
 Exports, imports, references and thread starts keep unrestricted inputs.
 An input without a known caller also stays unrestricted. If the input
