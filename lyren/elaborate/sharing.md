@@ -209,6 +209,12 @@ such a function, as in `lend : (a -> ()) -> (ptr u32 -> a) -> ()`. So whether `l
 give `init f` something that stays is asked of the type at the call, not of the declared
 one.
 
+The type `((() -> u32) -> ()) -> ()` does not tell either that a callee such as
+`give := | k -> … k (| () -> look c)` gives `k` a function over its own cell. Its body
+does, so the input of `k` gets the note that it stays, also if `give` hands `k` on to
+another function that does so. After `give (| g -> put f g)` a task that runs `f` is
+`unsupported sync`, and it is accepted if what `give` hands over keeps nothing.
+
 A callee may also hand its input to a task. Only the part of the argument that it hands
 over counts, so a pair may hold a function that stays beside the one that the task runs.
 A task may also run what an input gives, as `make ()`. Then no function that stays goes
@@ -268,7 +274,9 @@ group ends, since its inputs may get the note later.
 
 A written type such as `(() -> u32) -> u32` does not tell that its input goes to a task.
 So `run` is no value of that type where somebody else calls it, since a callee may give it
-a function over a cell of its own. Where a letter stands for the input, as in
+a function over a cell of its own. The written type of a declaration takes the note
+instead, as in `let job : (() -> u32) -> u32 / async := run`, since every caller of `job`
+asks that type. Where a letter stands for the input, as in
 `apply : (a -> b / e) -> a -> b / e`, the call that solves the letter asks.
 
 | Program | Verdict |
@@ -276,7 +284,7 @@ a function over a cell of its own. Where a letter stands for the input, as in
 | `again (\| () -> look c)` with a cell `c`, also through a closure, a local, a field of a record or a recursive group | `ownership` at `again` |
 | `apply run (\| () -> look c)` | `ownership` at `apply` |
 | `lend run` or `lend (\| g -> run g)`, where `lend : ((() -> u32) -> u32 / async) -> u32 / async` | `unsupported sync` at `lend` |
-| `run` in a field of a record with such a type, as a result, an element or an arm beside a function without the note, or behind `let f : (() -> u32) -> u32 / async := run;` | `unsupported sync`. Without the written type `let f := run;` is accepted |
+| `run` in a field of a record with such a type, as a result, an element or an arm beside a function without the note, or behind a local `let f : (() -> u32) -> u32 / async := run;` | `unsupported sync`. Without the written type `let f := run;` is accepted |
 | `again : act -> u32 / async`, which spawns a function in a payload of the sum `act` | `unsupported sync` in `again` |
 | A future that a call gives, as `spawn (make (\| () -> look c))` | `ownership` at `spawn` |
 | `ptr.write p (\| () -> u32 2)`, since no type names the place behind `p` | `unsupported sync` |
@@ -308,8 +316,7 @@ no execution claim.
 
 A function whose result is a function or a future does not say what a hidden capture of it
 keeps, as `make : ref u32 -> () -> u32` with a raw pointer inside. Neither does one that
-lends a payload of a sum a place, or one that gives a function that stays to an input
-such as `store : (() -> u32) -> ()`, which may put it into a place of its caller.
+lends a payload of a sum a place.
 Handles inside captured containers and deeper payload ownership still keep
 native tasks local.
 [Local joins and races](../generate/turns.md#children-that-pause)
