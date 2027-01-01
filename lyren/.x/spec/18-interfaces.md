@@ -63,6 +63,31 @@ keeps its [older rules](../../build/packages.md#builds-without-imports) for now.
 The general binding rules above describe the language target. See the [semantic cases](../tests/interfaces.jsonl)
 and [executable fixtures](../../../tests/compiler/visibility/README.md).
 
+### Types without their constructors
+
+The signature `: type` in front of a nominal type publishes its name alone. Its
+constructors belong to the defining module, whatever scope the name has:
+
+```lyren
+let env.core.(num.(u32), universe.(type))
+
+let {pub} token : type := new u32
+
+let {pub} issue : u32 -> token :=
+  | n -> token (n + 1)
+
+let {pub} shown : token -> u32 :=
+  | (token n) -> n
+```
+
+Another module can hold a `token`, pass it on and give it back. `token 4` and the
+pattern `(token n)` are scope errors there, at the word, and so is the import of a
+constructor of a sum that is written this way. A level may be given, as in `: type 0`.
+What the type is made of stays out of the interface, so a change of it is no change for
+clients, except for what it does to copying, `send`, `sync` and the
+[layout](24-layout.md), which the interface names. A binding without the signature
+publishes the constructors with the name. No other word or scope is needed for it.
+
 ## GPU loop opt-in
 
 A full-dialect program opts in with an ordinary binding, for example

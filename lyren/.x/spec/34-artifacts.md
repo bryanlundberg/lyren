@@ -192,7 +192,8 @@ an evicted product.
 ## Evolution
 
 During pre-alpha replace superseded profiles directly and invalidate
-incompatible caches. Once stable, pin the edition in each package. Accept
+incompatible caches. With [one edition](32-toolchain.md#packages-and-editions) there
+is nothing to pin. Once there are two, pin the edition in each package. Accept
 an earlier supported edition at a checked interface boundary. Publish
 the supported set in the toolchain manifest. Removing a supported reader
 or changing source meaning requires an explicit major transition and a

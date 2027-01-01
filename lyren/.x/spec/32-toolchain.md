@@ -145,6 +145,12 @@ Compare zero-cost abstractions against hand-written code with equivalent checks 
 
 Manifest requirements name direct dependencies and ranges. Lock exact versions, origins, content identities, features, targets and build dependencies. Resolve again only on explicit update. Frozen builds fail on missing or mismatched inputs. Distinguish logical package origin from content hash. Edits preserve nominal identity, separate dependency versions retain distinct identities and public crossings need explicit conversion.
 
+There is one edition today, so a manifest, a lock and an artifact name none, and a field
+for it is an error. The rules of this section begin with the first incompatible change
+after a stable release, which is what makes a second edition. Then every manifest says
+which one it has, and one without a word has the first. During pre-alpha a change of the
+language [replaces the old form](../../../.github/CONTRIBUTING.md#breaking-changes-during-pre-alpha).
+
 Select an edition per package. Support earlier source editions across dependency boundaries through explicit public contracts. Keep experiments named and off by default. Migrations operate on resolved bindings, reparse under the new edition and compare types, dictionaries, evaluation order, effects and proof assumptions. Do not auto-apply changes with uncertain meaning. Keep the original usable until migration succeeds. Address soundness defects promptly with a reproducer, affected versions and migration notes.
 
 Compare from the old client's viewpoint. A stack bound tightened from 128 to 64 bytes is compatible. The reverse weakens the guarantee. Added effects, new closed alternatives or changed reduction breaking `refl` can be major changes. Review additions affecting instance resolution. Classify external layout changes separately as ABI breaks. Recheck old clients, including prior proof search budgets. Diagnostic wording is deliberately unfrozen.
