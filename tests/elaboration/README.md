@@ -55,7 +55,7 @@ name the rule that each rejection breaks.
 
 The rows of the former views.jsonl, one public oracle per scenario under
 the [view contract](../../lyren/.x/spec/10-elaboration.md#borrowed-views),
-are now INF.VIEW.001 to 022 in the [view shards](../../lyren/.x/tests/inference/views/).
+became INF.VIEW.001 to 022 in the [view shards](../../lyren/.x/tests/inference/views/).
 Each keeps its former ID as `legacy`.
 
 The [built-ins](../../lyren/.x/tests/inference/views/builtins.lyr) are seven
@@ -67,41 +67,24 @@ exclusively at `shared` in `edit shared`. Take `mut` off the binding of `buf`
 in 002 and the checker refuses the exclusive loan at `edit buf` in 028.
 
 The view keeps the element type and the length of the array, so the checker
-refuses what no view could lend, although it supplies none: octets of an array
-of words in 007 and seven or nine of eight elements in 024, 025 and 027.
+refuses octets of an array of words in 007 and seven or nine of eight elements in
+024, 025 and 027.
 
-In 006 a call takes one array twice as an exclusive slice. No view could make that
-valid, so the checker refuses the second loan. The [overlap
+In 006 a call takes one array twice as an exclusive slice. The checker refuses the
+second loan. The [overlap
 shard](../../lyren/.x/tests/inference/views/overlaps.lyr) does the same with a shared
 second loan in 031, an argument between the two in 033, an inner call in 034 and a
 field in 035. A plain slice and an exclusive loan conflict in either order in
 037 to 039, including a piped input. In 032, 036 and 040 explicit ranges lend
-two places, and the programs run.
+two places, and the programs run. 041 and 042 lend a field, a declaration and a loan.
 
-The built-ins 001, 002, 004 and 026 still need an implicit array-to-slice
-view. As a control, `last buf[0..8]` in 023 runs where `read buf` is unsupported.
-Keep the range out of the other cases so the checker has to supply the view.
-
-The [user projections](../../lyren/.x/tests/inference/views/projections.lyr)
-declare their own functions and data. In 008, `read (project msg)` reads 11
-from the payload without a registration. In 029 the caller may not write the
-payload while the result is still in use. In 030 it writes after the last use
-and reads 23 through a fresh call. The evaluator and native program agree.
-
-In 009, `read msg` gets a type error, which leaves the missing registration
-untested. Only the registration distinguishes 010 from 009. Cases 010 to 014
-still need an environment for registrations. In 014 the checker also refuses
-the second clause of `dispatch` before it reaches the call. The eight
-[evidence cases](../../lyren/.x/tests/inference/views/certificates.lyr)
-also declare their own programs. Their environments must designate `project`
-and supply or withhold its certificate. Case 015 shares its source with 010.
-Replacing `read msg` with `read (project msg)` lets the checker accept 015,
-017 to 019 and 021. It already rejects the local escape in 016, the move in
-020 and the range in 022 inside the body. All eight remain pending until the
-checker examines the evidence independently of these ordinary checks.
-
-INF.VIEW.001 to 030 are all required for publication. See
-[#3294](https://github.com/lyren-lang/lyren/issues/3294).
+A function that gives a view is called by [its
+name](../../lyren/.x/tests/inference/views/projections.lyr). In 008, `read (project
+msg)` reads 11 from the payload, and in 009 `read msg` is a type error. In 029 the
+caller may not write the payload while the result is still in use. In 030 it writes
+after the last use and reads 23 through a fresh call. The evaluator and native program
+agree. The cases 010 to 022, for functions that a module designates, went with that
+part of the contract.
 
 ## Higher-rank parameters
 

@@ -16,7 +16,8 @@ let env.s0.mem.(alloc, bytes, size)
 let reading_bytes := reading_size
 
 // The current future or clause value, a proposed field and its call, then the count and
-// pairs of field resolutions survive clear_reading. Bound the rereadings.
+// pairs of the resolutions of fields and views survive clear_reading. Bound the
+// rereadings.
 let field_future : u32 := reading_bytes + 4
 
 let field_proposal : u32 := field_future + 4
@@ -26,8 +27,10 @@ let captured_field_count := field_proposal + 8
 let captured_field_rows  := captured_field_count + 4
 
 // A check that runs out of binding rows while its caller still holds some
-// can try again after the caller has left. This word follows the 16 captures.
-let hidden_bindings := captured_field_rows + 16 * 8
+// can try again after the caller has left. This word follows those rows.
+let hidden_bindings := captured_field_rows + 256 * 8
+
+let captured_most   := 256
 
 // Each reading resets the count at byte 68. It writes all three words
 // of each new resolution before any reader can use the row.
@@ -92,7 +95,8 @@ let try_field_capture : bytes -> bytes -> u32 -> bool :=
       | _ when opposite (verdict e = verdict_unsupported)       -> false
       | _ when opposite (verdict_detail e = missing_expression) -> false
       | _ when opposite (verdict_offset e = node_start b field) -> false
-      | _ when count = elaborate_nesting_limit -> false
+      | _ when count = captured_most -> false
+      | _ when fields_taken e count 0 = elaborate_nesting_limit           -> false
       | _ when syntax_height_limit < node_height b root + (count + 1) * 4 -> false
       | _ when bind_capture_field b field call -> (
         let row := captured_field_rows + count * 8;
@@ -103,6 +107,56 @@ let try_field_capture : bytes -> bytes -> u32 -> bool :=
       )
       | _                                      -> false
   )
+
+let fields_taken : bytes -> u32 -> u32 -> u32 :=
+  | e left found -> match left with
+    | 0 -> found
+    | _ -> (
+      let word := load_word e (captured_field_rows + left * 8 - 4);
+      match word % 4 with
+        | 2 -> fields_taken e (left - 1) (found + 1)
+        | _ -> fields_taken e (left - 1) found
+    )
+
+// Lend an array as a slice of its length where one is expected, chapter 10. The place
+// reads as xs[0..n] from here on, as if that were written, in every later stage too.
+let view_array : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e place target -> (
+    let length := viewed_length b e place target;
+    let count  := load_word e captured_field_count;
+    match true with
+      | _ when length = 0            -> 0
+      | _ when count = captured_most -> 0
+      | _ when opposite (bind_range b place (length - 1)) -> 0
+      | _ -> (
+        let row := captured_field_rows + count * 8;
+        let _   := store_word e row place;
+        let _   := store_word e (row + 4) (length * 4 - 1);
+        store_word e captured_field_count (count + 1)
+      )
+  )
+
+// One more than the length of the array that a place names, if the target is a slice or
+// a loan of one, and else zero.
+let viewed_length : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e place target -> match true with
+    | _ when opposite (type_kind e (lent_type e target) = type_slice) -> 0
+    | _ when opposite (is_place_kind (node_kind b place))             -> 0
+    | _ when selects_range b place -> 0
+    | _ -> (
+      let named := match selected_type b e place with
+        | 0  -> match declared_operand b e place with
+          | 0     -> 0
+          | found -> declaration_type e (found - 1)
+        | ty -> ty;
+      let array := match named with
+        | 0  -> 0
+        | ty -> lent_type e (resolve e ty);
+      match true with
+        | _ when array = 0 -> 0
+        | _ when type_kind e array = type_array -> stated_extent e array
+        | _                                     -> 0
+    )
 
 let clear_reading : bytes -> bytes -> u32 :=
   | b e -> (

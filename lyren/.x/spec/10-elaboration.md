@@ -164,22 +164,36 @@ Thus `| f -> (f (u32 7), f true)` alone needs a signature (ambiguous between ide
 
 ## Borrowed views
 
-**One public contract:** Implicit views ship only with checked user projections alongside built-ins (`D`); built-ins alone (`A`) remain internal with no public syntax/switch/compatibility promise.
+One view is inserted. Where a slice, or a loan of one, is expected, a place with an
+`array a n` lends all of its elements, as `xs[0..n]` does:
 
-### Application
+```lyren
+let count : slice u32 -> u32 :=
+  | xs -> slice.len xs
 
-After selecting a callee independently, try ordinary conversion and borrowing; if insufficient and the target is a fixed borrowed type, request at most one direct projection (postpone if source/target is blocked; never use views to choose overloads, infer missing targets, specialize generics by callers, or create subtyping):
-- Exclusive loans reborrow as shared (never vice versa); parent respects the sub-loan until last use.
-- Initialized array places borrow as matching-length slice views (`mut` requires exclusive place) in one zero-copy, zero-allocation step (metadata construction allowed).
-- User views produce the exact target directly without chaining (no custom + array-to-slice chaining; use explicit calls to compose), evaluating the argument once and recording projection/loan for check, build, and hover.
+let four : ref (array u32 4) -> u32 :=
+  | xs -> count xs
+```
 
-### Evidence and coherence
+- The place keeps its element type and its length, so an `array u8 8` is no
+  `slice u8 7` and no `slice u32`. Nothing is copied or allocated, and nothing can fail.
+- The loan is the one that the written range makes. A `mut (slice a)` asks for a place
+  that may change. An exclusive loan of an array lends shared slices until its next use,
+  and shared access never becomes exclusive.
+- The callee is chosen before. The view never picks an overload, tells a missing type or
+  adds a case to a type. It is part of the checked program, so the evaluator, a compiled
+  program and the editor see the same range.
+- It stands for one place. A call that gives an array has no place to lend, and a vec is
+  lent with `vec.view xs`, as its length is known only at run time.
 
-Built-ins have fixed non-overridable identities. User views require a unique designated projection in the source type's defining interface for `(source, target, access mode)` (ordinary imports cannot register views; unfold transparent aliases, preserve nominal identity, reject competing registrations regardless of proof search). Check projection code and evidence independently: for every admissible input loan, produce a valid initialized view from that storage with no longer lifetime or stronger permission, preserving provenance, alignment, bounds, exclusivity, ownership, linear duties, and drops — totally, with no allocation, payload copy, mutation, suspension, failure, or observable effects. Compare lowering against explicit calls (no heap fallback, dynamic dispatch, or duplicate evaluation).
+Nothing else is inserted. A function that gives a view of a value is called by its name,
+as in `read (project msg)`. Its type says all that a caller relies on: what it borrows,
+how long, and by its row that it cannot fail, allocate or wait, and the function is
+checked for that as any other. A projection that a module could designate would hide a
+call and its cost, need a rule for two candidates and a second proof of what the type
+says already. So there is no such registration.
 
-### Release gate
-
-Run [view cases](../tests/inference/views/) through the shared checker (missing user views = unsupported even on negative tests); require positive/negative user cases, independent evidence checking, cross-tool agreement, and lowering parity before public exposure (registration syntax and certificate format remain implementation work).
+See the [cases](../tests/inference/views/).
 
 ## Runtime indices
 

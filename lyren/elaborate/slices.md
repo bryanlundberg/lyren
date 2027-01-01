@@ -208,22 +208,14 @@ Each of these is unsupported.
 
 - An index or a range that nothing proves where no row tells whether it may
   [fail](effects.md#checks) and a proof could still follow.
-- An array, or a loan of one, where a slice of the same elements is expected, since
-  [chapter 10](../.x/spec/10-elaboration.md#borrowed-views) withholds that view
-  until user views exist. The view would keep the element type and the length, so
-  another element type, a `slice u8 7` for an `array u8 8` and shared access where a
-  `mut (slice t)` belongs are type errors already. For an exclusive view the
-  checker asks whether the place can change, just as for an explicit range.
-  It refuses a fixed array in [INF.VIEW.028](../.x/tests/inference/views/builtins.lyr)
-  and leaves the same call on a mutable array in 002 unsupported. A length
-  that is still an input leaves the question open. An array that an input of type
-  `ref (slice t)` or `mut (slice t)` needs as a slice is lent to its call all the same.
-  A plain `slice t` input given a local array also holds it for reading. In
-  [037 to 039](../.x/tests/inference/views/overlaps.lyr) an exclusive loan conflicts
-  with that read in either order, including when the pipeline supplies the last input.
-  [views.lyr](views.lyr) reports the missing view once the loans of the call have met.
-  For a plain slice of a field, the checker still reports it at once. The end of an
-  inner call also reports it, so an overlap that only shows later stays unsupported.
+- An array whose length is an input, or one that a call gives, where a slice is
+  expected. Any other place with an array reads as `xs[0..n]` there, by
+  [chapter 10](../.x/spec/10-elaboration.md#borrowed-views). [callees.lyr](callees.lyr)
+  rewrites the node once the expected type is known and keeps its length, so the range
+  passes the rules for a written one. Each later filter builds the same nodes, see
+  [field_captures.lyr](field_captures.lyr). A reading keeps at most 256 such places and
+  captured fields. [Overlaps](../.x/tests/inference/views/overlaps.lyr) has the loans of
+  one call that conflict.
 - A slice where a result states a `ref` of one.
 - A range of an array in an element of a vec, of one behind a loan in a field, of one
   in a packed record, of a text or of an array without a name,

@@ -27,7 +27,8 @@ resolutions and a pair for each. The [image limit](tree.lyr) is 1,024
 pairs in total. The checker keeps three words per row until it has selected
 a name or lifetime end. Only the two node words travel to the readers.
 First come [fields captured by futures and closures](owned_paths.md#fields-in-futures-and-closures),
-each selection and its future call plus two. Replay these in order before reading
+each selection and its future call plus two, and [arrays lent as
+slices](slices.md#what-is-missing), each place and four times its length plus three. Replay these in order before reading
 marks or moves. Request `K` of the evaluator already includes the bindings.
 A `default` call names its node and the nominal declaration whose unit entry it runs.
 A [dictionary place](dictionaries.md) names its node and the name chosen for it.

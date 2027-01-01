@@ -5,12 +5,16 @@
 // same six nodes in every reader so all later marks still address their nodes. A clause
 // value takes the field in the same way: (let t := p.x; | () -> ... t ...). Every other
 // p.x in the body has the letters of that name and reads it, too.
+//
+// A resolution (place, 4 * length + 3) lends a whole array as a slice: xs becomes
+// xs[0..length]. The bounds have no text, so their digits stand behind them, see
+// unwritten_number.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, put, size)
 
-// Field resolutions precede all other rows.
+// The resolutions of fields and of views precede all other rows.
 let bind_capture_fields : bytes -> bytes -> u32 -> u32 :=
   | b table i -> match i < size table with
     | false -> 0
@@ -20,7 +24,74 @@ let bind_capture_fields : bytes -> bytes -> u32 -> u32 :=
         | 2 -> match bind_capture_field b (load_word table i) (word - 2) with
           | true  -> bind_capture_fields b table (i + 8)
           | false -> write 256
+        | 3 -> match bind_range b (load_word table i) (word / 4) with
+          | true  -> bind_capture_fields b table (i + 8)
+          | false -> write 256
         | _ -> 0
+    )
+
+let view_bytes := 140
+
+let bind_range : bytes -> u32 -> u32 -> bool :=
+  | b place length -> match true with
+    | _ when opposite (image_place b place)               -> false
+    | _ when opposite (is_place_kind (node_kind b place)) -> false
+    // The tree from request K has the view already.
+    | _ when has_view b place -> true
+    | _ when syntax_node_end < load_word b 20 + view_bytes -> false
+    | _ -> (
+      let value  := load_word b 20;
+      let bounds := value + 20;
+      let range  := bounds + 20;
+      let from   := range + 20;
+      let to     := from + 40;
+      let at     := node_start b place;
+      let stop   := node_end   b place;
+      let next   := next_sibling b place;
+      let high   := load_word b place / 65536 % 256;
+      let _      := store_word b 20 (value + view_bytes);
+      let _ := capture_node b value (load_word b place) at stop (first_child b place)
+        bounds;
+      let _ := capture_node b bounds (tree_array + 91 * 256 + 196608) at stop range 0;
+      let _ := capture_node b range  (tree_infix + 23 * 256 + 131072) at stop from  0;
+      let _ := unwritten_bound b from at 0 to;
+      let _ := unwritten_bound b to at length 0;
+      let _ := match high < 3 with
+        | true -> capture_node b place (tree_index + 91 * 256 + 262144) at stop value next
+        | false -> capture_node b place (tree_index + 91 * 256 + high * 65536 + 65536)
+          at stop value next;
+      true
+    )
+
+let is_place_kind : u32 -> bool :=
+  | kind -> match true with
+    | _ when kind = tree_name   -> true
+    | _ when kind = tree_select -> true
+    | _                         -> kind = tree_index
+
+// A number has the bits of its value in its highest byte.
+let unwritten_bound : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b node at value next -> (
+    let bits := bits_in value 0;
+    let _ := capture_node b node (tree_number + 65536 + bits * 16777216) at at 0 next;
+    capture_node b (node + 20) 0 value 0 0 0
+  )
+
+let bits_in : u32 -> u32 -> u32 :=
+  | value count -> match value with
+    | 0 -> count
+    | _ -> bits_in (value / 2) (count + 1)
+
+let has_view : bytes -> u32 -> bool :=
+  | b place -> match node_kind b place = tree_index with
+    | false -> false
+    | true  -> (
+      let list  := next_sibling b (first_child b place);
+      let range := first_child b list;
+      match true with
+        | _ when range = 0 -> false
+        | _ when opposite (node_with b range tree_infix 23) -> false
+        | _ -> is_unwritten b (first_child b range)
     )
 
 let bind_capture_field : bytes -> u32 -> u32 -> bool :=
