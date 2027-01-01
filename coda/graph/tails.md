@@ -179,6 +179,29 @@ a function turns, so the pass takes t as 8. If a call makes fewer turns, it
 loses at most 2 * m + 1 steps. The engine confirms these counts in
 [steps.txt](../../tests/compiler/coda/graph/steps.txt).
 
+### A second try
+
+Where the target is a processor, `jumps` makes a loop of every other tail call of a
+function to itself. One stays: a function that stores something and returns, or does long
+work and starts again with the same inputs. It makes room first and then tries again, as
+
+```lyren
+let add : mut stack -> u32 -> () / alloc, state, diverge :=
+  | s x -> (
+    let n := s.size;
+    match true with
+      | _ when n < vec.len s.cells -> (s.cells[n] := x; s.size := n + 1;)
+      | _                          -> (more s.cells; add s x)
+  )
+```
+
+A loop would keep `x` across the long work in each run, and the short way would save
+registers for it. As a tail call the short way needs no frame. A call and an inner loop are
+long work, and no way may lead to the second try without one. The store in the block that
+returns tells such a function from a loop over a state in memory, which only ends there.
+See [second_try.coda](../../tests/compiler/coda/graph/modules/second_try.coda) and its
+[result](../../tests/compiler/coda/graph/modules/second_try_apart.coda).
+
 ## Values beside a rare call
 
 The [lowerer](../machine/README.md#where-values-live) gives a value one spot for its
@@ -209,6 +232,11 @@ values decides about speed only:
   in no block that a run can reach around that one in the same turn.
 - There are more words than registers for them. A float or a vector always goes, as a call
   leaves no register for one alone.
+
+A function that calls itself, also at its end, is looked at as a whole too. Its quiet way
+leads from its start to a return without a call, and there each word that an arm keeps
+over a call gets a name, however few they are. Then the way without a call has no value in
+a saved register or a slot, and [the frame](../machine/framing.lyr) opens behind it.
 
 A function gets at most 16 such blocks and 1,023 new inputs, and the search may look at 32
 times as many blocks as the function has. In

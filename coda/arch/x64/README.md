@@ -280,11 +280,11 @@ Where a block transfers multiple stream bytes with only pure compute between the
 
 [rooms.lyr](rooms.lyr) defers updating `r14` for `enter`/`leave` until calls, `room` reads, or returns (assuming balanced functions, as in C0; otherwise updated eagerly). Leaf functions never touch `r14`; `enter` checks bounds only if a higher bound wasn't already checked on the path, merging subtraction when a call or `room` follows.
 
-For recursive functions without spill slots, [framing.lyr](../../machine/framing.lyr)
-can delay register saves until a block needs them. A path that returns
-before that point skips both the pushes and the pops. An edge that fills
-a saved register already needs the frame at its source. If an opening
-block could also be reached with the frame already open, the saves stay
+For functions that call themselves, also at their end, [framing.lyr](../../machine/framing.lyr)
+can delay the frame until a block needs it. A path that returns
+before that point skips the pushes, the pops and the slots. An edge that fills
+a saved register or a slot of an opening block opens the frame before its moves. If an opening
+block could also be reached with the frame already open, the frame stays
 at entry. This changes neither the maximum frame size nor the checks on
 the program's logical stack. The [framing cases](../../../tests/compiler/coda/graph/modules/framing.coda)
 exercise both kinds of path.
