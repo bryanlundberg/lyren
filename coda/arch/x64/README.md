@@ -262,6 +262,7 @@ instructions in place of 55, with one `bt` in front and one `setb` behind.
 
 Accesses fold literal offsets `D` into addressing (`load8 (add p D)`) via [distances.lyr](distances.lyr) when `p + D < 2^32` (preventing `i32` wraparound):
 - Proven by a dominating `check`/`switch` (`p < L` with `L + D ≤ 2^32`), a prior access at `p` (so `p < mem_size`, covering subsequent record fields), a [last-address guard](../../machine/spans.lyr), or value bounds (byte `≤ 255`, halfword `≤ 65,535`, unsigned div/rem, masks, right shifts, non-wrapping sums/products, or [uppers.lyr](../../machine/uppers.lyr) loop-aware bounds; see [rounds.coda](../../../tests/compiler/coda/graph/modules/rounds.coda)).
+- A sum of a base and an index folds as `[base + index + D]` under the same proof for both. A base from the memory has no bound, unless the producer masks it: [masked_base.coda](../../../tests/compiler/coda/graph/modules/masked_base.coda) has one loop with `base & 0x7fffffff`, and two whose sums wrap and keep the `lea`.
 - [zeros.lyr](zeros.lyr) allows wide-sum operands to already be 32-bit words. Dead sums are omitted; if a sum's only extra user is an eliminated [access-covered check](#checks-that-an-access-makes), distances re-run without it.
 
 ### Checks that an access makes

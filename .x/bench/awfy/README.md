@@ -204,6 +204,16 @@ ran, as medians of 15 runs in turn. The other eight programs have the same code 
 On x86-64 `list` takes 290.2 instead of 364.4 million instructions with both, as QEMU
 counts them with `-icount shift=0`. Nothing was timed there.
 
+### Strikes of the sieve on 1 January 2027
+
+The inner loop of `sieve` had `lea r8d, [rdi + rsi]` in front of each store on x86-64, since
+the address of the flags comes from the memory and the sum could wrap. A slice of a vec has
+that address [without its sign](../../../lyren/coda/arrays.lyr) now, which changes nothing in
+a program of less than 2 GiB. So the store is `mov byte ptr [rdi + rsi + 0x60041000], 0`. That
+takes 281.7 instead of 329.9 million instructions, as QEMU counts them, and `bounce` takes
+264.9 as before. An aarch64 access has no such address, so `sieve`, `bounce` and `json` take
+as many instructions there as before, within 0.4 %. Nothing was timed on x86-64.
+
 ## Where they differ
 
 The structure of a program and the order of its arithmetic are those of the original. Lyren
