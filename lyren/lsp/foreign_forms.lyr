@@ -1,0 +1,307 @@
+// Forms of other languages that the parser cannot take: a loop with for, an assignment as
+// n += 1, and inputs in front of :=. Each gets one message with the form to write. The
+// parser recovers inside such a form and finds more errors there, which say nothing, so
+// none of them has a message of its own.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Report a missing or an unexpected token that belongs to such a form, and return
+// whether it does.
+let report_foreign : bytes -> bytes -> u32 -> bool :=
+  | out b node -> (
+    let at   := node_start b node;
+    let loop := loop_around b at at 4096;
+    match true with
+      | _ when at < load_word out editor_told -> true
+      | _ when 0 < loop -> report_loop out b (loop - 1)
+      | _ when opposite (node_kind b node = 5) -> false
+      | _ -> match node_detail b node with
+        | 4 when assigns b at -> report_assignment out b (operator_start b at) at
+        | 9 -> report_inputs out b at
+        | _ -> false
+  )
+
+let report_loop : bytes -> bytes -> u32 -> bool :=
+  | out b start -> (
+    let _ := item_start out b 14 start (start + 3);
+    let _ := put_text out no_for_advice 2;
+    let _ := item_end out;
+    loop_end b start 0 |> tell_until out
+  )
+
+let tell_until : bytes -> u32 -> bool :=
+  | out end -> (
+    let _ := store_word out editor_told end;
+    true
+  )
+
+// One more than the place of a for whose loop reaches the offset at, or zero. A blank
+// line ends the search.
+let loop_around : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at i left -> match left with
+    | 0            -> 0
+    | _ when i = 0 -> loop_from b at 0
+    | _ -> match loop_from b at i with
+      | 0 when source_byte b i + source_byte b (i - 1) = 20 -> 0
+      | 0    -> loop_around b at (i - 1) (left - 1)
+      | loop -> loop
+
+let loop_from : bytes -> u32 -> u32 -> u32 :=
+  | b at i -> match true with
+    | _ when opposite (spells_at b i "for " 0) -> 0
+    | _ when opposite (starts_step b i)        -> 0
+    | _ -> (
+      let name := behind_spaces b (i + 4);
+      let stop := match source_byte b name with
+        | 40 -> behind_group b name
+        | _  -> lex_name_end b name;
+      let word := behind_spaces b stop;
+      match true with
+        | _ when stop = name -> 0
+        | _ when opposite (spells_at b word "in" 0) -> 0
+        | _ when 0 < lex_name_end b word - word - 2 -> 0
+        | _ when at < loop_end b i 0                -> i + 1
+        | _                                         -> 0
+    )
+
+// Whether a step can start here: first on its line or behind (, {, ;, -> or :=.
+let starts_step : bytes -> u32 -> bool :=
+  | b i -> match i with
+    | 0 -> true
+    | _ -> match source_byte b (i - 1) with
+      | 32  -> starts_step b (i - 1)
+      | 10  -> true
+      | 40  -> true
+      | 59  -> true
+      | 61  -> true
+      | 62  -> true
+      | 123 -> true
+      | _   -> false
+
+let behind_spaces : bytes -> u32 -> u32 :=
+  | b i -> match source_byte b i with
+    | 32 -> behind_spaces b (i + 1)
+    | _  -> i
+
+// The place behind the next ) on this line, or i itself.
+let behind_group : bytes -> u32 -> u32 :=
+  | b i -> match find_close b i with
+    | 0   -> i
+    | end -> end
+
+let find_close : bytes -> u32 -> u32 :=
+  | b i -> match source_byte b i with
+    | 0  -> 0
+    | 10 -> 0
+    | 41 -> i + 1
+    | _  -> find_close b (i + 1)
+
+// A loop ends with its first ; outside of brackets, at a blank line, or in front of a
+// bracket that closes what stands around it. A } ends no step here.
+let loop_end : bytes -> u32 -> u32 -> u32 :=
+  | b i depth -> match source_byte b i with
+    | 0 -> i
+    | 10 when depth = 0 -> match source_byte b (i + 1) with
+      | 10 -> i
+      | _  -> loop_end b (i + 1) depth
+    | 34                -> loop_end b (behind_text b (i + 1)) depth
+    | 59 when depth = 0 -> i + 1
+    | 40                -> loop_end b (i + 1) (depth + 1)
+    | 91                -> loop_end b (i + 1) (depth + 1)
+    | 123               -> loop_end b (i + 1) (depth + 1)
+    | 41                -> close_loop b i depth
+    | 93                -> close_loop b i depth
+    | 125               -> close_loop b i depth
+    | _                 -> loop_end b (i + 1) depth
+
+let close_loop : bytes -> u32 -> u32 -> u32 :=
+  | b i depth -> match depth with
+    | 0 -> i
+    | _ -> loop_end b (i + 1) (depth - 1)
+
+// The place behind the quote that ends a string on this line.
+let behind_text : bytes -> u32 -> u32 :=
+  | b i -> match source_byte b i with
+    | 0  -> i
+    | 10 -> i
+    | 34 -> i + 1
+    | 92 -> match source_byte b (i + 1) with
+      | 10 -> i + 1
+      | _  -> behind_text b (i + 2)
+    | _  -> behind_text b (i + 1)
+
+// Whether a = stands right behind an operator, as in n += 1. Comparisons end in = too.
+let assigns : bytes -> u32 -> bool :=
+  | b at -> match source_byte b at with
+    | 61 -> (
+      let start := operator_start b at;
+      match at - start with
+        | 0 -> false
+        | 1 -> match source_byte b start with
+          | 60 -> false
+          | 62 -> false
+          | _  -> true
+        | _ -> true
+    )
+    | _  -> false
+
+let operator_start : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 0 -> 0
+    | _ -> match source_byte b (i - 1) with
+      | 37  -> operator_start b (i - 1)
+      | 38  -> operator_start b (i - 1)
+      | 42  -> operator_start b (i - 1)
+      | 43  -> operator_start b (i - 1)
+      | 45  -> operator_start b (i - 1)
+      | 47  -> operator_start b (i - 1)
+      | 60  -> operator_start b (i - 1)
+      | 62  -> operator_start b (i - 1)
+      | 94  -> operator_start b (i - 1)
+      | 124 -> operator_start b (i - 1)
+      | _   -> i
+
+// Lyren has no +=. Write n := n + 1. A value of several words gets parentheses.
+let report_assignment : bytes -> bytes -> u32 -> u32 -> bool :=
+  | out b start at -> (
+    let stop  := trim_spaces b start;
+    let name  := place_start b stop;
+    let value := behind_spaces b (at + 1);
+    let end   := value_end b value 0;
+    let _     := item_start out b 4 start (at + 1);
+    let _     := put_text out "Lyren has no " 0;
+    let _     := put_source out b start (at + 1);
+    let plain := match name < stop with
+      | true  -> plain_words b value end
+      | false -> false;
+    let _ := match plain with
+      | false ->
+        put_text out ". Write := and the operation behind it, as in n := n + 1" 0
+      | true  -> (
+        let _ := put_text out ". Write " 0;
+        let _ := put_source out b name stop;
+        let _ := put_text out " := " 0;
+        let _ := put_source out b name stop;
+        let _ := put_byte out 32;
+        let _ := put_source out b start at;
+        let _ := put_byte out 32;
+        match has_space b value end with
+          | false -> put_source out b value end
+          | true  -> (
+            let _ := put_byte out 40;
+            let _ := put_source out b value end;
+            put_byte out 41
+          )
+      );
+    let _ := item_end out;
+    tell_until out (at + 1)
+  )
+
+let trim_spaces : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 0 -> 0
+    | _ -> match source_byte b (i - 1) with
+      | 32 -> trim_spaces b (i - 1)
+      | _  -> i
+
+// The start of a name with its fields, as state.count. A place with an index has none.
+let place_start : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 0 -> 0
+    | _ -> match source_byte b (i - 1) with
+      | 46 -> place_start b (i - 1)
+      | c when is_name_byte c -> place_start b (i - 1)
+      | 93 -> 4294967295
+      | _  -> i
+
+let is_name_byte : u32 -> bool :=
+  | c -> match true with
+    | _ when c - 97 < 26 -> true
+    | _ when c - 65 < 26 -> true
+    | _ when c - 48 < 10 -> true
+    | _                  -> c = 95
+
+let value_end : bytes -> u32 -> u32 -> u32 :=
+  | b i depth -> match source_byte b i with
+    | 0                 -> i
+    | 10                -> i
+    | 59 when depth = 0 -> i
+    | 41 when depth = 0 -> i
+    | 40                -> value_end b (i + 1) (depth + 1)
+    | 41                -> value_end b (i + 1) (depth - 1)
+    | _                 -> value_end b (i + 1) depth
+
+// A value that a message can show: up to 60 bytes without a quote or a backslash.
+let plain_words : bytes -> u32 -> u32 -> bool :=
+  | b i end -> match true with
+    | _ when end < i + 1  -> false
+    | _ when 60 < end - i -> false
+    | _                   -> no_quote b i end
+
+let no_quote : bytes -> u32 -> u32 -> bool :=
+  | b i end -> match i with
+    | _ when i = end -> true
+    | _ -> match source_byte b i with
+      | 34 -> false
+      | 92 -> false
+      | _  -> no_quote b (i + 1) end
+
+let has_space : bytes -> u32 -> u32 -> bool :=
+  | b i end -> match i with
+    | _ when i = end -> false
+    | _ -> match source_byte b i with
+      | 32 -> true
+      | _  -> has_space b (i + 1) end
+
+// let tree a := (…) and let add x y := … put the inputs in front of :=. Show the head with
+// them behind it.
+let report_inputs : bytes -> bytes -> u32 -> bool :=
+  | out b gap -> (
+    let at   := behind_spaces b gap;
+    let sign := head_sign b at 0;
+    let head := head_line b at |> behind_spaces b;
+    let stop := trim_spaces b gap;
+    match true with
+      // let rec f := … has words of its own, and so has a let without a name.
+      | _ when stop < head + 5                 -> false
+      | _ when spells_at b (stop - 4) " rec" 0 -> false
+      | _ when sign = 0 -> false
+      | _ when opposite (spells_at b head "let " 0) -> false
+      | _ when opposite (plain_words b head sign)   -> false
+      | _ -> (
+        let _ := item_start out b 9 at (trim_spaces b sign);
+        let _ := put_text out "Inputs stand behind :=. Write " 0;
+        let _ := put_source out b head stop;
+        let _ := put_text out " := | " 0;
+        let _ := put_source out b at (trim_spaces b sign);
+        let _ := put_text out " -> and the value" 0;
+        let _ := item_end out;
+        tell_until out (sign + 2)
+      )
+  )
+
+let head_line : bytes -> u32 -> u32 :=
+  | b i -> match i with
+    | 0 -> 0
+    | _ -> match source_byte b (i - 1) with
+      | 10 -> i
+      | _  -> head_line b (i - 1)
+
+// The := or the lone = behind the inputs on this line, or zero. Only names and groups of
+// typed inputs may stand in front of it, and the type of the result.
+let head_sign : bytes -> u32 -> u32 -> u32 :=
+  | b i depth -> match source_byte b i with
+    | 58 when source_byte b (i + 1) = 61 -> match depth with
+      | 0 -> i
+      | _ -> 0
+    | 61 when depth = 0 -> match source_byte b (i - 1) + source_byte b (i + 1) with
+      | 64 -> i
+      | _  -> 0
+    | 40                -> head_sign b (i + 1) (depth + 1)
+    | 41 when depth = 0 -> 0
+    | 41                -> head_sign b (i + 1) (depth - 1)
+    | 32                -> head_sign b (i + 1) depth
+    | 58                -> head_sign b (i + 1) depth
+    | c when is_name_byte c -> head_sign b (i + 1) depth
+    | _                     -> 0
