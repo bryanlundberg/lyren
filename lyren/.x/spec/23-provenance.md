@@ -3,9 +3,9 @@
 [22 · Memory model 1](22-memory.md) · [Contents](README.md) · [24 · Validity, layout and optimization 1](24-layout.md)
 
 **Next-dialect design.** An address identifies a numeric location in a
-target address space. A pointer also carries a relationship to a live
+target address space. A pointer with an origin also identifies an
 allocation or mapping, its permitted range and the permissions inherited
-from its origin. This information is semantic. No global lookup table,
+from that origin. This information is semantic. No global lookup table,
 extra pointer word or runtime tag is required by default.
 
 ## One derivation rule
@@ -63,6 +63,19 @@ address but cannot grant dereference authority even inside unsafe.
 Unchecked operations require an explicit unsafe boundary and a valid
 external justification. A failed static proof alone does not prove an
 access invalid. Keep known violations distinct from unproved obligations.
+
+A [raw foreign result](35-abi.md#raw-pointer-results) may carry an address
+alone. It can be observed or passed back under the peer's contract. All
+three checked derivations require an origin, even for displacement zero.
+A null pointer provides none. A nonnull pointer of declared extent zero
+names only its end marker. As for any [precondition](30-execution.md#operation-preconditions),
+reject a known violation and use `fail bounds` for a failed dynamic check.
+A transform passed to `map_address` still runs before the dynamic check.
+
+To recover a position returned as a number, keep the original loan live.
+For example, given `p := ptr.from_ref x` and a returned address `a`,
+`ptr.with_address p a` uses the bounds and permissions of `x`. Neither
+the number nor a raw pointer at that address can extend the loan.
 
 ## Pointer signatures
 

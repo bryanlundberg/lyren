@@ -52,6 +52,11 @@ let ly_scan : ptr u8 -> u64 -> u32 / unsafe := foreign (
 
 All header-only imports carry `unsafe` (even numeric-only ones). Never infer purity, non-retention, disjointness, NUL-termination, ownership, element count, callback lifetime or status protocol from names, `const`, `restrict` (an obligation, not evidence) or adjacent args; unknown conventions/layouts cannot be rescued by `unsafe`.
 
+A raw pointer result preserves C null. Header import leaves its
+[extent](35-abi.md#raw-pointer-results) absent. Only a checked binding
+can attach it, and header generation preserves that evidence in the
+manifest. Reimporting the header alone gives no bounds.
+
 **Checked adapters & round trips.** Richer bindings come solely from [native contracts](35-abi.md#native-signature-agreement) (one binding per symbol, checked against expanded prototypes, assumptions in trust report; changing units/origins/release/admission requires rechecking even if the object is unchanged). Emit peer imports for Lyren exports and provider declarations/wrappers for Lyren imports (no stubs, keep symbol spellings, require explicit local renames for collisions, assert every public record's size/alignment/field offsets). See [peer fixtures](../tests/interop/README.md), [header cases](../tests/abi/link/headers.lyr) and [status/view pairs](../tests/interop/status.md).
 
 | Peer | Consumer and provider rules |

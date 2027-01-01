@@ -124,6 +124,56 @@ that moves nothing though bytes are left is `stopped` with `closed`. A provider 
 reports more bytes than it was offered is `stopped` with `failed`, and the count of
 that step is not trusted.
 
+### Read-only file views
+
+`env.std.fs.map_read` lends a whole regular file to one callback.
+Its signature uses the [owner spelling](14-data.md#text-representations)
+of this profile.
+
+```lyren
+let map_read : ref str -> (
+  bytes -> a / e
+) -> result (option a) io_error / fs.read, unsafe, e
+```
+
+* Open once. Inspect and map that same object. Check the length against
+  target `index` and check page rounding without wrap. Lend only the
+  file's bytes, including arbitrary octets and no padding or terminator.
+  An empty regular file calls the callback once with an empty view
+  without mapping any pages.
+* On success call the callback exactly once. `ok (some x)` gives its
+  answer even when `x` is itself an error. `ok none` means the callback
+  never ran because the source is neither a regular file nor a directory,
+  or a nonempty file cannot be mapped on this target. A target without
+  file service follows [capability checks](#capability-checks).
+* On open or mapping error skip the callback and return `err`. Use
+  `directory` for a directory and `full` for an unrepresentable size
+  or exhausted address space. A denied mapping is `err denied`.
+  Never retry, copy the file or switch to a reader implicitly.
+  A caller can choose [streaming](#streams-of-a-program) on `ok none`.
+  That opens the path anew and may reach a different file.
+* `unsafe` requires the caller to ensure stable backing, length and bytes
+  from open through cleanup, including across other processes and writes
+  by the callback itself. A private mapping alone gives no such guarantee.
+  A write could invalidate an already checked UTF-8 view. Truncation
+  can cause a fatal access fault. Catching a signal cannot establish
+  stability. Use `fs.open` or `fs.read_into` for mutable or untrusted input.
+* The [callback loan](26-destruction.md#loans-of-results-callbacks-and-failures)
+  covers its dependent views and tasks. Nothing may keep it in a result,
+  failure, store or escaping closure. Finish dependent cleanup before
+  unmapping. Release each acquired resource once on every exit, including
+  cancellation. Preserve callback failures as failures.
+
+The operation asks no Lyren allocation provider. Account separately for
+mapped address space, resident pages and callback costs. A dynamic mapping
+still counts as a [reservation](#capability-checks). A backend must first
+secure an aligned range disjoint from live storage and guard pages, and
+restore any promised zero backing before reuse. Until it can, return
+`ok none` for nonempty files. For [#8625](https://github.com/lyren-lang/lyren/issues/8625)
+compare the same scan and output with only the input path changed.
+Include open, page faults and cleanup, with cold and warm data separately.
+See the [callback cases](../tests/effects/host/opened.lyr).
+
 ### Traversal and transfer
 
 Traversals consume each predecessor state once. A user-defined sink

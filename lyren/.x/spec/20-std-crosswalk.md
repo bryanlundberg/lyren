@@ -10,6 +10,10 @@ Select a name from the Lyren path using ordinary projection. Strip the markers f
 
 See the [library profile](19-services.md) for design status and capability rules. The versioned random operations there supersede experimental markers for those operations only.
 
+For `simd::ToBytes`, use the [lane operations](35-abi.md#byte-order-of-lanes)
+of `env.core.simd`. The inventory preserves the Rust member names for
+comparison. Lyren spells the byte order explicitly in each direction.
+
 | Rust declaration | Lyren path or constraint | Members | Design |
 | --- | --- | --- | --- |
 | [`alloc::Allocator`](https://doc.rust-lang.org/1.100.1/std/alloc/trait.Allocator.html) | `std.alloc.allocator` | `*allocate` `*!deallocate` `allocate_zeroed` `!grow` `!grow_zeroed` `!shrink` | provided |

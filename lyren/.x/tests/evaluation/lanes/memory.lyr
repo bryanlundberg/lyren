@@ -361,3 +361,230 @@ let block_of_bytes := (
   check := (status := pass, checker := next, verdict := accept),
   execute := (status := pass, value := "(3, 3, 9, 9)"),
 )
+
+// Chapter 35, Byte order of lanes. A load at an odd offset and scalar
+// arithmetic give the four answers independently of the conversions.
+let groups_by_hand := (
+  id := "RUN.LANE.089",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs : array u8 6 := [99, 1, 2, 3, 4, 77];
+        let v := simd.load xs[1..5];
+        let a := u16 (simd.lane 0 v);
+        let b := u16 (simd.lane 1 v);
+        let c := u16 (simd.lane 2 v);
+        let d := u16 (simd.lane 3 v);
+        (a + 256 * b, c + 256 * d, a * 256 + b, c * 256 + d)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(513, 1027, 258, 772)"),
+)
+
+let byte_orders := (
+  id := "RUN.LANE.090",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs : array u8 6 := [99, 1, 2, 3, 4, 77];
+        let octets := simd.load xs[1..5];
+        let le : simd u16 2 := simd.of_bytes_le octets;
+        let be : simd u16 2 := simd.of_bytes_be octets;
+        (le, be, simd.bytes_be le, simd.bytes_le be)
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    value := "([513, 1027], [258, 772], [2, 1, 4, 3], [2, 1, 4, 3])",
+    native := pending,
+  ),
+)
+
+// Lane order stays fixed, including signed lanes one byte wide.
+let byte_signs := (
+  id := "RUN.LANE.091",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs     := [u8 128, 127, 255];
+        let octets := simd.load xs[0..3];
+        let le : simd i8 3 := simd.of_bytes_le octets;
+        let be : simd i8 3 := simd.of_bytes_be octets;
+        (le, be, simd.bytes_le le, simd.bytes_be be)
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    value := "([-128, 127, -1], [-128, 127, -1], [128, 127, 255], [128, 127, 255])",
+    native := pending,
+  ),
+)
+
+// The expected result of words fixes the lane type through a local name.
+// Copying back in the other order reverses each group, never the groups.
+let eight_words := (
+  id := "RUN.LANE.092",
+  source := raw """
+    let words : ref (slice u8 32) -> simd u32 8 :=
+      | block -> (
+        let parts := simd.of_bytes_le (simd.load block);
+        parts
+      )
+
+    let main :=
+      | () -> (
+        let xs : array u8 32 := [
+          1, 2, 3, 4, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0, 7, 0,
+          0, 0, 8, 0, 0, 0
+        ];
+        let v := words xs[0..32];
+        let b := simd.bytes_be v;
+        (v, simd.lane 0 b, simd.lane 3 b, simd.lane 31 b)
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    value := "([67305985, 2, 3, 4, 5, 6, 7, 8], 4, 1, 8)",
+    native := pending,
+  ),
+)
+
+let signed_word := (
+  id := "RUN.LANE.093",
+  source := raw """
+    let main :=
+      | () -> (
+        let v := simd.splat 1 (i64 (-2));
+        let b := simd.bytes_be v;
+        let round_trip : simd i64 1 := simd.of_bytes_be b;
+        (b, simd.lane 0 round_trip)
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    value := "([255, 255, 255, 255, 255, 255, 255, 254], -2)",
+    native := pending,
+  ),
+)
+
+let both_halves := (
+  id := "RUN.LANE.094",
+  source := raw """
+    let main :=
+      | () -> (
+        let v := simd.splat 1 (u128 0x01000000000000000000000000000002);
+        let b := simd.bytes_le v;
+        let round_trip : simd u128 1 := simd.of_bytes_le b;
+        (simd.lane 0 b, simd.lane 15 b, simd.all (simd.eq v round_trip))
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (status := pending, value := "(2, 1, true)", native := pending),
+)
+
+let short_group := (
+  id := "RUN.LANE.095",
+  source := raw """
+    let decode : () -> simd u16 2 :=
+      | () -> simd.of_bytes_le (simd.splat 3 (u8 0))
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 2, text := "(simd.splat"),
+    message := "Two u16 lanes require four bytes. There are only three.",
+  ),
+)
+
+let spare_byte := (
+  id := "RUN.LANE.096",
+  source := raw """
+    let decode : () -> simd u16 2 :=
+      | () -> simd.of_bytes_be (simd.splat 5 (u8 0))
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 2, text := "(simd.splat"),
+    message := "Two u16 lanes require four bytes. The fifth cannot be dropped.",
+  ),
+)
+
+// Equal size alone gives no right to reinterpret a vector.
+let signed_input := (
+  id := "RUN.LANE.097",
+  source := raw """
+    let decode : () -> simd u16 2 :=
+      | () -> simd.of_bytes_le (simd.splat 4 (i8 0))
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 2, text := "(simd.splat"),
+    message := "The byte lanes must have type u8.",
+  ),
+)
+
+let unnamed_shape := (
+  id := "RUN.LANE.098",
+  source := raw """
+    let main :=
+      | () -> (
+        let v := simd.of_bytes_le (simd.splat 4 (u8 1));
+        simd.all (simd.eq v v)
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := ambiguous_index,
+    at := (line := 3, text := "simd.of_bytes_le"),
+    message := "Specify the vector type. Four octets permit several lane widths.",
+  ),
+)
+
+let slice_as_vector := (
+  id := "RUN.LANE.099",
+  source := raw """
+    let decode : ref (slice u8 4) -> simd u32 1 :=
+      | block -> (
+        let octets := block;
+        simd.of_bytes_be octets
+      )
+    """,
+  check := (
+    status := pending,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 4, text := "octets"),
+    message := "Use simd.load on the slice before decoding the word.",
+  ),
+)
+
+// A bit-preserving round trip also preserves a noncanonical NaN payload.
+let payload_bits := (
+  id := "RUN.LANE.100",
+  source := raw """
+    let main :=
+      | () -> (
+        let v := simd.splat 1 (u32 0x7fc00005);
+        let b := simd.bytes_le (simd.bits (simd.from_bits v));
+        let words : simd u32 1 := simd.of_bytes_le b;
+        (b, simd.all (simd.eq v words))
+      )
+    """,
+  check := (status := pending, verdict := accept),
+  execute := (
+    status := pending,
+    value := "([5, 0, 192, 127], true)",
+    native := pending,
+  ),
+)

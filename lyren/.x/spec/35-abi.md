@@ -27,6 +27,63 @@ Raw data pointers to closed sized objects occupy one address slot (the pointee n
 
 By-value records require explicit [C layout](24-layout.md) recursively (after resolving package layout evidence; plain records fail even if offsets happen to match; reconstruct fields in an explicit C record to adapt).
 
+### Raw pointer results
+
+A raw `ptr t` or `ptr_mut t` result preserves C null, including on success.
+It occupies one address slot. An `option` of a
+[nullable pointer](24-layout.md#a-checked-domain-per-type) cannot use
+null for `none`. Neither the pointee type nor `unsafe` establishes a range.
+Omitting `extent` returns an address alone, with no implicit single element.
+It may pass back to the peer. Reject `ptr.offset (data ()) 0` when
+`data` gives such a result, since even this derivation needs an origin.
+
+A binding may give a raw result an `extent` after `failure`, including
+for the success value of a status call. It counts elements of the pointee
+type, which must have a known positive stride. It is a constant count or a
+pure total function of the source inputs, as for a
+[cost contract](31-cost.md#writing-a-contract). Use a natural number or an
+unsigned integer. The descriptor is static. Resolve binders by source
+input position and use the values already evaluated for the call.
+This adds no C argument and permits no repeated evaluation, reads of
+mutable storage or calls back into C.
+
+```lyren
+let env.core.(num.(u8, u64), ptr.(ptr))
+
+let lookup : u64 -> ptr u8 := foreign (
+  symbol     := "ly_lookup",
+  target     := "x86_64-linux-none",
+  convention := "sysv64",
+  failure    := "infallible",
+  extent     := (| n -> n),
+)
+```
+
+* On a nonnull success, the provider vouches for a range starting at
+  that result within one live object. An exporter must establish the
+  same fact. Keep the storage live and stationary for the binding's
+  lifetime. An image-backed result retains the
+  [image loan](36-freestanding.md#dynamic-linking-and-plugins) while in use.
+  Use [borrowed results](#borrowed-results) for a loan of an input and
+  [ownership transfer](#ownership-across-a-call) for a release duty.
+  `extent` grants neither and cannot widen any existing origin.
+* Compute the end as base plus count times target stride in mathematical
+  integers. Reject an impossible constant layout. Check dynamic overflow
+  and the whole range before [derivation](23-provenance.md#one-derivation-rule).
+  Null supplies no origin for any count. A failed status leaves the
+  output unread. The extent alone proves neither initialization nor
+  permission for a particular access.
+* For a nonnull `p := lookup 16`, `ptr.offset p 15` reaches the last byte,
+  `ptr.offset p 16` the end marker. Reject `ptr.offset p 17`.
+  The same bounds govern `ptr.with_address` and `ptr.map_address`.
+  Address calculations never change the original base or extent.
+
+Record the resolved count expression, units and origin obligation in
+the [interface](#native-signature-agreement) and the trust report.
+Changing them invalidates the fingerprint even when the C prototype
+is unchanged. The [descriptor cases](../tests/abi/link/metadata.lyr)
+distinguish an absent extent from a zero extent.
+
 ### Borrowed results
 
 Use [result regions](26-destruction.md#loans-of-results-callbacks-and-failures) (bounds on use, creating no storage and proving no foreign provenance), resolved before erasure with no extra C argument:
@@ -120,6 +177,8 @@ let load : ptr u8 -> u8 / unsafe := foreign (
 6. `comptime` and the reference evaluator reject foreign calls (never substituting them).
 7. `with unsafe` grants no purity proof: foreign calls execute exactly as often and in source order (never dropped, CSE'd, reordered or evaluated at build time, including in guards and top-level values).
 8. Assembly routines may specify `defines := N` (low defined result bits, e.g., `8` for `setb al`); `N` smaller than the result's bit width is a type error (unit needs none; omitted vouches for all bits).
+9. For raw data pointer results, [`extent`](#raw-pointer-results) may
+   follow `failure`. It counts elements and requires a fully defined pointer.
 
 A wrapper may declare an upper-bound row like `io` around `with unsafe (ly_put n)`, propagating `io` to callers, though an enclosing `io` handler will not intercept `ly_put` (to make it testable/interceptable, request a program operation handled by a handler calling `ly_put`).
 
@@ -255,6 +314,59 @@ The following operations complement elementwise `+`, `-`, `*` and float `/`.
 | `simd.lane` | literal `< N`, `lanes[A,N]` | `A` |
 | `simd.shuffle` | `M` literals `< 2N`, `lanes[A,N]`, `lanes[A,N]` | `lanes[A,M]` (second input indexed from `N`) |
 | `simd.bits`, `simd.from_bits` | `lanes[f32\|f64,N]` <-> `lanes[u32\|u64,N]` | Bit-preserving cast |
+| `simd.of_bytes_le`, `simd.of_bytes_be` | `lanes[u8,N × k]` | `lanes[A,N]` for a [k-byte integer](#byte-order-of-lanes) |
+| `simd.bytes_le`, `simd.bytes_be` | `lanes[A,N]` | `lanes[u8,N × k]` |
+
+#### Byte order of lanes
+
+Use the [scalar names](15-numeric.md#one-module-for-each-type) for
+groups of octets. A is a signed or unsigned integer lane of 8, 16, 32,
+64 or 128 bits. Let k be its width in bytes and N a positive lane count.
+Both orders work on every target. Each operation evaluates its argument
+once, is pure and total, and needs no allocation or feature token.
+
+Lane i takes exactly the k octets starting at byte lane i × k. In
+`of_bytes_le` octet j of this group supplies bits 8j through 8j + 7,
+counting from the low bit. In `of_bytes_be` it supplies those bits for
+k − 1 − j instead. Read signed lanes as two's complement. The matching
+`bytes_le` or `bytes_be` is the inverse in both directions. Changing
+order reverses bytes within each lane and preserves lane order. Use
+`simd.bits` and `simd.from_bits` for floating lanes of the supported
+widths, preserving even NaN payloads.
+
+Each name has one [generic signature](42-inference.md#inference-across-an-application).
+An expected vector can determine A and N. A byte count alone cannot
+select signedness or a width. Require a unique result at a concrete
+use. Check the exact product N × k statically. Reject leftover or
+missing bytes, a mask, a slice or a vector of any element other than
+`u8` as the input to either decoder.
+
+```lyren
+let env.core.(
+  array.(slice),
+  mem.(ref),
+  num.(u8, u32),
+  simd.(simd),
+)
+
+let words : ref (slice u8 32) -> simd u32 8 :=
+  | block -> simd.of_bytes_le (simd.load block)
+```
+
+Only the [load](#portable-lane-access) reads memory. The conversion
+creates no loan or typed view into the original bytes. Slicing a
+larger buffer retains the ordinary [bounds check](30-execution.md#operation-preconditions).
+Use the alignment of `u8` even if the first word starts at an odd
+address. A fused load or store must respect that alignment and the
+exact interval, including on a target that splits vectors.
+
+With matching register layout the conversion can disappear. Otherwise
+a byte shuffle can implement it. No intermediate array is required.
+For the [32-byte example](https://github.com/lyren-lang/lyren/issues/8763),
+check native output on a little-endian target with a 256-bit load for
+one such load and no staging copy. Scalar lowering remains valid.
+The [cases](../tests/evaluation/lanes/memory.lyr) distinguish the
+executable scalar calculation from pending vector conversions.
 
 #### Packing a mask
 

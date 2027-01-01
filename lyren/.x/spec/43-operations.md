@@ -160,10 +160,11 @@ does no URL decoding.
 | [Packed sets and sequences](../../std/next/succinct.md) | provider and shape or input, then queries by shared loan | [Membership, rank, select and range laws](46-library-laws.md#packed-sets-and-sequences). Construction may fail with `oom`. Queries allocate nothing. |
 | `str.from_utf8`, `str.slice`, [`str.slice_at`](14-data.md#views-and-evidence) | bytes / indices + `ref str` (+ evidence) | `result (ref str) index` / `ref str` |
 | `str.chars`, `str.graphemes`, [`str.lines`](49-unicode.md#lines-and-their-endings), [`str.line_spans`](49-unicode.md#the-span-invariant) | `ref str` (+ `line_endings`) | `iter[char]` / `iter[ref str]` (pinned Unicode / `lf_crlf`) / `iter[line_span]` |
-| [`mem.reserve`, `mem.release`](#blocks-of-a-provider) | `layout`, `ref provider[R]` / `owned_block[R]` | `result owned_block[R] oom` / `()` (provider effects) |
+| [`mem.reserve`, `mem.release`](#blocks-of-a-provider) | `layout`, [`ref p`](25-placement.md#providers-in-a-program) with `serves p` / `owned_block[R]` | `result owned_block[R] oom` / `()` (provider effects) |
 | `io.flush`, [`fs.glob`](../../std/fs/README.md#matching-names), `net.accept` | writer / `ref str, ref str` / listener | `result () io_error` / `result (list str) io_error` (`fs.read, alloc, fail oom`) / `result stream net_error` |
 | `net.url.parse`, `sync.send` | `ref str` / `A, mut sender[A]` | `net.url.url / fail net.url.problem`; `result () (A,send_error) / async, state r` |
 | `simd.load`, `simd.store` | `ref`/`mut slice[A,N]` | `lanes[A,N]` / `()` at [element alignment](35-abi.md#portable-lane-access) ([simd.bitmask and other lane ops](35-abi.md#lane-operations)) |
+| `simd.of_bytes_le`, `simd.of_bytes_be` and inverses `simd.bytes_le`, `simd.bytes_be` | `lanes[u8,N × k]` ↔ `lanes[A,N]` | Pure [byte order conversion](35-abi.md#byte-order-of-lanes) for k-byte integer lanes |
 | [autograd.squared_error](../../std/autograd/README.md#operations-and-laws) | ref variable x, ref variable y, mut tape | variable / alloc, state, fail oom, fail bounds. Sum the squared differences in row order. Reject unequal shapes. A seed g contributes 2g(x − y) to x and its negative to y. |
 | [autograd.pull](../../std/autograd/README.md#operations-and-laws) | ref variable y, slice[f32] seed, mut tape | unit / state, fail bounds. Replace gradients by the derivative of the dot product of y and seed. Sum all contributions to a shared input. A wrong seed length leaves gradients unchanged. |
 | `math.sum`, `proof.decide` | `(0, +), iter[A,E]` / decision evidence | left fold `A / E, op` (reordering needs law) / `decision P` |
@@ -200,7 +201,8 @@ value, and the size can be found while the program runs:
 | `mem.slots_of a block` | `result (mut (slice (slot a))) out_of_range` | The block as places without values, by an exclusive loan. It fails if the block is too small for one `a` or aligned too weakly |
 | `mem.pointer_of block` | `ptr u8` | The address, for [raw access](23-provenance.md) under `unsafe` |
 
-* `reserve` names its provider, as `vec.empty_in r ()` does, and lends it shared, since a
+* [`serves p`](25-placement.md#providers-in-a-program) selects the provider methods.
+  `reserve` names its provider, as `vec.empty_in r ()` does, and lends it shared, since a
   provider changes inside. The provider of a surrounding `with alloc r` is not asked.
 * An `owned_block {r}` is an owner that moves. It keeps its origin, its layout and its
   provider, so a drop gives the block back without another input, and `mem.release` is that
