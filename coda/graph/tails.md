@@ -213,7 +213,9 @@ values decides about speed only:
 A function gets at most 16 such blocks and 1,023 new inputs, and the search may look at 32
 times as many blocks as the function has. In
 [rare_calls.coda](../../tests/compiler/coda/graph/modules/rare_calls.coda)
-([result](../../tests/compiler/coda/graph/modules/rare_calls_less.coda)) `rare`, `two` and
-`real` change. `always` calls on each turn, `few` has registers for all, `leaves` reads only
-two words behind its call, `shared` has another way around the block behind the arm, and the
-arm of `escape` leads out of the loop.
+([result](../../tests/compiler/coda/graph/modules/rare_calls_less.coda)) `rare` and `two`
+change, and so does `real` with its float in
+[rare_reals.coda](../../tests/compiler/coda/graph/modules/rare_reals.coda). `always` calls on
+each turn, `few` has registers for all, `leaves` reads only two words behind its call,
+`shared` has another way around the block behind the arm, and the arm of `escape` leads out
+of the loop.
