@@ -244,6 +244,20 @@ In the same pass, [rotations.lyr](../../machine/rotations.lyr) folds single-use 
 
 [scales.lyr](scales.lyr) fuses adjacent single-use `add x (lt_u y z)` or `add x (eq y 0)` (`y <u 1`) into `cmp` + `adc x, 0` when `y` is in a register/slot and `x` is non-literal (zeroing would clobber carry).
 
+### Sums of long numbers
+
+A word of a long number is `x + y + carry`, and its two comparisons give the next carry. If
+a carry is 0 or 1, [chains.lyr](chains.lyr) makes one `adc` of these seven operations. That
+follows from the comparisons, from literals and from the other groups, also around a loop
+whose first carry is a bit. Any other carry, such as the input of an export, can give a
+next one of 2, so its groups stay as they are.
+
+The carry stands in a register between two groups. Where only moves stand there, as the
+loads and stores of the words, and nobody else reads it, the flag is enough and the function
+is written again without that register. So four words of
+[long_adds.coda](../../../tests/compiler/coda/graph/modules/long_adds.coda) take 27
+instructions in place of 55, with one `bt` in front and one `setb` behind.
+
 ### Distances
 
 Accesses fold literal offsets `D` into addressing (`load8 (add p D)`) via [distances.lyr](distances.lyr) when `p + D < 2^32` (preventing `i32` wraparound):
@@ -427,7 +441,7 @@ Variant lists: [x64_linux.files](../../targets/x64_linux.files), [x64_windows.fi
 | [encoder.lyr](encoder.lyr), [locked.lyr](locked.lyr), [branches.lyr](branches.lyr), [lower.lyr](lower.lyr) | Instruction/branch encoding, function/block/edge lowering |
 | [handover.lyr](handover.lyr), [shorts.lyr](shorts.lyr), [loops.lyr](loops.lyr), [dispatch.lyr](dispatch.lyr), [selects.lyr](selects.lyr), [switches.lyr](switches.lyr) | Arguments and results, [short forward branches](#short-branches), [places of loops](#loops), conditional moves, switch dispatch |
 | [forms.lyr](forms.lyr), [compute.lyr](compute.lyr), [conditions.lyr](conditions.lyr), [quotients.lyr](quotients.lyr), [products.lyr](products.lyr), [zeros.lyr](zeros.lyr) | Power-of-two rewrites, ALU/cmp, magic division, `rax`/`rcx`/`rdx` + `mul` fusion, `extend_u` elision |
-| [distances.lyr](distances.lyr), [scales.lyr](scales.lyr), [covers.lyr](covers.lyr), [fused.lyr](fused.lyr), [wide_folds.lyr](wide_folds.lyr) | [Addressing distances](#distances), [scaled sums](#scaled-sums)/rotations, [access-covered checks](#checks-that-an-access-makes), load fusion |
+| [distances.lyr](distances.lyr), [scales.lyr](scales.lyr), [chains.lyr](chains.lyr), [covers.lyr](covers.lyr), [fused.lyr](fused.lyr), [wide_folds.lyr](wide_folds.lyr) | [Addressing distances](#distances), [scaled sums](#scaled-sums)/rotations, [sums with a carry](#sums-of-long-numbers), [access-covered checks](#checks-that-an-access-makes), load fusion |
 | [behind.lyr](behind.lyr), [literals.lyr](literals.lyr), [early.lyr](early.lyr) | [Large literals](#large-literals)/NaN repairs/jump tables behind functions; vector literals; loop float literal hoisting (`flt`/`fle`) |
 | [cpu.lyr](cpu.lyr), [joins.lyr](joins.lyr), [vex.lyr](vex.lyr), [wides.lyr](wides.lyr), [packed.lyr](packed.lyr), [floats.lyr](floats.lyr), [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr) | [AVX2](#avx2) detection, `ymm` pairing, VEX, SSE2/float/vector/shuffle lowering |
 | [references.lyr](references.lyr), [atomics.lyr](atomics.lyr), [actions.lyr](actions.lyr), [ranges.lyr](ranges.lyr) | Indirect calls, [atomics](#atomic-forms), memory/I/O/check/charge actions, `copy`/`fill` |

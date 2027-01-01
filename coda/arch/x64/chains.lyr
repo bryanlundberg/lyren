@@ -1,0 +1,524 @@
+// A sum of two words and a carry, as a program with words of 128 bits writes it:
+//
+//   s  = x + y        c = zext (s <u x)
+//   r  = s + carry    e = zext (r <u s)      next = c + e
+//
+// If the carry is 0 or 1, no more than one of the two comparisons holds, and all of it is
+// one `adc`. Its flag is the next carry. The group is changed in its own cells before the
+// values get their spots, so the allocator sees what the code reads:
+//
+//   s and c, e    nobody reads them, so they have no code
+//   wrap carry    in front of r, which reads the carry for it
+//   r             an add of x and y with `adds` on top of its type
+//   next          an add of r and r with `gives` on top of its type
+//
+// Whether a carry is 0 or 1 follows from the groups themselves. All of them and all inputs
+// of blocks count as such first, and lose that until nothing changes any more.
+//
+// Between two groups there often are only moves, which leave the flags alone. The first
+// time that a function is written each carry goes to its register as well. If the next
+// group finds the flag still there and nobody else reads the carry, the function is written
+// again without that, see lower.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.machine.constants
+
+let env.package.graph.text
+
+let env.package.arch.bank
+
+let env.package.arch.encoder
+
+let env.package.arch.loops
+
+let env.package.arch.scales
+
+let env.package.arch.values
+
+// What the two sums have on top of their width, as two times this. See forms.carried.
+let adds       := 5
+
+let gives      := 6
+
+let sum        := 257
+
+let comparison := 272
+
+let wrap       := 274
+
+let widened    := 19
+
+// The bytes of a group, and where its instructions start. Each one defines a value.
+let group_size := 38
+
+let result_at  := 16
+
+// What scales.address says of a carry: one reader, or that the flag is enough for it.
+let one_reader := 8
+
+let in_flag    := 9
+
+// A byte for each value that is 0 or 1, behind the edges that scales.lyr counts.
+let bit : u32 -> u32 :=
+  | v -> places.visits + 8192 + v
+
+// How often the walk over all groups and edges goes on.
+let most_rounds := 8
+
+// What the last group left: where its code ends, and the value that the flag is.
+let flag_end := loops.spare
+
+let flag_of  := flag_end + 4
+
+// 1 while the function can still be written again, and whether it has to be.
+let can_repeat := flag_of + 4
+
+let repeats    := can_repeat + 4
+
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b mode -> (
+    let _ := cells.store4 b repeats 0;
+    let _ := forget b;
+    cells.store4 b can_repeat mode
+  )
+
+// Another way may lead here.
+let {pub} forget : bytes -> u32 :=
+  | b -> cells.store4 b flag_end 0
+
+let {pub} again : bytes -> bool :=
+  | b -> match cells.load4 b repeats with
+    | 0 -> false
+    | _ -> (
+      let _ := cells.store4 b repeats 0;
+      true
+    )
+
+// Change the groups of a function. The definitions of the values are known.
+let {pub} function : bytes -> u32 -> u32 :=
+  | b reached -> match any_group b reached 0 with
+    | false -> 0
+    | true  -> (
+      let _ := scales.count b reached;
+      let _ := each_block b assume reached 0;
+      match settle b reached most_rounds with
+        | false -> 0
+        | true  -> each_block b change reached 0
+    )
+
+// After the readers of all values are counted again.
+let {pub} mark : bytes -> u32 -> u32 :=
+  | b reached -> each_block b ask_readers reached 0
+
+let task := (
+  | assume
+  | check
+  | change
+  | ask_readers
+)
+
+let any_group : bytes -> u32 -> u32 -> bool :=
+  | b reached k -> match k with
+    | _ when k = reached -> false
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let from := flow.start b n |> code.after_list b;
+      match has_group b from (flow.ending b n) with
+        | true  -> true
+        | false -> any_group b reached (k + 1)
+    )
+
+let has_group : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match at < stop with
+    | false -> false
+    | true  -> match has_cells b at stop with
+      | true  -> true
+      | false -> has_group b (code.after b at) stop
+
+// Whether the seven operations stand here, whatever they read.
+let has_cells : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match true with
+    | _ when opposite (cells.load b at = sum) -> false
+    | _ when stop < at + group_size           -> false
+    | _ when opposite (cells.load b (at + 6) = comparison)  -> false
+    | _ when opposite (cells.load b (at + 12) = widened)    -> false
+    | _ when opposite (cells.load b (at + 16) = sum)        -> false
+    | _ when opposite (cells.load b (at + 22) = comparison) -> false
+    | _ when opposite (cells.load b (at + 28) = widened)    -> false
+    | _ -> match cells.load b (at + 32) with
+      | 257 -> true
+      | 265 -> true
+      | _   -> false
+
+let opposite : bool -> bool :=
+  | true  -> false
+  | false -> true
+
+// The bits that changed something, or 0.
+let each_block : bytes -> task -> u32 -> u32 -> u32 :=
+  | b what reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n     := flow.nth b reached k;
+      let list  := flow.start b n;
+      let first := flow.first_value b n;
+      let v     := first + cells.load b list;
+      let _     := match what with
+        | assume      -> suppose b n first v
+        | check       -> 0
+        | change      -> 0
+        | ask_readers -> 0;
+      let last := flow.ending b n;
+      let more := body b what (code.after_list b list) last v 0;
+      let over := match what with
+        | assume -> 0
+        | check  -> (
+          let (way, left) := code.first_edge b last;
+          edges b way left 0
+        )
+        | change -> 0
+        | ask_readers -> 0;
+      more + over + each_block b what reached (k + 1)
+    )
+
+// Nobody knows an input of the function.
+let suppose : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n v stop -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := match n with
+        | 0 -> put (b, bit v, 0)
+        | _ -> put (b, bit v, 1);
+      suppose b n (v + 1) stop
+    )
+
+let body : bytes -> task -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b what at stop v found -> match at < stop with
+    | false -> found
+    | true  -> (
+      let here := match what with
+        | ask_readers -> 0
+        | _           -> group_at b at stop v;
+      let (size, count, more) := match here with
+        | 0     -> (code.after b at - at, code.defined b at, single b what at v)
+        | carry -> (group_size, 7, group b what at v carry);
+      body b what (at + size) stop (v + count) (found + more)
+    )
+
+// Any other instruction. A comparison gives 0 or 1, also as a wider word.
+let single : bytes -> task -> u32 -> u32 -> u32 :=
+  | b what at v -> match what with
+    | assume -> match code.operation b at with
+      | 19 -> put (b, bit v, from_answer b at)
+      | op when op - 14 < 4 -> put (b, bit v, 1)
+      | _                   -> clear b v (v + code.defined b at)
+    | check  -> 0
+    | change -> 0
+    | ask_readers -> match is_next_carry b at with
+      | false -> 0
+      | true  -> match cells.load b (scales.reads v) with
+        | 1 -> cells.store b (scales.address v) one_reader
+        | _ -> 0
+
+let from_answer : bytes -> u32 -> u32 :=
+  | b at -> match cells.load b (at + 2) |> constants.definition b with
+    | 0    -> 0
+    | from -> match code.operation b from - 14 < 4 with
+      | true  -> 1
+      | false -> 0
+
+let clear : bytes -> u32 -> u32 -> u32 :=
+  | b v stop -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := put (b, bit v, 0);
+      clear b (v + 1) stop
+    )
+
+// One more than the value that is the carry of the group here, or 0 if there is none.
+let group_at : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v -> match has_cells b at stop with
+    | false -> 0
+    | true  -> (
+      let x     := cells.load b (at + 2);
+      let y     := cells.load b (at + 4);
+      let carry := other b (at + 16) v;
+      match true with
+        | _ when carry = 0            -> 0
+        | _ when carry = v + 1        -> 0
+        | _ when opposite (stays b x) -> 0
+        | _ when opposite (stays b y) -> 0
+        | _ when opposite (tells b (at + 6) v x y) -> 0
+        | _ when opposite (tells b (at + 22) (v + 3) v (carry - 1)) -> 0
+        | _ when opposite (cells.load b (at + 14) = v + 1)          -> 0
+        | _ when opposite (cells.load b (at + 30) = v + 4)          -> 0
+        | _ when opposite (ends b (at + 32) v)  -> 0
+        | _ when opposite (only_here b (v + 1)) -> 0
+        | _ when opposite (only_here b (v + 4)) -> 0
+        | _                                     -> carry
+    )
+
+// One more than the other operand of a pair that reads v, or 0 if it does not.
+let other : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> match cells.load b (at + 2) = v with
+    | true  -> cells.load b (at + 4) + 1
+    | false -> match cells.load b (at + 4) = v with
+      | true  -> cells.load b (at + 2) + 1
+      | false -> 0
+
+// Whether a comparison asks if the sum v is below one of its parts.
+let tells : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at v x y -> match cells.load b (at + 2) = v with
+    | false -> false
+    | true  -> match cells.load b (at + 4) with
+      | part when part = x -> true
+      | part               -> part = y
+
+// Whether the last sum reads both comparisons, or the wider words of them. An earlier pass
+// lets a reader take the comparison itself, as that leaves zeros above it.
+let ends : bytes -> u32 -> u32 -> bool :=
+  | b at v -> (
+    let first  := cells.load b (at + 2) - v - 1;
+    let second := cells.load b (at + 4) - v - 1;
+    match first with
+      | _ when first < 2  -> second - 3 < 2
+      | _ when second < 2 -> first - 3 < 2
+      | _                 -> false
+  )
+
+// Whether only the group reads a comparison and the wider word behind it. One of the two
+// readers is that word, and the other one is the last sum.
+let only_here : bytes -> u32 -> bool :=
+  | b v ->
+    cells.load b (scales.reads v) + cells.load b (scales.reads (v + 1)) = 2
+
+// Whether a value has a place of its own. The code for a literal, or for a sum that is made
+// again where somebody reads it, could change the flags.
+let stays : bytes -> u32 -> bool :=
+  | b v -> match constants.is_known b v with
+    | true  -> false
+    | false -> match constants.definition b v with
+      | 0    -> true
+      | from -> match code.operation b from with
+        | 1 -> false
+        | 2 -> false
+        | _ -> true
+
+let group : bytes -> task -> u32 -> u32 -> u32 -> u32 :=
+  | b what at v carry -> match what with
+    | assume -> (
+      let _ := clear b v (v + 6);
+      put (b, bit (v + 6), 1)
+    )
+    | check  -> match is_bit b (carry - 1) with
+      | true  -> 0
+      | false -> lose b (v + 6)
+    | change -> match get (b, bit (v + 6)) with
+      | 0 -> 0
+      | _ -> rewrite b at v (carry - 1)
+    | ask_readers -> 0
+
+let is_bit : bytes -> u32 -> bool :=
+  | b v -> match constants.is_known b v with
+    | true  -> match constants.high b v with
+      | 0 -> constants.low b v < 2
+      | _ -> false
+    | false -> get (b, bit v) = 1
+
+// Return 1 if that is new.
+let lose : bytes -> u32 -> u32 :=
+  | b v -> match get (b, bit v) with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (b, bit v, 0);
+      1
+    )
+
+let edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b way left found -> match left with
+    | 0 -> found
+    | _ -> (
+      let input := cells.load b way |> flow.first_value b;
+      let more  := brought b (way + 4) (code.after_edge b way) input 0;
+      let (following, rest) := code.next_edge b way left;
+      edges b following rest (found + more)
+    )
+
+let brought : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop input found -> match at with
+    | _ when at = stop -> found
+    | _ -> (
+      let more := match cells.load b at |> is_bit b with
+        | true  -> 0
+        | false -> lose b input;
+      brought b (at + 2) stop (input + 1) (found + more)
+    )
+
+// Whether nothing changes any more.
+let settle : bytes -> u32 -> u32 -> bool :=
+  | b reached left -> match each_block b check reached 0 with
+    | 0 -> true
+    | _ -> match left with
+      | 0 -> false
+      | _ -> settle b reached (left - 1)
+
+// The carry 1 cannot be a literal, as that has no register for its bit.
+let rewrite : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v carry -> match is_literal_one b carry with
+    | true  -> 0
+    | false -> (
+      let x := cells.load b (at + 2);
+      let y := cells.load b (at + 4);
+      let r := v + 3;
+      let _ := both b (at + 6) x x;
+      let _ := cells.store b (at + 12) wrap;
+      let _ := cells.store b (at + 14) carry;
+      let _ := both b (at + 16) x y;
+      let _ := put (b, at + 17, 1 + 2 * adds);
+      let _ := both b (at + 22) r r;
+      let _ := cells.store b (at + 28) wrap;
+      let _ := cells.store b (at + 30) r;
+      let _ := cells.store b (at + 32) sum;
+      let _ := both b (at + 32) r r;
+      put (b, at + 33, 1 + 2 * gives)
+    )
+
+let is_literal_one : bytes -> u32 -> bool :=
+  | b v -> match constants.is_known b v with
+    | true  -> constants.low b v = 1
+    | false -> false
+
+let both : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at x y -> (
+    let _ := cells.store b (at + 2) x;
+    cells.store b (at + 4) y
+  )
+
+let is_next_carry : bytes -> u32 -> bool :=
+  | b at -> cells.load b at = sum + 512 * gives
+
+let {pub} is_part : u32 -> bool :=
+  | type -> type / 2 - adds < 2
+
+// Write the sum or the carry behind it.
+let {pub} instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v to -> match is_next_carry b at with
+    | true  -> next_carry b v to
+    | false -> whole_sum b at v to
+
+// The carry is what the `wrap` in front reads.
+let whole_sum : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v to -> (
+    let d     := values.target b v;
+    let carry := cells.load b (at - 2);
+    let x     := cells.load b (at + 2);
+    let y     := cells.load b (at + 4);
+    // Only one of them can stand in the register of the result.
+    let (first, second) := match values.register b y = d with
+      | true  -> (y, x)
+      | false -> (x, y);
+    let known := constants.is_known b carry;
+    let ready := match known with
+      | true  -> to
+      | false -> into_flag b carry to;
+    let there := values.bring b first d ready;
+    let (from, next) := values.anywhere b second (values.free_beside d) there;
+    let done := encoder.add_with_flag b known d from next |> values.keep b v d;
+    let _    := cells.store4 b flag_end done;
+    let _    := cells.store4 b flag_of (v + 3);
+    done
+  )
+
+let into_flag : bytes -> u32 -> u32 -> u32 :=
+  | b carry to -> match is_there b carry to with
+    | true  -> (
+      let _ := match cells.load b (scales.address carry) with
+        | 8 -> match cells.load4 b can_repeat with
+          | 0 -> 0
+          | _ -> (
+            let _ := cells.store b (scales.address carry) in_flag;
+            cells.store4 b repeats 1
+          )
+        | _ -> 0;
+      to
+    )
+    | false -> match cells.load b (scales.address carry) with
+      // The code is the same as before, without two moves. So this does not happen.
+      | 9 -> text.stop "lost carry"
+      | _ -> (
+        let (r, next) := values.in_register b carry bank.spare to;
+        encoder.bit_into_flag b r next
+      )
+
+let next_carry : bytes -> u32 -> u32 -> u32 :=
+  | b v to -> match is_there b v to with
+    | false -> text.stop "lost carry"
+    | true  -> match cells.load b (scales.address v) with
+      | 9 -> to
+      | _ -> (
+        let d := values.target b v;
+        encoder.set_if b d encoder.carry to |> values.keep b v d
+      )
+
+// Whether the flag is still that value.
+let is_there : bytes -> u32 -> u32 -> bool :=
+  | b v to -> match cells.load4 b flag_end with
+    | 0    -> false
+    | from -> match cells.load4 b flag_of = v with
+      | false -> false
+      | true  -> only_moves b from to
+
+// Whether nothing but moves stands between two places of the code: `mov` between a
+// register and another one or memory, `lea`, `movzx` and `setb`, and a `mov` of a short
+// number. None of them changes a flag.
+let only_moves : bytes -> u32 -> u32 -> bool :=
+  | b at to -> match true with
+    | _ when at = to -> true
+    | _ when to < at -> false
+    | _ -> (
+      let first := get (b, at);
+      let op    := match first / 16 with
+        | 4 -> at + 1
+        | _ -> at;
+      match get (b, op) with
+        | 137 -> behind_place b (op + 1) |> goes_on b to
+        | 139 -> behind_place b (op + 1) |> goes_on b to
+        | 141 -> behind_place b (op + 1) |> goes_on b to
+        | 15  -> match get (b, op + 1) with
+          | 146 -> behind_place b (op + 2) |> goes_on b to
+          | 182 -> behind_place b (op + 2) |> goes_on b to
+          | 183 -> behind_place b (op + 2) |> goes_on b to
+          | _   -> false
+        | _   -> false
+    )
+
+let goes_on : bytes -> u32 -> u32 -> bool :=
+  | b to at -> only_moves b at to
+
+// The place behind a ModR/M byte and what belongs to it.
+let behind_place : bytes -> u32 -> u32 :=
+  | b at -> (
+    let mode := get (b, at) / 64;
+    let base := get (b, at) % 8;
+    let next := match base with
+      | 4 when mode < 3 -> at + 2
+      | _               -> at + 1;
+    let wide := match base with
+      | 4 -> get (b, at + 1) % 8 = 5
+      | _ -> base = 5;
+    match mode with
+      | 0 when wide -> next + 4
+      | 0           -> next
+      | 1           -> next + 1
+      | 2           -> next + 4
+      | _           -> next
+  )
