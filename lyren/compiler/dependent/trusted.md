@@ -162,6 +162,12 @@ and their types after every input, including large domains such as the
 [21-factor fourth power](../../../tests/compiler/evidence/indices.lyr).
 The final type and reduction must still convert to the recorded ones.
 
+The derived type is no part of the evidence, so a caller cannot supply one. Consecutive
+calls share it only if they have the same head record and the same scope, and each of
+them still checks its own argument. Order cases
+[24–27](../../../tests/compiler/evidence/mutations.md) share a head between three calls
+and refuse a last call with another input type, scope or domain.
+
 [Conversion](substitution.lyr) checks arena failure before identity. Two
 absent usages share the zero handle. A written `@ 0` has its own nonzero
 handle, so exactly one absent usage fails before either tag is read

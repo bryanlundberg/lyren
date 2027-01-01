@@ -103,6 +103,11 @@ ran out of records. Opening the whole pair type did the same in `122` (`E39@91`)
     (`21`), replace the proof with `2` (`22`) or change the returned argument
     to `0` (`23`). Each must give `E38@82` during
     [replay](../../../lyren/compiler/dependent/trusted.md#delayed-unfolding).
+  - `24` gives `K` for three calls of one head `| g -> g y` in the scope of `y`. The
+    later calls take the type that the kernel derived for the first. Give the last
+    an input of `bool -> nat` (`25`), move it out of the scope of `y` (`26`) or give
+    it a head with the same key and body but `true` as its domain (`27`). The result
+    stays `7`, so only the checks of the call can refuse it. Each must give `E38@4`.
   - `64–127` and `128–191` repeat cases `0` and `1` with 0 through 504 records
     in steps of eight. Expect `E39` until the case fits, then its usual result.
 - **Transports (`cases.transports.lyr`, [transport](../../../lyren/.x/spec/12-kernel.md#transport))**: `0`, `9`, `15`, `17–18`, `23` (`0, K`); `3`, `22` (`E38@0`: link as face); `1–2`, `4–8`, `10–14`, `16`, `19–21`, `24` (`E38@90`: false const/face/line/end/value/unbound dim).
