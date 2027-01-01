@@ -32,6 +32,8 @@ let env.package.graph.level
 
 let env.package.graph.levels
 
+let env.package.graph.elements
+
 // Only the current loads pass owns these rows. The gap cache uses 256
 // bytes. Each of 32 definitions needs 76 bytes for its two states, the
 // grant count and at most eight (address, width, offset) triples.
@@ -67,6 +69,7 @@ let taken     := held - levels.extent
 
 let {pub} begin : bytes -> u32 :=
   | b -> (
+    let _ := elements.close b;
     let _ := cells.store4 b entry 0;
     let _ := cells.store4 b fuel  128;
     cells.clear b gaps fuel
@@ -477,17 +480,27 @@ let disjoint : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b addr width base last delta -> match true with
     | _ when base < places.value_room -> match delta with
       | 0 -> separate b addr base last width
-      | _ -> shifted b addr width (affine.address b base) last delta
-    | _                               -> shifted b addr width (0, 0, 0) last delta
+      | _ -> shifted b addr width base (affine.address b base) last delta
+    | _                               -> shifted b addr width 0 (0, 0, 0) last delta
 
-let shifted : bytes -> u32 -> u32 -> (u32, u32, u32) -> u32 -> u32 -> bool :=
-  | b addr width base last delta -> (
-    let (a, m, p) := base;
-    let (x, y) := affine.align b (a, m, p + delta) (affine.address b addr);
-    let (low, high) := distances b x y;
+let shifted :
+  bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) -> u32 -> u32 -> bool :=
+  | b addr width base form last delta -> (
+    let (a, m, p) := form;
+    let (low, high) := apart_by b base addr (a, m, p + delta) (affine.address b addr);
     match low < width with
       | true  -> false
       | false -> last < bounds.most - high + 1
+  )
+
+// The least and the greatest distance from the address at x to the one at y.
+let apart_by :
+  bytes -> u32 -> u32 -> (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32) :=
+  | b y x to from -> (
+    let (a, c)        := affine.align b to from;
+    let (low, high)   := distances b a c;
+    let (first, last) := elements.gap b y x to from;
+    (bounds.greater low first, bounds.lesser high last)
   )
 
 // A fact of width w at x and a store through y + last can overlap
@@ -595,8 +608,7 @@ let gap_between : bytes -> u32 -> u32 -> u32 :=
     match cells.load4 b slot = key with
       | true  -> slot
       | false -> (
-        let (a, c) := affine.align b (affine.address b y) (affine.address b x);
-        let (lo, hi) := distances b a c;
+        let (lo, hi) := apart_by b y x (affine.address b y) (affine.address b x);
         let _ := cells.store4 b slot key;
         let _ := cells.store b (slot + 4) (bounds.lesser lo 65535);
         let _ := cells.store b (slot + 6) (bounds.lesser (bounds.most - hi) 65535);

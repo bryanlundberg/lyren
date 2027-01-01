@@ -1,0 +1,248 @@
+// Whether two fields of elements keep apart, although nobody knows which elements.
+//
+// The elements of an array of records stand m bytes apart. If neither m * i nor m * j
+// can wrap, the distance of two fields is an ordinary number, and it differs from the
+// distance of these fields in one record by a multiple of m. So the field at 0 of any
+// record misses the one at 24 of any other. A power of two needs no bound, since it
+// divides 2^32, and that is what affine.residues knows.
+//
+// A bound comes from comparisons above the block that defines the address, and not from
+// those above the access. So it holds whenever there is such an address at all, in each
+// turn of a loop, and memory_versions may keep the answer for the two values.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.affine
+
+let env.package.graph.bounds
+
+let env.package.graph.bounds.(lesser)
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.expression_bits
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.levels
+
+let env.package.graph.stand
+
+let env.package.graph.tiles.(gcd)
+
+// Two bytes for each block, in front of the rows that memory_versions has for the room:
+// the block that alone leads there plus one, or `several`. Only the loads pass leaves
+// this free.
+let ways := stand.charge_stop - 8 * 128 - 8 - levels.extent - 2 * places.block_room
+
+// How many blocks the walk reaches plus one while the rows wait for the first question,
+// 0 if there are none, and `ready` behind it.
+let state   := ways - 4
+
+let ready   := 4294967295
+
+let several := 65535
+
+let way_row : u32 -> u32 :=
+  | n -> ways + 2 * n
+
+// How many blocks above one may have the comparison, and how many limits that are
+// values themselves may stand between it and a number.
+let most_above  := 16
+
+let most_limits := 2
+
+// A product stays at most here, so that the sum of two and a distance cannot wrap.
+let quarter := 1073741824
+
+let unknown := (0, 4294967295)
+
+let {pub} close : bytes -> u32 :=
+  | b -> cells.store4 b state 0
+
+// Only the loads pass may ask. It opens this behind memory_versions.begin.
+let {pub} open : bytes -> u32 -> u32 :=
+  | b reached -> cells.store4 b state (reached + 1)
+
+// The least and the greatest unsigned distance from the address at y to that at x, as
+// far as the elements tell it. The forms are those of the two addresses.
+let {pub} gap :
+  bytes -> u32 -> u32 -> (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32) :=
+  | b x y left right -> match cells.load4 b state with
+    | 0 -> unknown
+    | _ -> (
+      let ((a, m, p), (c, n, q)) := without_base b left right;
+      match gcd m n with
+        | g when g < 2 -> unknown
+        | g -> (
+          let _ := prepare b;
+          match is_short b x a m with
+            | false -> unknown
+            | true  -> from_step_of (is_short b y c n) g (p - q)
+        )
+    )
+
+let from_step_of : bool -> u32 -> u32 -> (u32, u32) :=
+  | known g at -> match known with
+    | true  -> from_step g at
+    | false -> unknown
+
+// Every distance is at + g * k for a whole number k, without a wrap.
+let from_step : u32 -> u32 -> (u32, u32) :=
+  | g at -> match at + quarter < 2 * quarter with
+    | false -> unknown
+    | true  -> (
+      let first := match at < quarter with
+        | true  -> at % g
+        | false -> (g - (0 - at) % g) % g;
+      match first with
+        | 0 -> unknown
+        | _ -> (first, first - g)
+    )
+
+// Leave out a word that both addresses add, as the start of the array.
+let without_base :
+  bytes -> (u32, u32, u32) -> (u32, u32, u32) -> ((u32, u32, u32), (u32, u32, u32)) :=
+  | b left right -> (
+    let (a, m, p) := left;
+    let (c, n, q) := right;
+    match true with
+      | _ when a = 0 -> (left, right)
+      | _ when c = 0 -> (left, right)
+      | _ when 1 < m -> (left, right)
+      | _ when 1 < n -> (left, right)
+      | _ -> (
+        let (u, v) := words_of b (a - 1);
+        let (x, y) := words_of b (c - 1);
+        match true with
+          | _ when c - 1 = u -> (rest b v p, (0, 0, q))
+          | _ when c - 1 = v -> (rest b u p, (0, 0, q))
+          | _ when a - 1 = x -> ((0, 0, p), rest b y q)
+          | _ when a - 1 = y -> ((0, 0, p), rest b x q)
+          | _ when u = none  -> (left, right)
+          | _ when u = x     -> (rest b v p, rest b y q)
+          | _ when u = y     -> (rest b v p, rest b x q)
+          | _ when v = x     -> (rest b u p, rest b y q)
+          | _ when v = y     -> (rest b u p, rest b x q)
+          | _                -> (left, right)
+      )
+  )
+
+// No value has this number.
+let none := 65535
+
+// The two words of a sum.
+let words_of : bytes -> u32 -> (u32, u32) :=
+  | b v -> (
+    let at := stand.definition b v;
+    match stand.is_operation b at 1 with
+      | false -> (none, none)
+      | true  -> (stand.operand b (at + 2), stand.operand b (at + 4))
+  )
+
+let rest : bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | b v more -> (
+    let (base, scale, offset) := affine.address b v;
+    (base, scale, offset + more)
+  )
+
+// Whether the product in the address at x stays short of a quarter of all words.
+let is_short : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b x base scale -> match base with
+    | 0 -> true
+    | _ when quarter < scale -> false
+    | _ -> greatest b (homes.block b x) (base - 1) most_limits < quarter / scale + 1
+
+// The greatest word that v can be in block n.
+let greatest : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n v limits -> match stand.is_constant b v with
+    | true  -> stand.constant_low b v
+    | false -> (
+      let (_, most) := expression_bits.of_value b v;
+      above b n v limits most_above most
+    )
+
+// Look at the comparisons above a block, which a run to it has passed.
+let above : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n v limits left most -> match left with
+    | 0            -> most
+    | _ when n = 0 -> most
+    | _ -> match way_row n |> cells.load b with
+      | 0 -> most
+      | way when way = several -> above b (flow.parent b n) v limits (left - 1) most
+      | way ->
+        told b (way - 1) n v limits
+          |> lesser most
+          |> above b (way - 1) v limits (left - 1)
+
+// What the switch at the end of a block says of v in the block that it alone leads to.
+// Nothing is below 0, so no run comes behind that.
+let told : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b from n v limits -> (
+    let last := flow.ending b from;
+    let test := match code.operation b last with
+      | 24 when cells.load b (last + 4) = 1 -> match cells.load4 b (last + 6) with
+        | 0 -> stand.operand b (last + 2) |> stand.definition b
+        | _ -> 0
+      | _                                   -> 0;
+    match stand.is_operation b test 16 with
+      | false -> bounds.most
+      | true  -> (
+        let x := stand.operand b (test + 2);
+        let y := stand.operand b (test + 4);
+        match cells.load b (last + 10) = n with
+          | true  -> match y = v with
+            | true  -> limit b from x limits
+            | false -> bounds.most
+          | false -> match x = v with
+            | false -> bounds.most
+            | true  -> limit b from y limits |> one_less
+      )
+  )
+
+let one_less : u32 -> u32 :=
+  | k -> match k with
+    | 0 -> 0
+    | _ -> k - 1
+
+let limit : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n v limits -> match limits with
+    | 0 -> bounds.most
+    | _ -> greatest b n v (limits - 1)
+
+let prepare : bytes -> u32 :=
+  | b -> match cells.load4 b state with
+    | wanted when wanted = ready -> 0
+    | wanted -> (
+      let _ := cells.clear b ways (ways + 2 * places.block_room);
+      let _ := each_block b (wanted - 1) 0;
+      cells.store4 b state ready
+    )
+
+let each_block : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n := flow.nth b reached k;
+      let (way, left) := flow.ending b n |> code.first_edge b;
+      let _ := each_way b n way left;
+      each_block b reached (k + 1)
+    )
+
+let each_way : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let row := cells.load b way |> way_row;
+      let _   := match cells.load b row with
+        | 0 -> cells.store b row (n + 1)
+        | _ -> cells.store b row several;
+      each_way b n following rest
+    )

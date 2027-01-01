@@ -18,6 +18,13 @@ Stores, `copy`, `fill`, opaque calls, and atomics increment memory state. A load
   A step covers one [call](imports.md#what-a-pass-may-assume) or up to
   four plain stores that form a single interval. Per-address lists inspect
   at most five accesses to bound the work on loops over many addresses.
+- Two elements of one array keep their fields apart if neither product can wrap
+  ([elements.lyr](elements.lyr)). With records of 56 bytes and both indices below 5,
+  the distance of two fields is theirs in one record plus a multiple of 56. So a write
+  to `bodies[j].vx` leaves what is known of `bodies[i].x`, for equal indices too. The
+  bounds come from comparisons above the block that defines each address, through at most
+  16 blocks and two limits that are values. A common word such as the start of a vec
+  falls out first. A record of 64 bytes needs no bound.
 - **Load-to-param promotion ([joined.lyr](joined.lyr)):** Turns a `load32` into a block parameter when every predecessor knows the word and nothing mutates memory before it (prefers literals then params; [translates params](../../tests/compiler/coda/graph/forward.md#memory-versions) across edges; skips unvisited loop headers and blocks with 128 inputs):
 
 ```text
