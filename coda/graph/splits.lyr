@@ -1,0 +1,210 @@
+// Blocks that give values new names, for aside.lyr and the writer. Such a block takes the
+// old value as one more input. The code that it dominates reads that input in place of the
+// old one. Both are the same word at any time, so each of these renames is right by itself.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.stand
+
+let env.package.graph.pen.(cell)
+
+let env.package.graph.graft.(number_of, set_number)
+
+// The mark for stand.mark_loops.
+let {pub} kind := 14
+
+// Two bytes for each block: the nearest split at or above it, or 0. No function is written
+// in place of a call at the same time, so the table of that has the room.
+let near      := stand.grafted
+
+let counts    := near + 2 * places.block_room
+
+let row_count := counts + 2
+
+// The split whose names hold in the block that is written.
+let current := counts + 4
+
+// A split has the one above it, its first row, its last row and how many it has.
+let rooms      := counts + 6
+
+let {pub} most := 16
+
+// A row has the old value, the row behind it, the new number and the one from before.
+let rows     := rooms + 8 * (most + 1)
+
+let row_room := 1024
+
+let split : u32 -> u32 :=
+  | s -> rooms + 8 * s
+
+let row : u32 -> u32 :=
+  | i -> rows + 12 * i
+
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b count -> (
+    let _ := cells.clear b near (near + 2 * count);
+    let _ := cells.store4 b counts 0;
+    cells.store b current 0
+  )
+
+// The split at a block, before `settle`, or 0.
+let {pub} at : bytes -> u32 -> u32 :=
+  | b n -> cells.load b (near + 2 * n)
+
+// Make block n a split if it is none yet. Return its number, or 0 without room.
+let {pub} open : bytes -> u32 -> u32 :=
+  | b n -> match at b n with
+    | 0 -> match cells.load b counts with
+      | s when s = most -> 0
+      | s -> (
+        let _ := cells.store b counts (s + 1);
+        let _ := cells.store b (near + 2 * n) (s + 1);
+        let _ := cells.store4 b (split (s + 1)) 0;
+        let _ := cells.store4 b (split (s + 1) + 4) 0;
+        s + 1
+      )
+    | s -> s
+
+// Whether so many more rows fit.
+let {pub} has_room : bytes -> u32 -> bool :=
+  | b more -> cells.load b row_count + more < row_room
+
+// Let split s rename v, once.
+let {pub} take : bytes -> u32 -> u32 -> u32 :=
+  | b s v -> match has b (first_row b s) v with
+    | true  -> 0
+    | false -> (
+      let i := cells.load b row_count + 1;
+      let _ := cells.store b row_count i;
+      let _ := cells.store b (row i) v;
+      let _ := cells.store b (row i + 2) 0;
+      let _ := match cells.load b (split s + 4) with
+        | 0    -> cells.store b (split s    + 2) i
+        | last -> cells.store b (row   last + 2) i;
+      let _ := cells.store b (split s + 4) i;
+      cells.load b (split s + 6) + 1 |> cells.store b (split s + 6)
+    )
+
+let first_row : bytes -> u32 -> u32 :=
+  | b s -> cells.load b (split s + 2)
+
+let has : bytes -> u32 -> u32 -> bool :=
+  | b i v -> match i with
+    | 0 -> false
+    | _ when cells.load b (row i) = v -> true
+    | _                               -> has b (cells.load b (row i + 2)) v
+
+// Once all splits are known, find the nearest one for every block.
+let {pub} settle : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> stand.mark_loops b kind
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let over := match k with
+        | 0 -> 0
+        | _ -> at b (flow.parent b n);
+      let _ := match at b n with
+        | 0 -> cells.store b (near + 2 * n) over
+        | s -> cells.store b (split s) over;
+      settle b reached (k + 1)
+    )
+
+// The split that stands at the start of block n, or 0. The entry never has one.
+let here : bytes -> u32 -> u32 :=
+  | b n -> match n with
+    | 0 -> 0
+    | _ -> match at b n with
+      | 0 -> 0
+      | s -> match at b (flow.parent b n) = s with
+        | true  -> 0
+        | false -> s
+
+// How many inputs block n gets.
+let {pub} more : bytes -> u32 -> u32 :=
+  | b n -> match here b n with
+    | 0 -> 0
+    | s -> cells.load b (split s + 6)
+
+// Enter block n: the names of the split above hold, and the block writes its own inputs.
+let {pub} inputs : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b n to value -> (
+    let s     := here b n;
+    let above := match s with
+      | 0 -> at b n
+      | _ -> cells.load b (split s);
+    let _ := match above = cells.load b current with
+      | true  -> 0
+      | false -> (
+        let _ := leave b (cells.load b current);
+        enter b above
+      );
+    match s with
+      | 0 -> (
+        let _ := cells.store b current above;
+        (to, value)
+      )
+      | _ -> (
+        let _ := cells.store b current s;
+        first_row b s |> types b to value
+      )
+  )
+
+let types : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b to value i -> match i with
+    | 0 -> (to, value)
+    | _ -> (
+      let v := cells.load b (row i);
+      let _ := cells.store4 b (row i + 4) value;
+      let _ := cells.store4 b (row i + 8) (number_of b v);
+      let _ := set_number b v value;
+      cells.load b (row i + 2) |> types b (cell b (homes.type b v) to) (value + 1)
+    )
+
+// Take the names of a split and of those above it back.
+let leave : bytes -> u32 -> u32 :=
+  | b s -> match s with
+    | 0 -> 0
+    | _ -> (
+      let _ := first_row b s |> rename b 8;
+      cells.load b (split s) |> leave b
+    )
+
+let enter : bytes -> u32 -> u32 :=
+  | b s -> match s with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.load b (split s) |> enter b;
+      first_row b s |> rename b 4
+    )
+
+let rename : bytes -> u32 -> u32 -> u32 :=
+  | b which i -> match i with
+    | 0 -> 0
+    | _ -> (
+      let _ := cells.load4 b (row i + which) |> set_number b (cells.load b (row i));
+      cells.load b (row i + 2) |> rename b which
+    )
+
+// What the block that is written gives to block n, by the names that hold in it.
+let {pub} gift : bytes -> u32 -> u32 -> u32 :=
+  | b n to -> match here b n with
+    | 0 -> to
+    | s -> first_row b s |> gifts b to
+
+let gifts : bytes -> u32 -> u32 -> u32 :=
+  | b to i -> match i with
+    | 0 -> to
+    | _ -> (
+      let own := cells.load b (row i) |> number_of b;
+      cells.load b (row i + 2) |> gifts b (cell b own to)
+    )

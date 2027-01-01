@@ -1,0 +1,525 @@
+// Put the values of a loop aside around a call that only some turns make.
+//
+//   loop (a b)                         loop (a b)
+//     ? rare { 0 -> next, _ -> slow }      ? rare { 0 -> next(a, b), _ -> slow(a, b) }
+//   slow:                        ->    slow (c d):
+//     call f                             call f
+//     to next                             to next(c, d)
+//   next:                              next (e f):
+//     ... a ... b                        ... e ... f
+//
+// The lowerer gives each value one place for its whole life, and a call leaves only some
+// registers alone. So with a few more values across the call, each turn of the loop loads
+// and stores them, even if none makes the call. With a name of their own in the arm, only
+// the values there need such a place, and the two edges move them.
+//
+// The quiet way of a loop has the blocks on a way through a whole turn without a call. An
+// arm starts at a block behind the quiet way that leads to a call, and it has all that this
+// block dominates. Everything that leaves an arm goes to one block behind it, out of the
+// function or on to the next turn. splits.lyr holds the new names. No choice here can make
+// a module wrong, as the new name has the value of the old one wherever it holds.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.stand
+
+let env.package.graph.stand.(operand)
+
+let env.package.graph.rings
+
+let env.package.graph.splits
+
+// One byte for each block: whether it calls.
+let calls := rings.stop
+
+// Whether a way leads from the block to the next turn, and whether one without calls does.
+let turns := calls + places.block_room
+
+let tails := turns + places.block_room
+
+// Whether the block is on the quiet way.
+let quiet := tails + places.block_room
+
+// Whether a run can come to the block from behind an arm in the same turn.
+let later := quiet + places.block_room
+
+// One byte for each value: the sum of `inside`, `after`, `elsewhere` and `counted`.
+let marks     := later + places.block_room
+
+let inside    := 1
+
+let after     := 2
+
+let elsewhere := 4
+
+let counted   := 8
+
+// How many words the loop brings along, how many of them the arm could rename, how many
+// wider values, and the work that is left.
+let brought  := marks + places.value_room
+
+let words_in := brought + 4
+
+let wide_in  := brought + 8
+
+let patience := brought + 12
+
+// Stands for the block behind an arm if there is none, and if there are several.
+let nobody  := 65535
+
+let several := 65534
+
+// `kept` is how many registers for words a call leaves alone. Return how many values got
+// other names.
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values kept -> match find_calls b reached 0 0 with
+    | 0 -> 0
+    | _ -> match rings.find b reached count with
+      | 0 -> 0
+      | _ -> (
+        let _ := splits.begin b count;
+        let _ := cells.store4 b patience (32 * reached);
+        match loops b reached values kept reached 0 with
+          | 0     -> 0
+          | found -> (
+            let _ := splits.settle b reached 0;
+            found
+          )
+      )
+
+let find_calls : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k found -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let last := flow.ending b n;
+      let here := first_call b (flow.start b n |> code.after_list b) last;
+      let call := match here with
+        | _ when here = last -> 0
+        | _                  -> 1;
+      let _ := put (b, calls + n, call);
+      find_calls b reached (k + 1) (found + call)
+    )
+
+// The first call from a place on, or the end of the block.
+let first_call : bytes -> u32 -> u32 -> u32 :=
+  | b at last -> match at with
+    | _ when at = last -> last
+    | _ when words.is_plain (code.operation b at) -> first_call b (code.after b at) last
+    | _ -> match code.form b at with
+      | words.calling     -> at
+      | words.calling_ref -> at
+      | words.spawning    -> at
+      | words.joining     -> at
+      | _                 -> first_call b (code.after b at) last
+
+// Inner loops come behind the ones around them, so they have their turn first.
+let loops : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached values kept left found -> match left with
+    | 0 -> found
+    | _ -> (
+      let k    := left - 1;
+      let h    := flow.nth b reached k;
+      let last := k + flow.weight b h;
+      let more := match rings.is_header b h with
+        | false -> 0
+        | true  -> match spend b (last - k) with
+          | false -> 0
+          | true  -> loop b reached values kept (h, k, last);
+      loops b reached values kept k (found + more)
+    )
+
+let spend : bytes -> u32 -> bool :=
+  | b steps -> match cells.load4 b patience with
+    | left when left < steps -> false
+    | left -> (
+      let _ := cells.store4 b patience (left - steps);
+      true
+    )
+
+// A loop has its first block, the place of that and the place behind what it dominates.
+let loop : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) -> u32 :=
+  | b reached values kept it -> (
+    let (h, k, last) := it;
+    let _ := find_tails b reached h k last;
+    match get (b, tails + h) with
+      | 0 -> 0
+      | _ -> (
+        let _ := cells.clear b quiet (quiet + places.block_room);
+        let _ := put (b, quiet + h, 1);
+        arms b reached values kept it k 0
+      )
+  )
+
+// Each edge leads to a later block or back in a loop. Those back to another loop inside of
+// this one say nothing, as its first block has a way out.
+let find_tails : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached h first left -> match left with
+    | _ when left = first -> 0
+    | _ -> (
+      let n := flow.nth b reached (left - 1);
+      let (way, count) := flow.ending b n |> code.first_edge b;
+      let turn := onward b turns h n way count;
+      let tail := match get (b, calls + n) with
+        | 0 -> onward b tails h n way count
+        | _ -> 0;
+      let _ := put (b, turns + n, turn);
+      let _ := put (b, tails + n, tail);
+      find_tails b reached h first (left - 1)
+    )
+
+let onward : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b table h n way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let to := cells.load b way;
+      let (following, rest) := code.next_edge b way left;
+      match true with
+        | _ when to = h -> 1
+        | _ when is_onward b h n to table -> 1
+        | _                               -> onward b table h n following rest
+    )
+
+let is_onward : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h n to table -> match flow.order b to < flow.order b n with
+    | false -> false
+    | true  -> match flow.dominates b h to with
+      | false -> false
+      | true  -> get (b, table + to) = 1
+
+// Go along the quiet way, and look at each block where it ends.
+let arms : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | b reached values kept it k found -> (
+    let (h, _, last) := it;
+    match k with
+      | _ when k = last -> found
+      | _ -> (
+        let n := flow.nth b reached k;
+        match get (b, quiet + n) with
+          | 1 -> (
+            let (way, left) := flow.ending b n |> code.first_edge b;
+            let _ := lead_on b h n way left;
+            arms b reached values kept it (k + 1) found
+          )
+          | _ -> (
+            // What this block dominates follows it, and belongs to the same arm.
+            let next := k + flow.weight b n;
+            let more := match is_arm b reached n k next with
+              | false -> 0
+              | true  -> arm b reached values kept it n;
+            arms b reached values kept it next (found + more)
+          )
+      )
+  )
+
+let lead_on : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h n way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let to := cells.load b way;
+      let _  := match is_onward b h n to tails with
+        | true  -> put (b, quiet + to, 1)
+        | false -> 0;
+      let (following, rest) := code.next_edge b way left;
+      lead_on b h n following rest
+    )
+
+// A block that only other arms lead to has no quiet one above it that decides, but the
+// block that dominates it is on the quiet way all the same.
+let is_arm : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached n k next -> match splits.at b n with
+    | 0 -> has_call b reached k next
+    | _ -> false
+
+let has_call : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b reached k last -> match k with
+    | _ when k = last -> false
+    | _ when get (b, calls + flow.nth b reached k) = 1 -> true
+    | _ -> has_call b reached (k + 1) last
+
+let arm : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
+  | b reached values kept it e -> (
+    let (h, first, last) := it;
+    let k      := reached - flow.order b e;
+    let behind := way_out b reached h e k (k + flow.weight b e) nobody;
+    match behind with
+      | 65534 -> 0
+      | _     -> match spend b (4 * (last - first)) with
+        | false -> 0
+        | true  -> (
+          let _ := cells.clear b marks (marks + values + values % 2);
+          let _ := cells.store4 b brought  0;
+          let _ := cells.store4 b words_in 0;
+          let _ := cells.store4 b wide_in  0;
+          let _ := cells.clear b later (later + places.block_room);
+          let _ := match behind with
+            | 65535 -> 0
+            | _     -> (
+              let _ := put (b, later + behind, 1);
+              go_on b reached h (reached - flow.order b behind) last
+            );
+          let _ := blocks b reached (h, e, behind) first last;
+          let _ := count_marks b 0 values;
+          rename b values kept e behind
+        )
+  )
+
+// The only block that the ways out of an arm lead to, `nobody`, or `several`. That also
+// stands for a loop inside of this one that goes on behind the arm.
+let way_out : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached h e k last found -> match k with
+    | _ when k = last        -> found
+    | _ when found = several -> found
+    | _ -> (
+      let (way, left) := flow.nth b reached k |> flow.ending b |> code.first_edge b;
+      edges_out b h e way left found |> way_out b reached h e (k + 1) last
+    )
+
+let edges_out : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h e way left found -> match left with
+    | 0 -> found
+    | _ -> (
+      let to := cells.load b way;
+      let (following, rest) := code.next_edge b way left;
+      match true with
+        | _ when to = h                -> edges_out b h e following rest found
+        | _ when flow.dominates b e to -> edges_out b h e following rest found
+        | _ when flow.order b e < flow.order b to -> several
+        | _ when found = nobody -> edges_out b h e following rest to
+        | _ when found = to     -> edges_out b h e following rest found
+        | _                     -> several
+    )
+
+// The next turn makes the values of the loop again, so stop in front of it.
+let go_on : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached h k last -> match k < last with
+    // The block behind an arm can also lie past all that the loop dominates.
+    | false -> 0
+    | true  -> (
+      let n := flow.nth b reached k;
+      let _ := match get (b, later + n) with
+        | 0 -> 0
+        | _ -> (
+          let (way, left) := flow.ending b n |> code.first_edge b;
+          reach b h n way left
+        );
+      go_on b reached h (k + 1) last
+    )
+
+let reach : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h n way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let to := cells.load b way;
+      let _  := match to with
+        | _ when to = h -> 0
+        | _ when flow.order b to < flow.order b n -> put (b, later + to, 1)
+        | _                                       -> 0;
+      let (following, rest) := code.next_edge b way left;
+      reach b h n following rest
+    )
+
+// Note where each value is read. An arm has the first block of the loop, its own first
+// block and the one behind it.
+let blocks : bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | b reached arm k last -> match k with
+    | _ when k = last -> 0
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let at   := flow.start b n |> code.after_list b;
+      let stop := flow.ending b n;
+      let zone := zone_of b arm n;
+      let (_, e, _) := arm;
+      let _ := match n = e with
+        | false -> body b arm zone at stop
+        | true  -> up_to_call b arm at stop;
+      let _ := code.last_operands b stop |> operands b arm zone;
+      let (way, left) := code.first_edge b stop;
+      let _ := edges b arm zone way left;
+      blocks b reached arm (k + 1) last
+    )
+
+// What an arm reads up to its first call need not last over it.
+let up_to_call : bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | b arm at stop -> (
+    let call := first_call b at stop;
+    let _    := body b arm 0 at call;
+    match call with
+      | _ when call = stop -> 0
+      | _ -> (
+        let next := code.after b call;
+        let _    := code.operands_to b call next |> operands b arm 0;
+        body b arm inside next stop
+      )
+  )
+
+// What a read in block n says: `inside` the arm, `after` it, or at a place behind it that
+// other ways lead to as well, where the old name has to last. Any other read comes before
+// the arm, beside it or in another turn.
+let zone_of : bytes -> (u32, u32, u32) -> u32 -> u32 :=
+  | b arm n -> (
+    let (_, e, behind) := arm;
+    match true with
+      | _ when flow.dominates b e n      -> inside
+      | _ when behind = nobody           -> 0
+      | _ when flow.dominates b behind n -> after
+      | _ when get (b, later + n) = 1    -> elsewhere
+      | _                                -> 0
+  )
+
+let body : bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | b arm zone at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let next := code.after b at;
+      let _    := code.operands_to b at next |> operands b arm zone;
+      body b arm zone next stop
+    )
+
+let edges : bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | b arm zone way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := operands b arm zone (0, way + 4, code.after_edge b way);
+      let (following, rest) := code.next_edge b way left;
+      edges b arm zone following rest
+    )
+
+let operands : bytes -> (u32, u32, u32) -> u32 -> (u32, u32, u32) -> u32 :=
+  | b arm zone list -> (
+    let (one, from, stop) := list;
+    let _ := match one with
+      | 0 -> 0
+      | _ -> operand b one |> observe b arm zone;
+    each_operand b arm zone from stop
+  )
+
+let each_operand : bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | b arm zone at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := operand b at |> observe b arm zone;
+      each_operand b arm zone (at + 2) stop
+    )
+
+// A value from in front of the loop lasts through each turn whatever the arm does. One that
+// the loop makes again in every turn can change its name behind the arm.
+let observe : bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | b arm zone v -> match stand.meaning_of v with
+    | stand.known -> 0
+    | stand.other_value -> (
+      let (h, e, behind) := arm;
+      let from := homes.block b v;
+      match flow.dominates b h from with
+        | false -> note b v counted
+        | true  -> match true with
+          | _ when zone = 0                -> 0
+          | _ when flow.dominates b e from -> 0
+          | _ when is_behind b behind from -> 0
+          | _                              -> note b v zone
+    )
+
+let is_behind : bytes -> u32 -> u32 -> bool :=
+  | b behind n -> match behind with
+    | 65535 -> false
+    | _     -> flow.dominates b behind n
+
+let note : bytes -> u32 -> u32 -> u32 :=
+  | b v bit -> (
+    let had := get (b, marks + v);
+    match had / bit % 2 with
+      | 1 -> 0
+      | _ -> put (b, marks + v, had + bit)
+  )
+
+// Whether the arm can rename a value, by its marks.
+let is_free : u32 -> bool :=
+  | had -> match had with
+    | 0 -> false
+    | _ -> had < elsewhere
+
+let is_literal : bytes -> u32 -> bool :=
+  | b v -> match stand.definition b v with
+    | 0  -> false
+    | at -> match code.operation b at with
+      | 0   -> true
+      | 62  -> true
+      | 100 -> true
+      | _   -> false
+
+let count_marks : bytes -> u32 -> u32 -> u32 :=
+  | b v values -> match v with
+    | _ when v = values -> 0
+    | _ -> (
+      let had := get (b, marks + v);
+      let _   := match had with
+        | 0 -> 0
+        | _ when is_literal b v     -> put (b, marks + v, 0)
+        | _ when 1 < homes.type b v -> match is_free had with
+          | true  -> count_one b wide_in
+          | false -> 0
+        | _ when is_free had -> count_one b words_in
+        | _                  -> count_one b brought;
+      count_marks b (v + 1) values
+    )
+
+let count_one : bytes -> u32 -> u32 :=
+  | b place -> cells.load4 b place + 1 |> cells.store4 b place
+
+// A call leaves no register for a float or a vector alone. As long as there are enough for
+// all words, moving these would only cost.
+let rename : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b values kept e behind -> (
+    let words := cells.load4 b words_in;
+    let wides := cells.load4 b wide_in;
+    let few   := words + cells.load4 b brought < kept + 1;
+    let count := match few with
+      | true  -> wides
+      | false -> words + wides;
+    match count with
+      | 0 -> 0
+      | _ -> match splits.has_room b (2 * count) with
+        | false -> 0
+        | true  -> match splits.open b e with
+          | 0 -> 0
+          | s -> take_all b 0 values s behind few 0
+  )
+
+let take_all : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b v values s behind only_wide found -> match v with
+    | _ when v = values -> found
+    | _ -> (
+      let had  := get (b, marks + v);
+      let goes := match is_free had with
+        | false -> false
+        | true  -> match only_wide with
+          | false -> true
+          | true  -> 1 < homes.type b v;
+      let more := match goes with
+        | false -> 0
+        | true  -> take_one b v had s behind;
+      take_all b (v + 1) values s behind only_wide (found + more)
+    )
+
+let take_one : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v had s behind -> (
+    let _ := splits.take b s v;
+    let _ := match had < after with
+      | true  -> 0
+      | false -> match splits.open b behind with
+        | 0 -> 0
+        | t -> splits.take b t v;
+    1
+  )

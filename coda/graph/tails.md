@@ -178,3 +178,42 @@ The new first block makes the one jump more. A module does not say how often
 a function turns, so the pass takes t as 8. If a call makes fewer turns, it
 loses at most 2 * m + 1 steps. The engine confirms these counts in
 [steps.txt](../../tests/compiler/coda/graph/steps.txt).
+
+## Values beside a rare call
+
+The [lowerer](../machine/README.md#where-values-live) gives a value one spot for its
+whole life, and a call leaves five registers for words alone on x86-64 and seven on
+aarch64. A loop that calls in only one arm used to load and store the values past those on
+every turn, also on turns without the call. [aside.lyr](aside.lyr) passes such values to
+the arm as inputs, and the arm passes them on to the block behind it:
+
+```text
+? %t { 3 ↦ ^slow, _ ↦ ^next(%x) }     ? %t { 3 ↦ ^slow(%a), _ ↦ ^next(%x, %a) }
+^slow:                                ^slow(%b: i32):
+  %r := @f()                            %r := @f()
+  → ^next(%r)                           → ^next(%r, %b)
+^next(%y: i32):                       ^next(%y: i32, %c: i32):
+  ... %a ...                            ... %c ...
+```
+
+Now only `%b` lasts over the call. The edges move the values, and the others keep their
+registers. [splits.lyr](splits.lyr) holds the names and [joined.lyr](joined.lyr) writes the
+inputs. Every name has the value of the old one wherever it holds, so the choice of the
+values decides about speed only:
+
+- The loop needs a way through a whole turn without a call. An arm is what one block
+  behind that way dominates, and it may lead to one block behind it, out of the function or
+  to the next turn.
+- The value is made in the loop. One from in front of it lasts through each turn anyway.
+- It is read behind the call in the arm or in what the block behind the arm dominates, and
+  in no block that a run can reach around that one in the same turn.
+- There are more words than registers for them. A float or a vector always goes, as a call
+  leaves no register for one alone.
+
+A function gets at most 16 such blocks and 1,023 new inputs, and the search may look at 32
+times as many blocks as the function has. In
+[rare_calls.coda](../../tests/compiler/coda/graph/modules/rare_calls.coda)
+([result](../../tests/compiler/coda/graph/modules/rare_calls_less.coda)) `rare`, `two` and
+`real` change. `always` calls on each turn, `few` has registers for all, `leaves` reads only
+two words behind its call, `shared` has another way around the block behind the arm, and the
+arm of `escape` leads out of the loop.
