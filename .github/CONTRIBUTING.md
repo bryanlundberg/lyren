@@ -103,6 +103,8 @@ all commits since the last one that passed.
 
 The [Nix workflow](workflows/nix.yml) runs in a pull request only if it changes the Nix
 files, `x` or `x.sh`. Other changes to the compiler and the tools meet Nix on main.
+The [distributions workflow](workflows/distributions.yml) boots on Alpine, Ubuntu 22.04
+and Fedora after a change of the boot or the host code of `lyr`, and every Monday.
 
 The jobs `check`, `native`, `processors` and `components` start after `bootstrap` ends.
 In a pull request they are skipped unless it passed. Other events run them either way.

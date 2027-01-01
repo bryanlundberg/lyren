@@ -3,7 +3,9 @@
 [The launcher](tools/boot.lyr) builds the native site tools from a trusted
 checkout without an installed Lyren compiler. It needs one separately trusted
 Linux executable built from this source, an executable work directory and
-GNU `/usr/bin/sha256sum`. It runs every program by path with an explicit
+`sha256sum`. It looks for that one in the
+[directories of the system](../lyren/build/native/README.md#programs-of-the-system)
+before `PATH`. It runs every program by path with an explicit
 argument vector and empty environment. Use an isolated checkout without
 credentials. The build runs project code with the caller's permissions.
 

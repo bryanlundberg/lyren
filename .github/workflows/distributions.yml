@@ -1,0 +1,54 @@
+name: Distributions
+on:
+  # A boot takes its programs from the system. So this runs after a change of what starts
+  # them, and once a week since the images change too. NixOS has its job in nix.yml.
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    paths: &boot
+      - x
+      - .x/boot.sh
+      - .x/first_stage.sh
+      - .x/join.sh
+      - lyren/build/native/**
+      - .github/workflows/distributions.yml
+  push:
+    branches: [main]
+    paths: *boot
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions: {contents: read}
+concurrency:
+  group: distributions-${{ github.event.pull_request.number || github.event_name == 'push' && 'main' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  boot:
+    if: github.event.action != 'closed'
+    name: ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Alpine has BusyBox in place of the GNU programs and musl in place of glibc. Ubuntu
+        # 22.04 has older ones than the runner, and Fedora newer ones.
+        include:
+          - image: alpine:3.22
+            prepare: apk add --no-cache bash git
+          - image: ubuntu:22.04
+            prepare: apt-get update && apt-get install -y --no-install-recommends git
+          - image: fedora:42
+            prepare: dnf install -y git-core findutils diffutils
+    steps:
+      - {uses: actions/checkout@v7, with: {persist-credentials: false}}
+      # The checkout is a copy, because git wants to own it.
+      - name: Boot and check with the programs of the distribution
+        env:
+          IMAGE: ${{ matrix.image }}
+          PREPARE: ${{ matrix.prepare }}
+        run: |
+          docker run --rm -v "$PWD:/checkout:ro" -e PREPARE "$IMAGE" sh -euc '
+            sh -euc "$PREPARE"
+            cp -R /checkout /lyren && cd /lyren && ./x boot && ./x check'

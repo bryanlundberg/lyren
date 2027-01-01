@@ -181,7 +181,9 @@ find every other program on `PATH`. An installed `lyr`
 [looks into the directories of the system first](../lyren/build/native/README.md#programs-of-the-system),
 so a project that extends `PATH` cannot replace one of its programs. The
 [Nix workflow](../.github/workflows/nix.yml) boots and checks the repository in an image
-that has no other program in `/bin` and `/usr/bin`.
+that has no other program in `/bin` and `/usr/bin`. The [distributions
+workflow](../.github/workflows/distributions.yml) does the same on Alpine, Ubuntu 22.04
+and Fedora. The [native suites](../tests/compiler/native/README.md) still need GNU `env`.
 
 ## On Windows
 

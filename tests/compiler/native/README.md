@@ -53,8 +53,8 @@ variable.
 
 Some fixed paths are left: those of the emulators and of the C compilers, and those in
 suites that run without this runner, such as [tools](../tools/). The runner also needs
-the option `-C` of `env`, which BusyBox lacks. See
-[#5033](https://github.com/lyren-lang/lyren/issues/5033).
+the option `-C` of `env`, and some suites `--default-signal`. BusyBox has neither, so the
+suites need GNU coreutils on Alpine, and a boot does not.
 
 ## Build
 
