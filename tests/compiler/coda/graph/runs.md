@@ -1,6 +1,6 @@
 # Runs of a module
 
-[Suite 51](runs.lyr) reads [runs.txt](runs.txt) and [arithmetic.txt](arithmetic.txt) via `pure_runs` in [requests.lyr](requests.lyr). Each line is `NAME | MODULE | REQUEST | ANSWER`, a [request](../../../../coda/graph/README.md#run-a-module) to the interpreter with hand-computed answers including fuel (`sum 5`: 2 transitions before loop, 5 per round, 2 after).
+[Suite 51](runs.lyr) reads [runs.txt](runs.txt), [arithmetic.txt](arithmetic.txt) and [machine_forms.txt](machine_forms.txt) via `pure_runs` in [requests.lyr](requests.lyr). Each line is `NAME | MODULE | REQUEST | ANSWER`, a [request](../../../../coda/graph/README.md#run-a-module) to the interpreter with hand-computed answers including fuel (`sum 5`: 2 transitions before loop, 5 per round, 2 after).
 
 [beside.lyr](beside.lyr) prepares tools once: a private copy runs pure, short, action, and send tables plus scenario coverage on the same action rows; the original directory runs memory/host checks and eight altered compilers, reading the flat table once and verifying equal row counts across passes. Each row runs in its own child, and the parent prints the private copy's reports together at the end. Compare two runs by counts in both groups, the scenario coverage line, and the eight wrong compilers; compare fresh runs only (reused passes have zero runtime).
 

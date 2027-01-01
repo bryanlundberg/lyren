@@ -82,8 +82,8 @@ the wrapper and assembler. A generated module can change at the same path,
 so it goes through the disassembler every time.
 
 To check this part alone, compare the bytes of `program.cw` for each request
-of [runs.txt](graph/runs.txt), [arithmetic.txt](graph/arithmetic.txt) and
-[sends.txt](graph/sends.txt) that reaches `wrap_run`. Use a fresh directory
+of [runs.txt](graph/runs.txt), [arithmetic.txt](graph/arithmetic.txt),
+[machine_forms.txt](graph/machine_forms.txt) and [sends.txt](graph/sends.txt) that reaches `wrap_run`. Use a fresh directory
 for each lane. To check the other path, put the assembled `basics` and then
 `word_order` in `numbers.cw` in one directory. Wrap `100 add 2147483647 1`
 and then `300 tight 7 0`. Each must match the program from its named module.

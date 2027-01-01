@@ -202,7 +202,7 @@ In [floats.txt](floats.txt), `scale_four` adds `2 × √9 / 2` four times (`/-0`
 `0/0` -> canonical NaN); in `checked`, `-1` traps after 2 units, `2^32` spends 5 units,
 and 0 turns skip conversions. Three differential checks guard against wrong numbers
 (first and third run the longest pass order): (1) completed runs across `runs.txt`,
-`arithmetic.txt`, `brief.txt`, `actions.txt`, `remaining_actions.txt`,
+`arithmetic.txt`, `machine_forms.txt`, `brief.txt`, `actions.txt`, `remaining_actions.txt`,
 `access_actions.txt`, `loop_actions.txt`, `slot_actions.txt`, `field_actions.txt`,
 `sends.txt`, `flat.txt`, `rewrites.txt`, `data.txt`, `floats.txt`, `references.txt`,
 `atomics.txt`, `threads.txt`, `vectors.txt`, `features.txt`, and 532 `numbers.json`
