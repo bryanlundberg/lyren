@@ -1,0 +1,148 @@
+// The large blocks of the request heap of a program, in units of 16 KiB. requests.lyr has
+// the small ones, whose sizes are 8 * 2^k bytes up to 64 KiB, and takes the memory for them
+// from here. The class of a block says which it is:
+//
+//   0 to 13    8 * 2^k bytes, on the free list of its size
+//   14 to 24   8 * 2^k bytes, as 2^(k - 11) units. A text has such a block, since its
+//              length alone has to tell the size
+//   25         more than a text or a box can have, and there is no such block
+//   32 + n     n units, for the buffer of a vec
+//
+// Every free run of units is as long as it can be: a block that comes back joins the free
+// runs on both sides of it. So two vecs that grow in turn leave one run behind and not one
+// block for each size they had. A vec grows where it is if the units behind it are free.
+// pages_rt.lyr has the functions.
+//
+// On Linux and macOS the system gets the pages of free runs back. It takes time to ask for
+// them again, so up to 1 MiB stays. If a program asks for a run that went back, it works
+// in rounds, and the heap keeps twice as much as that from then on, up to 32 MiB.
+//
+// What is free stands in front of the heap, so nothing is written into a free unit. The
+// table starts right behind the frames. So in most programs the words of both are in one
+// page of 4 KiB, which the code for aarch64 keeps in a register, see its pages.lyr:
+//
+//   +0      19 words, the first run with 2^i to 2^(i + 1) - 1 units
+//   +76     the units of free runs that the system has not got back
+//   +80     how many more of them may stay than 64
+//   +84     the lock of a program with workers: 0, 1, or 2 if a thread waits for it
+//   +128    16 bytes for nothing, and then for each unit. The first unit of a free run has
+//           its length, the next run and the one before in its list, each as the number of
+//           its first unit from 1 on or 0, and how many units the system has not got back.
+//           The last unit has the length, too. All others have a length of 0
+//
+// The word at the start of the request header says where the heap has never been.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let unit_bytes := 16384
+
+let unit_shift := 14
+
+// The classes of blocks that are no units.
+let small_classes := 14
+
+let small_most    := 65536
+
+let unit_class    := 32
+
+// Where the memory for small blocks goes on, and where it ends, in the request header.
+let small_next_off  := 64
+
+let small_limit_off := 68
+
+let runs_bins       := 19
+
+let runs_kept_off   := 76
+
+let runs_more_off   := 80
+
+let runs_lock_off   := 84
+
+let runs_rows       := 128
+
+// How many units stay without a reason, and how many at most.
+let kept_least := 64
+
+let kept_most  := 2048
+
+// A program for Linux or macOS. The pages that it never uses cost nothing there.
+let native_default_pages := 32000
+
+// Whether the unit has the heap of this file. Only its programs have one that lasts.
+let has_runs : bytes -> bool :=
+  | f -> match is_command f with
+    | true  -> false
+    | false -> fr_is_prog f
+
+// The bytes in front of the heap, for so many pages of the module.
+let runs_room : u32 -> u32 :=
+  | pages -> runs_rows + 64 + pages * (65536 / unit_bytes) * 16
+
+let runs_start : bytes -> u32 :=
+  | o -> load_word o out_runs_off
+
+// The class of a vec's buffer. A command has no units.
+let emit_buffer_class : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f size at -> (
+    let id := match has_runs f with
+      | true  -> rt_buffer_class
+      | false -> req_rt_class;
+    emit_rt_call_n e f id (ir_vlist_push e f size at) 1 1 at
+  )
+
+// How many bytes the largest buffer can have.
+let buffer_most : bytes -> u32 :=
+  | f -> match has_runs f with
+    | true  -> native_default_pages * 65536
+    | false -> req_max_bytes
+
+// The parts of pages_rt.lyr and the call of the system that they need.
+let pages_first      := 300
+
+let rt_buffer_grow   := 300
+
+let rt_buffer_shrink := 301
+
+let rt_buffer_class  := 302
+
+let rt_runs_grow     := 303
+
+let rt_runs_take     := 304
+
+let rt_runs_give     := 305
+
+let rt_runs_link     := 306
+
+let rt_runs_cut      := 307
+
+let rt_runs_bin      := 308
+
+let rt_pages_back    := 309
+
+let pages_call       := 310
+
+let pages_part_name : u32 -> bytes :=
+  | id -> match id with
+    | 300 -> "rt_buffer_grow"
+    | 301 -> "rt_buffer_shrink"
+    | 302 -> "rt_buffer_class"
+    | 303 -> "rt_runs_grow"
+    | 304 -> "rt_runs_take"
+    | 305 -> "rt_runs_give"
+    | 306 -> "rt_runs_link"
+    | 307 -> "rt_runs_cut"
+    | 308 -> "rt_runs_bin"
+    | 309 -> "rt_pages_back"
+    | _   -> "rt_call_pages"
+
+// madvise of Linux, and mmap of macOS, whose madvise promises no zeros.
+let pages_origin : bytes -> host_origin :=
+  | o -> match host_on_mac o with
+    | false -> host_system 28
+    | true  -> host_symbol "mmap"
+
+let pages_types : bytes -> (bytes, bytes) :=
+  | o -> match host_on_mac o with
+    | false -> ("pihi",    "l")
+    | true  -> ("plhiiil", "l")

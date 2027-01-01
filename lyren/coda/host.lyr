@@ -74,7 +74,6 @@ let host_name : u32 -> bytes :=
     | 55 -> "rt_wait"
     | 56 -> "rt_turn"
     | 57 -> "rt_turn_bytes"
-    | 58 -> "rt_req_grow"
     | 59 -> "rt_long_divide"
     | 60 -> "rt_socket_address"
     | 61 -> "rt_octets"
@@ -141,18 +140,19 @@ let host_c_stack := 32768
 let host_types_of : bytes -> u32 -> (bytes, bytes) :=
   | o id -> match id with
     | 130 when host_on_component o -> ("iiiii", "")
-    | _ when native_open - 1 < id  -> match host_on_component o with
+    | _ when id = pages_call       -> pages_types o
+    | _ when native_open - 1 < id -> match host_on_component o with
       | true  -> socket_types id
       | false -> native_import_types o id
-    | _ when native_takes o id     -> native_import_types o id
-    | _ when host_on_preview1 o    -> match id with
+    | _ when native_takes o id    -> native_import_types o id
+    | _ when host_on_preview1 o   -> match id with
       | 19 -> ("i", "")
       | 35 -> ("ii",   "i")
       | 36 -> ("ii",   "i")
       | 54 -> ("iiii", "i")
       | 55 -> ("iiii", "i")
       | _  -> (file_import_types id, "i")
-    | _ when more_first - 1 < id   -> more_import_types id
+    | _ when more_first - 1 < id  -> more_import_types id
     | 19 -> ("i", "")
     | 35 -> ("",  "i")
     | 36 -> ("i", "i")
@@ -194,7 +194,10 @@ let host_later_import : bytes -> u32 -> u32 :=
     | 77 when host_on_native o     -> net_socket
     | 111 when host_on_native o    -> native_open
     | 125 when host_on_native o    -> native_openat
+    | 130 when host_on_mac    o    -> pages_call
     | 130 when host_on_native o    -> run_first
+    | _ when id = run_base         -> pages_call
+    | _ when id = pages_call       -> 0
     // Keep the file identity query beside the other imports of wasi_filesystem.
     | 117 when host_on_component o -> more_identity
     | 130 when host_on_component o -> socket_listen
@@ -227,6 +230,7 @@ let host_origin := (
 
 let host_origin_for : bytes -> u32 -> host_origin :=
   | o id -> match true with
+    | _ when id = pages_call     -> pages_origin o
     | _ when host_on_native o    -> native_origin o id
     | _ when host_on_preview1 o  -> match id with
       | 35 -> host_wasi "args_sizes_get"
@@ -330,12 +334,16 @@ let ir_exact_mask_off : u32 := ir_host_mask_off + 16
 // That of programs_rt.lyr.
 let ir_run_mask_off : u32 := ir_host_mask_off + 20
 
+// That of pages_rt.lyr.
+let ir_heap_mask_off : u32 := ir_host_mask_off + 24
+
 let host_ask_nothing : bytes -> u32 :=
   | f -> (
     let _ := store_word f ir_host_mask_off 0;
     let _ := store_word f ir_file_mask_off 0;
     let _ := store_word f ir_more_mask_off 0;
     let _ := store_word f ir_run_mask_off  0;
+    let _ := store_word f ir_heap_mask_off 0;
     store_word f ir_exact_mask_off 0
   )
 
@@ -348,7 +356,8 @@ let ir_mask_of : u32 -> u32 :=
     | _ when id < exact_first     -> ir_more_mask_off
     | _ when id < run_first       -> ir_exact_mask_off
     | _ when id = rt_exact_divide -> ir_exact_mask_off
-    | _                           -> ir_run_mask_off
+    | _ when id < pages_first     -> ir_run_mask_off
+    | _                           -> ir_heap_mask_off
 
 let out_mask_of : u32 -> u32 :=
   | id -> match true with
@@ -358,7 +367,8 @@ let out_mask_of : u32 -> u32 :=
     | _ when id < exact_first     -> out_more_off
     | _ when id < run_first       -> out_exact_off
     | _ when id = rt_exact_divide -> out_exact_off
-    | _                           -> out_run_off
+    | _ when id < pages_first     -> out_run_off
+    | _                           -> out_heap_off
 
 let host_bit : u32 -> u32 :=
   | id -> match true with
@@ -372,7 +382,8 @@ let host_bit : u32 -> u32 :=
     | _ when id = rt_exact_divide -> coda_pow2 (rt_ratio_part   - exact_first)
     | _ when id < run_first       -> coda_pow2 (id - exact_first)
     | _ when id < find_first      -> coda_pow2 (id - run_first)
-    | _                           -> coda_pow2 find_bit
+    | _ when id < pages_first     -> coda_pow2 find_bit
+    | _                           -> coda_pow2 (id - pages_first)
 
 // End the exported `main : () -> ()` with the status of an `exit`: `tag` is 0 for
 // `success`, and any other one is `failure code`. The service `rt_exit` writes the output

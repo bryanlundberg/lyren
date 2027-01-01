@@ -5,6 +5,10 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.words
 
+let env.package.graph.places
+
+let env.package.graph.cells
+
 let env.package.machine.texts
 
 let env.package.arch.bank
@@ -18,6 +22,8 @@ let env.package.arch.layout
 let env.package.arch.floats
 
 let env.package.arch.cpu
+
+let env.package.system.addresses
 
 let env.package.system.order
 
@@ -98,8 +104,33 @@ let {pub} begin : bytes -> u32 -> u32 :=
       |> encoder.store b 1 encoder.rax (encoder.fixed layout.own_name)
       |> encoder.literal b encoder.stack layout.numbers 0
       |> store_number b layout.output layout.output_next
+      |> rest_of_memory b
       |> floats.begin b
       |> cpu.begin b
+
+// Ask for the pages behind these without a promise that the machine has as much. If the
+// system refuses, they have no access, and a program that uses them ends like one that
+// leaves its memory.
+let rest_of_memory : bytes -> u32 -> u32 :=
+  | b to -> match cells.load4 b places.memory with
+    | pages when addresses.first_pages < pages ->
+      encoder.literal b encoder.rdi (layout.memory + 65536 * addresses.first_pages) 0 to
+        |> encoder.literal b encoder.rsi (65536 * (pages - addresses.first_pages)) 0
+        |> encoder.literal b encoder.rdx read_and_write 0
+        |> encoder.literal b 10 only_there 0
+        |> encoder.literal b 8 4294967295 4294967295
+        |> encoder.literal b 9 0 0
+        |> encoder.literal b chosen give_memory 0
+        |> encoder.system_call b
+    | _                                        -> to
+
+// `mmap`, and what it takes: PROT_READ | PROT_WRITE, and MAP_PRIVATE | MAP_ANONYMOUS |
+// MAP_NORESERVE | MAP_FIXED_NOREPLACE.
+let give_memory    := 9
+
+let read_and_write := 3
+
+let only_there     := 1064994
 
 // The units that a program has, see start.lyr of the system.
 let {pub} units : bytes -> u32 -> u32 -> u32 -> u32 :=

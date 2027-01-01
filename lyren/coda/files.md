@@ -89,9 +89,9 @@ no call of the system reads single bytes:
 - `read_into` and `read_from` read behind the bytes of the vec, up to all the room that it has.
   Before reading a file, `read_into` queries `fstat` and reserves room for `old + st_size`
   (using the same doubling policy, so appending several files stays amortized) when it fits
-  within the 128 MiB block limit and exceeds the current capacity. With less than 4,096 bytes
+  in a [buffer](programs.md#large-blocks) and exceeds the current capacity. With less than 4,096 bytes
   of room the next ones come to a buffer first. A vec doubles, and one with more than half of
-  the largest [block](requests.lyr), 128 MiB, gets exactly that.
+  the largest buffer, 2,000 MiB, gets exactly that.
 - `gather_input` and `read_input_into` ask for 262,144 bytes at most, as
   [`env.std.host`](../std/next/host.md) says.
 - `read_to_string` reads to the unused part of the heap.

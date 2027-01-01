@@ -123,7 +123,34 @@ Check with [evaluate](../../coda/graph/README.md#run-a-module) before and after 
 
 ## 4. Requests
 
-Behind frames sits the `8 * 2^k`-byte free-list heap (headerless by default since droppers know [layout](../.x/spec/26-destruction.md#storage-obligations); cursor + per-`k` free lists live in fixed words before frames; `0` = empty): (1) ask provider (`arena` counts slots non-reclaimably per [25](../.x/spec/25-placement.md#destination-passing); `vec` matches [evaluator](../interpret/storage.md#vecs)); (2) pop free list or bump cursor with overflow checks; (3) on either refusal, roll back provider count and yield `oom` (`err (x, oom)` on `push`); (4) drop pushes block onto its free list. `vec` allocates new buffer before freeing old ([43](../.x/spec/43-operations.md#reserve-and-relocation)); size classes never coalesce (`<= 50%` internal waste + per-class high-water mark).
+Behind frames sits the `8 * 2^k`-byte free-list heap (headerless by default since droppers know [layout](../.x/spec/26-destruction.md#storage-obligations); cursor + per-`k` free lists live in fixed words before frames; `0` = empty): (1) ask provider (`arena` counts slots non-reclaimably per [25](../.x/spec/25-placement.md#destination-passing); `vec` matches [evaluator](../interpret/storage.md#vecs)); (2) pop free list or bump cursor with overflow checks; (3) on either refusal, roll back provider count and yield `oom` (`err (x, oom)` on `push`); (4) drop pushes block onto its free list. `vec` allocates new buffer before freeing old ([43](../.x/spec/43-operations.md#reserve-and-relocation)). Small size classes never coalesce (`<= 50%` internal waste + per-class high-water mark up to 64 KiB).
+
+### Large blocks
+
+In a program each block above 64 KiB is a run of units of 16 KiB. [pages.lyr](pages.lyr) has
+the tables for them, [pages_rt.lyr](pages_rt.lyr) the functions and
+[buffers_rt.lyr](buffers_rt.lyr) the growth of a vec. Small blocks take their memory from
+there too, 1 MiB at a time in a large heap.
+
+- **Free runs join.** A block that comes back becomes one run with the free ones beside it.
+  So two vecs that grow in turn leave no block behind for each size that they had.
+- **Growth.** `rt_buffer_grow` keeps a buffer whose block has room, or takes free units
+  behind it. Only otherwise the items move. Moving frees the old block 1 MiB at a time, so a
+  vec has its pages once and not twice. The capacity is always the number of slots that the
+  [specification](../.x/spec/43-operations.md#reserve-and-relocation) requests, also if the
+  block has room for more.
+- **Pages go back.** Linux (`madvise`) and macOS (`mmap`, since its `madvise` promises no
+  zeros) get the pages of free runs back. 1 MiB may stay. If a program asks again for a run
+  that went back, it works in rounds. Then up to twice that run stays, 32 MiB at most, so
+  such rounds make no more calls of the system. A module without a system keeps all pages.
+- **Limits.** A native program has 32,000 pages, 2,000 MiB, and one vec can have nearly all
+  of that. Unused pages cost nothing. The file of an x86-64 program asks for 256 MiB, and
+  its [start](../../coda/arch/x64/linux.lyr) maps the others with `MAP_NORESERVE`, as Linux
+  would not start a program that asks for more than the machine has. Texts and boxes still
+  have 128 MiB at most. Programs whose container addresses [hold a number](#drops-without-recursion)
+  keep 4,096 pages.
+
+A program whose blocks all have fixed small sizes has none of these functions.
 
 ### Other providers
 
@@ -427,7 +454,7 @@ payload. Successful values, stored sums and other failures keep their layouts.
 See `payload_shared_word` in the
 [payload tests](../../tests/compiler/coda/next/payload_programs.txt).
 
-Memory page count lives in the module: none if unneeded, else 256 MiB (4,096 pages; 136 KB resident on Linux x86-64 when touching 2 pages, same as 16 pages), overridable via the byte after `P`. [Suite 75](../../tests/compiler/coda/next/README.md) requests small sizes (the [interpreter](../../coda/graph/README.md) stores at most 216 pages and allows at most 3,000,000 steps, with no stream 2 or imports).
+Memory page count lives in the module: none if unneeded, else [32,000 pages](#large-blocks) on Linux x86-64 and macOS and 256 MiB (4,096 pages) elsewhere, overridable via the byte after `P`. [Suite 75](../../tests/compiler/coda/next/README.md) requests small sizes (the [interpreter](../../coda/graph/README.md) stores at most 216 pages and allows at most 3,000,000 steps, with no stream 2 or imports).
 
 ## 9. Order of work
 

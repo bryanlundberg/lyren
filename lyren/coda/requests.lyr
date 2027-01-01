@@ -3,7 +3,9 @@
 //
 // Fixed header right below `frame_base` (`req_hdr_base = frame_base - 640`):
 //   +0          i32 req_cursor (0 = uninitialized; lazily set to heap_start)
-//   +4..+104    25 x i32 free-list heads for block sizes 8 * 2^k (8 B .. 128 MiB)
+//   +4..+104    25 x i32 free-list heads for block sizes 8 * 2^k (8 B .. 128 MiB). A
+//               program has 14 of them, up to 64 KiB, and the place for the next small
+//               block and the end of that memory at +64 and +68, see pages.lyr
 //   +104        i32 the counter of the provider in place, or 0, see providers.lyr
 //   +108        i32 the innermost link of a handler, or 0, see links.lyr
 //   +112        i32 what work of a defer failed with, and its number, see lost_works.lyr
@@ -46,14 +48,11 @@ let req_rt_free            := 28
 
 let req_rt_class           := 29
 
-// Behind the parts of vec_turns.lyr.
-let req_rt_grow   := 58
+let req_bit_alloc          := 67108864
 
-let req_bit_alloc := 67108864
+let req_bit_free           := 134217728
 
-let req_bit_free  := 134217728
-
-let req_bit_class := 268435456
+let req_bit_class          := 268435456
 
 // Return `(class_k, align)` for a `box inner` request.
 let req_box_class_align : bytes -> u32 -> u32 -> (u32, u32) :=
@@ -80,7 +79,17 @@ let req_size_class : u32 -> u32 -> u32 -> u32 :=
 // Emit an allocation of fixed class `k` and alignment `al`, returning the
 // aligned payload address (`0` on OOM).
 let req_emit_alloc : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e f k al at -> req_alloc_class e f (emit_const32 e f k at) al at
+  | e f k al at -> req_alloc_class e f (req_known_class e f k at) al at
+
+// A large block needs the units of pages.lyr, and the functions of the heap know that by
+// the part that computes a class.
+let req_known_class : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f k at -> (
+    let _ := match k < small_classes with
+      | true  -> 0
+      | false -> text_need f req_bit_class;
+    emit_const32 e f k at
+  )
 
 // The class is an IR value, either a constant or computed from a length.
 let req_alloc_class : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -97,6 +106,7 @@ let req_emit_free_live : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f addr k al at -> match true with
     | _ when 8 < al -> req_emit_free e f addr k al at
     | _ when opposite (req_pushes_here f) -> req_emit_free e f addr k al at
+    | _ when small_classes - 1 < k        -> req_emit_free e f addr k al at
     | _ -> emit_header e f (4 + 4 * k) at |> req_push e f addr at
 
 // Whether a block can go to its free list without the shared helper. With workers the
@@ -137,9 +147,10 @@ let req_emit_alloc_dyn : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let extra := match 8 < al with
       | true  -> al
       | false -> 0;
-    let max_cnt := match req_max_bytes < extra with
+    let most    := buffer_most f;
+    let max_cnt := match most < extra with
       | true  -> 0
-      | false -> (req_max_bytes - extra) / stride;
+      | false -> (most - extra) / stride;
     let j_at   := load_word f ir_atype_count_off;
     let _      := ir_push_atype e f coda_i32 at;
     let join_b := ir_new_block e f j_at 1 at;
@@ -157,8 +168,7 @@ let req_emit_alloc_dyn : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let total_b := match extra with
       | 0 -> base_b
       | _ -> emit_binary e f op_add base_b (emit_const32 e f extra at) at;
-    let cls := emit_rt_call_n e f req_rt_class
-      (ir_vlist_push e f total_b at) 1 1 at;
+    let cls := emit_buffer_class e f total_b at;
     let raw := emit_rt_call_n e f req_rt_alloc
       (ir_vlist_push e f cls at) 1 1 at;
     let ptr := match 8 < al with
@@ -169,23 +179,12 @@ let req_emit_alloc_dyn : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     ir_blk_args_vstart f join_b
   )
 
-// Whether a vec asks first if its buffer can grow where it is. A command of WebAssembly
-// does not, as a short module counts more there.
+// Whether the buffer of a vec grows with rt_buffer_grow. A command of WebAssembly has no
+// heap of units, and a block for an alignment above 8 does not start where its items do.
 let req_grows : bytes -> u32 -> bool :=
   | f al -> match 8 < al with
     | true  -> false
-    | false -> match is_command f with
-      | true  -> false
-      | false -> fr_is_prog f
-
-let req_emit_grow : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f buf cap new_cap stride at -> (
-    let vl := ir_vlist_push e f buf     at;
-    let _  := ir_vlist_push e f cap     at;
-    let _  := ir_vlist_push e f new_cap at;
-    let _  := ir_vlist_push e f (emit_const32 e f stride at) at;
-    emit_rt_call_n e f req_rt_grow vl 4 1 at
-  )
+    | false -> has_runs f
 
 // Emit a dynamic vec buffer free for `(buf, cap, stride, al)` when `buf != 0`.
 let req_emit_free_dyn : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -209,8 +208,7 @@ let req_emit_free_dyn : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
           (emit_const32 e f 4 at) at) at;
         req_free_by_size e f raw tot_b at
       )
-      | _ when req_pushes_here f ->
-        req_slot_of e f tot_b at |> req_push e f buf at
+      | _ when req_pushes_here f -> req_free_small e f buf tot_b done_b at
       | _                        -> req_free_by_size e f buf tot_b at;
     let _ := ir_end_jump f done_b 0 0;
     ir_enter_block f done_b
@@ -218,33 +216,29 @@ let req_emit_free_dyn : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
 
 let req_free_by_size : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f raw total at -> (
-    let class := emit_rt_call_n e f req_rt_class
-      (ir_vlist_push e f total at) 1 1 at;
-    let vl := ir_vlist_start f;
-    let _  := ir_vlist_push e f raw   at;
-    let _  := ir_vlist_push e f class at;
+    let class := emit_buffer_class e f total at;
+    let vl    := ir_vlist_start f;
+    let _     := ir_vlist_push e f raw   at;
+    let _     := ir_vlist_push e f class at;
     emit_rt_call_n e f req_rt_free vl 2 0 at
   )
 
-// Where the free list for so many bytes starts. Ask for the four smallest classes here
-// and leave the others to the shared helper.
-let req_slot_of : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f total at -> (
+// Free a buffer of so many bytes. Ask for the four smallest classes here, and leave the
+// others to the shared helper, as a large block is made of units and has no free list.
+let req_free_small : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f buf total done at -> (
     let join := ir_new_i32_block e f 1;
     let _    := req_slot_classes e f total join 0 8 at;
+    let _    := req_free_by_size e f buf total at;
+    let _    := ir_end_jump f done 0 0;
     let _    := ir_enter_block f join;
-    ir_blk_args_vstart f join
+    ir_blk_args_vstart f join |> req_push e f buf at
   )
 
+// Go to `join` with the free list of one of these classes, or on behind the last test.
 let req_slot_classes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f total join k most at -> match k with
-    | 4 -> (
-      let class := emit_rt_call_n e f req_rt_class
-        (ir_vlist_push e f total at) 1 1 at;
-      let off  := emit_binary e f op_shl class (emit_const32 e f 2 at) at;
-      let slot := emit_binary e f op_add (emit_header e f 4 at) off at;
-      ir_end_jump f join (ir_vlist_push e f slot at) 1
-    )
+    | 4 -> 0
     | _ -> (
       let fits := emit_binary e f op_lt_u total (emit_const32 e f (most + 1) at) at;
       let next := ir_empty_block_at e f at;
@@ -322,20 +316,35 @@ let req_compute_pages : bytes -> bytes -> bool -> u32 :=
 let req_store_pages : bytes -> bytes -> u32 -> bool -> u32 :=
   | o f room prog -> (
     let base      := fr_base_addr f;
-    let hstart    := round_up (base + room) 64 + workers_open o f * workers_stride;
-    let min_pages := larger 1 ((hstart + 65535) / 65536);
+    let front     := round_up (base + room) 64 + workers_open o f * workers_stride;
+    let min_pages := larger 1 ((front + 65535) / 65536);
     let asked     := load_word o out_req_pages_off;
     let pages     := match true with
       | _ when 0 < asked      -> larger min_pages asked
       | _ when host_on_wasi o -> larger min_pages (host_command_pages o)
-      | _ when prog -> larger min_pages
-        (req_prog_default_pages + workers_pages o f)
+      | _ when prog           -> larger min_pages (req_program_pages o f)
       | _ when core_library o -> larger (min_pages + 4) req_core_default_pages
       | _                     -> larger (min_pages + 4) heap_pages;
-    let _ := store_word o out_pages_off  pages;
+    let (whole, hstart) := match has_runs f with
+      | false -> (pages, front)
+      | true  -> (
+        let free  := front + runs_room pages + 4096;
+        let whole := larger pages ((free + unit_bytes + 65535) / 65536);
+        (whole, round_up (front + runs_room whole) unit_bytes)
+      );
+    let _ := store_word o out_runs_off   front;
+    let _ := store_word o out_pages_off  whole;
     let _ := store_word o out_hstart_off hstart;
-    store_word o out_hend_off (pages * 65536)
+    store_word o out_hend_off (whole * 65536)
   )
+
+// The system gives a page when a program uses it, so a native one has many. The address of
+// a container that holds a number, see owner_trails.lyr, fits in fewer.
+let req_program_pages : bytes -> bytes -> u32 :=
+  | o f -> match true with
+    | _ when opposite (host_on_native o) -> req_prog_default_pages + workers_pages o f
+    | _ when trail_asked f               -> req_prog_default_pages + workers_pages o f
+    | _                                  -> native_default_pages
 
 // Emit all required request-allocator helpers (bits 26..28 of `mask`).
 let coda_emit_req_helpers : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
@@ -354,13 +363,27 @@ let coda_emit_req_helpers : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
       | false -> 0
   )
 
+// Whether the blocks of a program come from the units of pages.lyr. One that has only a few
+// small ones takes them as a module of another kind does, which is less code. All objects of
+// one program have the same functions.
+let req_has_units : bytes -> bytes -> bool :=
+  | o f -> match true with
+    | _ when opposite (has_runs f)        -> false
+    | _ when sep_is_object f              -> true
+    | _ when 0 < load_word o out_heap_off -> true
+    | _ -> coda_has_bit (load_word o out_rt_off) req_bit_class
+
 // rt_req_alloc(k: i32) -> i32: pop from req_free[k] or bump req_cursor.
 // Returns 0 on OOM without trapping.
 let coda_emit_rt_req_alloc :
   bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e o f hdr_base heap_start heap_end -> (
-    let k      := ir_begin_rt e f 1 coda_i32 0 1;
-    let ok_k   := emit_binary e f op_lt_u k (emit_const32 e f req_class_count 0) 0;
+    let k     := ir_begin_rt e f 1 coda_i32 0 1;
+    let units := req_has_units o f;
+    let count := match units with
+      | true  -> small_classes
+      | false -> req_class_count;
+    let ok_k   := emit_binary e f op_lt_u k (emit_const32 e f count 0) 0;
     let chk_b  := ir_empty_block e f;
     let pop_b  := ir_empty_block e f;
     let bump_b := ir_empty_block e f;
@@ -377,10 +400,95 @@ let coda_emit_rt_req_alloc :
     let next_f := emit_load32 e f head 0;
     let _      := emit_store32 e f slot next_f 0;
     let _      := ir_end_return f (ir_vlist_push e f head 0) 1;
-    let _      := coda_emit_req_bump e f k hdr_base heap_start heap_end bump_b oom_b;
-    let _      := ir_enter_block f oom_b;
-    let _      := ir_end_return f (ir_vlist_push e f (emit_const32 e f 0 0) 0) 1;
-    ir_add_rt_func b e o f "rt_req_alloc"
+    let _      := match units with
+      | false -> (
+        let _ := coda_emit_req_bump e f k hdr_base heap_start heap_end bump_b oom_b;
+        let _ := ir_enter_block f oom_b;
+        ir_end_return f (ir_vlist_push e f (emit_const32 e f 0 0) 0) 1
+      )
+      | true  -> (
+        let _ := req_emit_next e o f k bump_b;
+        let _ := ir_enter_block f oom_b;
+        req_emit_large e f k
+      );
+    ir_add_func b e o f (rt_fn_base + req_rt_alloc)
+  )
+
+// The next small block stands behind the last one. If the memory for them is full, more
+// units come behind it, or somewhere else if those are not free. A thread of a program with
+// workers has its own.
+let req_emit_next : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e o f k bump_b -> (
+    let fits_b := ir_empty_block e f;
+    let more_b := ir_empty_block e f;
+    let few_b  := ir_empty_block e f;
+    let some_b := ir_new_i32_block e f 2;
+    let none_b := ir_empty_block e f;
+    let apart  := ir_empty_block e f;
+    let again  := ir_empty_block e f;
+    let _      := ir_enter_block f bump_b;
+    let next_p := emit_header e f small_next_off  0;
+    let end_p  := emit_header e f small_limit_off 0;
+    let next   := emit_load32 e f next_p 0;
+    let end    := emit_load32 e f end_p  0;
+    let size   := emit_binary e f op_shl (emit_const32 e f 8 0) k 0;
+    let left   := emit_binary e f op_sub end next 0;
+    let _      := host_when e f (emit_binary e f op_lt_u left size 0) more_b fits_b;
+    let _      := ir_enter_block f fits_b;
+    let _      := emit_store32 e f next_p (emit_binary e f op_add next size 0) 0;
+    let _      := host_return e f next;
+    let _      := ir_enter_block f more_b;
+    let many   := emit_const32 e f (req_units_at_once o) 0;
+    let chunk  := runs_call e f rt_runs_take many;
+    let _     := ir_end_test e f chunk some_b (command_pair e f chunk many) 2 few_b 0 0;
+    let _     := ir_enter_block f few_b;
+    let least := runs_call e f rt_runs_take (req_emit_units e f k);
+    let _     := ir_end_test e f least some_b
+      (command_pair e f least (req_emit_units e f k)) 2 none_b 0 0;
+    let _     := ir_enter_block     f some_b;
+    let start := ir_blk_args_vstart f some_b;
+    let bytes := runs_scaled e f (start + 1) unit_shift;
+    let _     := emit_store32 e f end_p (emit_binary e f op_add start bytes 0) 0;
+    let _     := host_when e f (emit_binary e f op_eq start end 0) again apart;
+    let _     := ir_enter_block f apart;
+    let _     := emit_store32 e f next_p start 0;
+    let _     := ir_end_jump f again 0 0;
+    let _     := ir_enter_block f again;
+    let _     := ir_end_tail f (rt_fn_base + req_rt_alloc) (ir_vlist_push e f k 0) 1;
+    runs_refuse e f none_b
+  )
+
+// How many units the small blocks get at once: 1 MiB, or a part of a small heap.
+let req_units_at_once : bytes -> u32 :=
+  | o -> (
+    let units := (load_word o out_hend_off - load_word o out_hstart_off) / unit_bytes;
+    fewer 64 (larger 4 (units / 64))
+  )
+
+// The units of a small block of class k, at least one.
+let req_emit_units : bytes -> bytes -> u32 -> u32 :=
+  | e f k -> (
+    let bytes := emit_binary e f op_shl (emit_const32 e f 8 0) k 0;
+    emit_binary e f op_shr_u (file_plus e f bytes (unit_bytes - 1))
+      (emit_const32 e f unit_shift 0) 0
+  )
+
+// A block of a text or a box with a class up to 24, or one for a buffer.
+let req_emit_large : bytes -> bytes -> u32 -> u32 :=
+  | e f k -> (
+    let buffer := ir_empty_block e f;
+    let other  := ir_empty_block e f;
+    let power  := ir_empty_block e f;
+    let none   := ir_empty_block e f;
+    let _      := host_when e f (runs_below e f (unit_class - 1) k) buffer other;
+    let _      := ir_enter_block f buffer;
+    let _      := host_return e f
+      (runs_call e f rt_runs_take (file_plus e f k (0 - unit_class)));
+    let _ := ir_enter_block f other;
+    let _ := host_when e f (runs_below e f (req_class_count - 1) k) none power;
+    let _ := ir_enter_block f power;
+    let _ := host_return e f (runs_call e f rt_runs_take (req_emit_units e f k));
+    runs_refuse e f none
   )
 
 let coda_emit_req_bump :
@@ -444,15 +552,33 @@ let coda_emit_rt_req_free : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _      := ir_push_case e f 0 done_b 0 0 0;
     let _      := ir_end_switch f addr cs 1 push_b 0 0;
     let _      := ir_enter_block f push_b;
-    let off    := emit_binary e f op_shl k (emit_const32 e f 2 0) 0;
-    let slot   := emit_binary e f op_add (emit_header e f 4 0) off 0;
-    let head   := emit_load32 e f slot 0;
-    let _      := emit_store32 e f addr head 0;
-    let _      := emit_store32 e f slot addr 0;
-    let _      := ir_end_jump f done_b 0 0;
-    let _      := ir_enter_block f done_b;
-    let _      := ir_end_return f 0 0;
-    ir_add_rt_func b e o f "rt_req_free"
+    let _      := match req_has_units o f with
+      | false -> 0
+      | true  -> req_emit_back e f addr k;
+    let off  := emit_binary e f op_shl k (emit_const32 e f 2 0) 0;
+    let slot := emit_binary e f op_add (emit_header e f 4 0) off 0;
+    let head := emit_load32 e f slot 0;
+    let _    := emit_store32 e f addr head 0;
+    let _    := emit_store32 e f slot addr 0;
+    let _    := ir_end_jump f done_b 0 0;
+    let _    := ir_enter_block f done_b;
+    let _    := ir_end_return f 0 0;
+    ir_add_func b e o f (rt_fn_base + req_rt_free)
+  )
+
+// Give a block of units back, or go on with a small one.
+let req_emit_back : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f addr k -> (
+    let large  := ir_empty_block e f;
+    let small  := ir_empty_block e f;
+    let _      := host_when e f (runs_below e f (small_classes - 1) k) large small;
+    let _      := ir_enter_block f large;
+    let buffer := runs_below e f (unit_class - 1) k;
+    let units  := host_either e f buffer (file_plus e f k (0 - unit_class))
+      (req_emit_units e f k);
+    let _ := runs_give e f addr units units;
+    let _ := ir_end_return f 0 0;
+    ir_enter_block f small
   )
 
 // rt_req_class(nbytes: i32) -> i32: smallest k in 0..24 with (8 << k) >= nbytes,
@@ -507,68 +633,3 @@ let req_class_small : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _    := ir_enter_block f more;
       req_class_small e f nbytes (k + 1) (cap * 2) loop_b
     )
-
-// rt_req_grow(addr: i32, count: i32, more: i32, stride: i32) -> i32: 1 if the block of
-// `count` items has room for `more` of them now. Only the last block in front of the
-// cursor can grow, and the cursor moves on then. A block that is not there is no last one.
-// A block has less than twice the bytes of its items or 8, so one that is further away from
-// the cursor needs no class, which takes a loop.
-// A free block of the new size comes first. Else a program that makes one vec after the
-// other would take new memory for each, and those that it gave back would serve nobody.
-let coda_emit_rt_req_grow : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | b e o f -> (
-    let addr   := ir_begin_words e f 4 1;
-    let count  := addr + 1;
-    let more   := addr + 2;
-    let stride := addr + 3;
-    let near_b := ir_empty_block e f;
-    let last_b := ir_empty_block e f;
-    let size_b := ir_empty_block e f;
-    let fit_b  := ir_empty_block e f;
-    let take_b := ir_empty_block e f;
-    let no_b   := ir_empty_block e f;
-    let base   := fr_base_addr f - req_hdr_size;
-    let cur_p  := emit_const32 e f base 0;
-    let cur    := req_cursor e f cur_p;
-    let whole  := emit_binary e f op_mul count stride 0;
-    let far    := emit_binary e f op_add (emit_binary e f op_add whole whole 0)
-      (emit_const32 e f 8 0) 0;
-    let away  := emit_binary e f op_sub cur addr 0;
-    let _     := host_when e f (emit_binary e f op_lt_u far away 0) no_b near_b;
-    let _     := ir_enter_block f near_b;
-    let old_k := req_emit_class     e f count stride;
-    let end   := req_emit_block_end e f addr  old_k;
-    let last  := emit_binary e f op_eq cur end 0;
-    let _     := host_when e f last last_b no_b;
-    let _     := ir_enter_block f last_b;
-    let most  := emit_binary e f op_div_u (emit_const32 e f req_max_bytes 0) stride 0;
-    let _     := host_when e f (emit_binary e f op_lt_u most more 0) no_b size_b;
-    let _     := ir_enter_block f size_b;
-    let k     := req_emit_class e f more stride;
-    let off   := emit_binary e f op_shl k (emit_const32 e f 2 0) 0;
-    let slot  := emit_binary e f op_add (emit_header e f 4 0) off 0;
-    let _     := host_when e f (emit_load32 e f slot 0) no_b fit_b;
-    let _     := ir_enter_block f fit_b;
-    let next  := req_emit_block_end e f addr k;
-    let limit := emit_const32 e f (load_word o out_hend_off) 0;
-    let _     := host_when e f (emit_binary e f op_lt_u limit next 0) no_b take_b;
-    let _     := ir_enter_block f take_b;
-    let _     := req_move_cursor e f cur_p cur next no_b;
-    let _     := ir_end_return f (ir_vlist_push e f (emit_const32 e f 1 0) 0) 1;
-    let _     := ir_enter_block f no_b;
-    let _     := ir_end_return f (ir_vlist_push e f (emit_const32 e f 0 0) 0) 1;
-    host_print b e o f req_rt_grow
-  )
-
-// The class of a block that has room for so many items.
-let req_emit_class : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f count stride -> (
-    let whole := emit_binary e f op_mul count stride 0;
-    emit_rt_call_n e f req_rt_class (ir_vlist_push e f whole 0) 1 1 0
-  )
-
-let req_emit_block_end : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f addr k -> (
-    let size := emit_binary e f op_shl (emit_const32 e f 8 0) k 0;
-    emit_binary e f op_add addr size 0
-  )
