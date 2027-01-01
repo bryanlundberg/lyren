@@ -121,4 +121,10 @@ name, which binds the loan. Any other pattern looks
 [through the loan](guards.md#patterns-through-a-loan), and a name
 below it is a loan of its part, or the part itself where that copies.
 
+A stage of a pipeline may be a clause value that names locals, as in
+`x |> (| y -> y + z)`. The input runs first. Where it is more than a name, no
+local of the clause value may be mutable, and none that the clause value would
+take may stand in the input too ([steady_stage](arguments.lyr)). That is still
+`unsupported expression`, and a name for the input helps.
+
 [layouts.md](layouts.md) has the rules for explicit layouts and layout queries.
