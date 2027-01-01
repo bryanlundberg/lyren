@@ -127,7 +127,9 @@ test('every canonical page publishes its localized cover in the initial HTML', (
       images.add(checkInk(join(root, new URL(picture).pathname), title, ink[+ja]))
     }
   }
-  const actual = readdirSync(root, { recursive: true }).filter(x => x.endsWith('index.html'))
+  // The design book is a record with a page of its own, and no cover.
+  const actual = readdirSync(root, { recursive: true })
+    .filter(x => x.endsWith('index.html') && x !== 'book/index.html')
   assert.deepEqual(new Set(actual), expected)
   assert.equal(urls.size, expected.size)
   assert.equal(images.size, expected.size)
