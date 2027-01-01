@@ -87,6 +87,7 @@ The instructions of x86-64 have no form of AVX. A function that needs both `x64.
 | `aarch64_macos` | 1 for `aarch64.sha2`, which every Mac with such a processor has. The others are 0 |
 | All other lowerers, and the tools for WebAssembly | 0. [features.lyr](features.lyr) turns each `cpu` into a literal behind the verifier and forgets the needs |
 | The pass `bare` | 0, before the other passes. What only the edge for 1 reached is gone then |
+| The pass `bare_a64`, which `bare lanes aarch64` has in its place | The same for the features of x86-64 |
 
 A producer for one of the others writes `bare` in the place of `all` in its
 [request to `optimize`](README.md#optimize-a-module), so that the program does not carry the

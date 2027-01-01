@@ -4,9 +4,8 @@
 // evidence itself takes no word. env.target.find f asks the build, which knows of no
 // feature yet, so it is none.
 //
-// avx2 is the only feature that has a name. So a value of the type feature says nothing, and
-// takes no word either. cpu.find asks for avx2, no matter which name its input has. A
-// second feature needs a word in the value, and a choice between questions here.
+// A value of the type feature is the code of its word: 95 for avx2 and 119 for sha256. The
+// question for a binder asks for each feature and takes the answer for the one that it is.
 //
 // A function with an input has f `needs` the feature, and only a block behind a test may
 // name such a function. A program may keep the evidence, hand it on or call through a
@@ -14,17 +13,133 @@
 // declaration belongs to one that asks first and stops if the answer is no, which no
 // checked program sees. The work stands in the other one. A function that has the feature
 // itself calls that one at once, and the optimizer folds the question behind a test.
+// Evidence for a binder leads to no instruction, so a function with such evidence alone
+// needs nothing.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
+// Its first operand is 0 for AVX2 and 1 for the steps of SHA-256.
 let op_feature := 78
 
 // Lower cpu.find f or env.target.find f with this head.
-let lower_find : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
-  | b e f head at -> match word_code b head = word_cpu_find with
-      | true  -> ir_vlist_one e f (ir_emit e f op_feature 0 0 0 1 at) at
+let lower_find : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f head arg at -> match word_code b head = word_cpu_find with
       | false -> lower_none_words e f at
+      | true  -> match word_code b (unwrapped b arg) with
+        | 95  -> ir_vlist_one e f (ask_feature e f 0 at) at
+        | 119 -> ir_vlist_one e f (ask_feature e f 1 at) at
+        | _   -> (
+          let asked  := lower_scalar b e f arg at;
+          let first  := ask_feature e f 0 at;
+          let second := ask_feature e f 1 at;
+          let same   := emit_binary e f op_eq asked (emit_const32 e f 95 at) at;
+          let join   := ir_new_i32_block e f 1;
+          let _      := ir_end_test e f same join (ir_vlist_push e f first at) 1
+            join (ir_vlist_push e f second at) 1;
+          let _ := ir_enter_block f join;
+          ir_vlist_one e f (ir_blk_args_vstart f join) at
+        )
+
+let ask_feature : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f k at -> ir_emit e f op_feature k 0 0 1 at
+
+let print_feature : bytes -> bytes -> bool -> u32 -> u32 -> u32 :=
+  | e f to_err code at -> (
+    let hashes := ir_empty_block_at e f at;
+    let wide   := ir_empty_block_at e f at;
+    let done   := ir_empty_block_at e f at;
+    let same   := emit_binary e f op_eq code (emit_const32 e f 95 at) at;
+    let _      := ir_end_test e f same wide 0 0 hashes 0 0;
+    let _      := ir_enter_block f wide;
+    let _      := coda_print_write_text e f to_err "avx2" 0 at;
+    let _      := ir_end_jump f done 0 0;
+    let _      := ir_enter_block f hashes;
+    let _      := coda_print_write_text e f to_err "sha256" 0 at;
+    let _      := ir_end_jump f done 0 0;
+    ir_enter_block f done
+  )
+
+// The instructions of sha256 on the evidence, which has no word, and their vectors. The
+// processors differ in how they take the state. x86-64 does two rounds at once on words in
+// another order, and the optimizer drops what the rounds behind them turn back.
+let lower_hashing : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f code arg at -> (
+    let second := next_sibling b arg;
+    let third  := next_sibling b second;
+    let fourth := next_sibling b third;
+    let fifth  := match fourth with
+      | 0 -> 0
+      | _ -> next_sibling b fourth;
+    let whole := match code = word_sha256_rounds with
+      | true  -> fourth
+      | false -> fifth;
+    match whole with
+      | 0 -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let _ := lower_expr   b e f arg    false;
+        let x := lower_scalar b e f second at;
+        let y := lower_scalar b e f third  at;
+        let z := lower_scalar b e f fourth at;
+        match code = word_sha256_rounds with
+          | true  -> match ir_goes_on e f with
+            | false -> (0, 0)
+            | true  -> lower_rounds e f x y z at
+          | false -> (
+            let last := lower_scalar b e f fifth at;
+            match ir_goes_on e f with
+              | false -> (0, 0)
+              | true  -> (
+                let mixed := emit_lanes_bits e f does_sha256_mix x y at;
+                let next  := ir_emit e f op_sha256_next mixed z last 1 at;
+                ir_vlist_one e f next at
+              )
+          )
+      )
+  )
+
+let lower_rounds : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f x y k at -> match on_aarch64 f with
+      | true  -> (
+        let first  := ir_emit e f op_sha256_abcd x y k 1 at;
+        let second := ir_emit e f op_sha256_efgh y x k 1 at;
+        vector_pair e f first second at
+      )
+      | false -> (
+        let feba := four_words e f x y 5 4 1 0 at;
+        let hgdc := four_words e f x y 7 6 3 2 at;
+        let half := ir_emit e f op_sha256_two hgdc feba k 1 at;
+        let rest := four_words e f k k 2 3 2 3 at;
+        let last := ir_emit e f op_sha256_two feba half rest 1 at;
+        let abcd := four_words e f last half 3 2 7 6 at;
+        vector_pair e f abcd (four_words e f last half 1 0 5 4 at) at
+      )
+
+let vector_pair : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f first second at -> (
+    let out := ir_vlist_push e f first  at;
+    let _   := ir_vlist_push e f second at;
+    (out, 2)
+  )
+
+// A shuffle of whole words, which count from those of x on.
+let four_words :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y i j k l at -> (
+    let out := ir_vlist_push e f (bytes_of_word i) at;
+    let _   := ir_vlist_push e f (bytes_of_word j) at;
+    let _   := ir_vlist_push e f (bytes_of_word k) at;
+    let _   := ir_vlist_push e f (bytes_of_word l) at;
+    ir_emit e f op_shuffle out x y 1 at
+  )
+
+let bytes_of_word : u32 -> u32 :=
+  | k -> 50462976 + 67372036 * k
+
+let on_aarch64 : bytes -> bool :=
+  | f -> match native_on_mac f with
+    | true  -> true
+    | false -> native_on_arm f
 
 // The words of none for an evidence, which has none itself.
 let lower_none_words : bytes -> bytes -> u32 -> (u32, u32) :=
@@ -35,7 +150,6 @@ let lower_none_words : bytes -> bytes -> u32 -> (u32, u32) :=
 // follows elsewhere.
 let work_fn_base := 6000000
 
-// Whether the function of this number needs the feature.
 let has_needs : u32 -> bool :=
   | id -> work_fn_base - 1 < id
 
@@ -43,43 +157,53 @@ let has_needs : u32 -> bool :=
 // others of its kind without a question, and behind it the one of the declaration's name.
 let ir_add_needing : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o f index -> (
-    let _ := ir_call_work b e f 0 (load_word f ir_emit_count_off);
-    let _ := ir_add_one b e o f (work_fn_base + index);
-    let _ := ir_make_asking e f (work_fn_base + index);
+    let own  := function_needs b e f index;
+    let _    := ir_call_work b e f own 0 (load_word f ir_emit_count_off);
+    let work := index + work_fn_base * own;
+    let _    := ir_add_one b e o f work;
+    let _    := ir_make_asking e f work;
     ir_add_one b e o f index
   )
 
-// Let each call name the function that does the work, if there is one.
-let ir_call_work : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e f k count -> match k < count with
+// Let each call in a function with these needs name the function that does the work, if
+// there is one that needs no more.
+let ir_call_work : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f own k count -> match k < count with
     | false -> 0
     | true  -> (
       let row := load_word f (ir_emit_base + k * 4) |> ir_blk_row;
-      let _   := ir_call_work_in b e f (load_word f (row + 12));
+      let _   := ir_call_work_in b e f own (load_word f (row + 12));
       let _   := match load_word f (row + 20) = end_tail with
-        | true  -> ir_name_work b e f (row + 24)
+        | true  -> ir_name_work b e f own (row + 24)
         | false -> 0;
-      ir_call_work b e f (k + 1) count
+      ir_call_work b e f own (k + 1) count
     )
 
-let ir_call_work_in : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e f idx -> match idx with
+let ir_call_work_in : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f own idx -> match idx with
     | 0 -> 0
     | _ -> (
       let row := ir_inst_row idx;
       let _   := match load_word f (row + 4) = op_call with
-        | true  -> ir_name_work b e f (row + 8)
+        | true  -> ir_name_work b e f own (row + 8)
         | false -> 0;
-      ir_call_work_in b e f (load_word f row)
+      ir_call_work_in b e f own (load_word f row)
     )
 
-let ir_name_work : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e f place -> (
-    let id := load_word f place;
-    store_word f place (id + work_fn_base * function_needs b e f id)
+let ir_name_work : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f own place -> load_word f place |> work_within b e f own |> store_word f place
+
+// The function that a call with this number leads to from one with these needs.
+let work_within : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f own id -> (
+    let needs := function_needs b e f id;
+    match true with
+      | _ when needs = own -> id + work_fn_base * needs
+      | _ when own = 3     -> id + work_fn_base * needs
+      | _                  -> id
   )
 
-// 1 if the function of this number takes evidence, else 0. A dispatcher, a constructor, a
+// Which features the function of this number has evidence for. A dispatcher, a constructor, a
 // drop and a function inside of another one take none.
 let function_needs : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e f index -> match true with
@@ -100,14 +224,32 @@ let takes_evidence : bytes -> bytes -> u32 -> u32 -> u32 :=
 // Only the inputs that the function itself names count. The function that it gives back
 // is made without evidence.
 let evidence_from : bytes -> u32 -> u32 -> u32 :=
-  | e ty left -> (
+  | e ty left -> evidence_with e ty left 0
+
+let evidence_with : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e ty left found -> (
     let arrow := resolve e ty;
     match left with
-      | 0 -> 0
-      | _ when opposite (type_kind e arrow = type_arrow)               -> 0
-      | _ when type_kind e (resolve e (type_first e arrow)) = type_has -> 1
-      | _ -> evidence_from e (type_second e arrow) (left - 1)
+      | 0 -> found
+      | _ when opposite (type_kind e arrow = type_arrow) -> found
+      | _ -> (
+        let own := evidence_of e (resolve e (type_first e arrow));
+        let all := match found with
+          | 0              -> own
+          | _ when own = 0 -> found
+          | _ when own = found -> found
+          | _                  -> 3;
+        evidence_with e (type_second e arrow) (left - 1) all
+      )
   )
+
+let evidence_of : bytes -> u32 -> u32 :=
+  | e t -> match type_kind e t = type_has with
+    | false -> 0
+    | true  -> match type_first e t with
+      | 95  -> 1
+      | 119 -> 2
+      | _   -> 0
 
 // Build the function that asks first and then hands all inputs on. It takes the place of
 // the one that was added, and has the same types.
@@ -118,18 +260,34 @@ let ir_make_asking : bytes -> bytes -> u32 -> u32 :=
     let count := load_word f (row + 4);
     let _     := ir_clear_code f;
     let entry := ir_new_block e f start count 0;
-    let known := ir_new_block e f 0     0     0;
     let other := ir_new_block e f 0     0     0;
     let _     := ir_enter_block     f entry;
     let given := ir_blk_args_vstart f entry;
     let list  := ir_vlist_start f;
     let _     := ir_vlist_push_seq e f given count 0;
-    let said  := ir_emit e f op_feature 0 0 0 1 0;
+    let set   := needs_of work;
+    let _     := match set % 2 with
+      | 0 -> 0
+      | _ -> ir_ask_first e f 0 other;
+    let _ := match set / 2 with
+      | 0 -> 0
+      | _ -> ir_ask_first e f 1 other;
+    let _ := ir_end_tail f work list count;
+    let _ := ir_enter_block f other;
+    ir_end_trap f
+  )
+
+// Which features the function of this number needs: 1 for AVX2 and 2 for SHA-256.
+let needs_of : u32 -> u32 :=
+  | id -> id / work_fn_base
+
+// Go on behind this only on a processor that has the feature.
+let ir_ask_first : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f k other -> (
+    let known := ir_new_block e f 0 0 0;
+    let said  := ask_feature e f k 0;
     let cases := ir_case_start f;
     let _     := ir_push_case  e f    1     known 0     0 0;
     let _     := ir_end_switch f said cases 1     other 0 0;
-    let _     := ir_enter_block f known;
-    let _     := ir_end_tail f work list count;
-    let _     := ir_enter_block f other;
-    ir_end_trap f
+    ir_enter_block f known
   )

@@ -38,8 +38,13 @@ let main :=
   [a default that fails with evidence](../../tests/next/features/feature_failure.lyr),
   since constructing the record later can raise that failure. A match inside
   the scope can still return a Boolean.
-- `avx2` is the one feature with a name, since a name arrives with the first function that
-  needs it. Any other name is a scope error, in the import too.
+- `avx2` and `sha256` are the features with names, since a name arrives with the first function
+  that needs it. Any other name is a scope error, in the import too.
+- `cpu.sha256_rounds` and `cpu.sha256_words` are the two instructions of `sha256`. Each takes
+  the evidence first and then vectors `simd u32 4`, see
+  [chapter 35](../.x/spec/35-abi.md#features-of-the-processor).
+  [sha256.lyr](../../tests/next/features/sha256.lyr) has one block with them. Evidence of
+  `avx2` in the place of the other one is a type error.
 - No proof reads the answer. A match needs both cases, and an index that depends on the
   answer needs a guard.
 - `comptime (cpu.find f)` is `rejected stage` at `cpu.find`. A function that `comptime`
@@ -50,7 +55,9 @@ let main :=
 
 [next_coda](../coda/README.md#features-of-the-processor) lowers `cpu.find avx2` to a test that
 the program makes once, and gives a function that takes the evidence the instructions of
-AVX2.
+AVX2. For `sha256` it asks for the SHA extensions of x86-64 or FEAT_SHA256 of aarch64, which
+every Mac with Apple silicon has. A function that takes both kinds of evidence has the
+instructions of both.
 
 [library.lyr](library.lyr) gives the names their meaning in the parse filter,
 [features.lyr](features.lyr) checks the calls and the type, and
@@ -65,8 +72,8 @@ there and takes no word, so the code behind `some proof` is written and compiled
 keep it apart from `()`.
 
 Not yet, and unsupported: testing a mutable place or an arbitrary expression,
-`cpu.find` as a value, evidence in a binder of braces, the size of a `has f`, and in a
+`cpu.find` or an instruction of `sha256` as a value, those instructions in a program of the
+generator, evidence in a binder of braces, the size of a `has f`, and in a
 program of the generator a test of the processor and a cell of nothing but evidence. No
-operation of the language needs a feature yet, so nothing checks that a function names
-the evidence for an instruction in its body. No chapter lists the features that another
+chapter lists the features that another
 one includes, so evidence of one opens no other.

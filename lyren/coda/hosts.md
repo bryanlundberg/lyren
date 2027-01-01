@@ -227,9 +227,10 @@ features that are promised, and the system.
 [`cpu.find avx2`](README.md#features-of-the-processor) already lowers to
 `["feature","x86_64.avx2"]`. The implementation with `needs` runs behind
 a guard. The [verifier](../../coda/graph/features.md#guarded-functions)
-checks that guard. The interpreter can take `+x86_64.avx2` and the Linux
-x86-64 program tests the processor at startup. Other targets can give
-[zero](../../coda/graph/features.md#who-answers).
+checks that guard. The interpreter can take `+x86_64.avx2`, and programs for Linux
+test the processor at startup. Other targets can give
+[zero](../../coda/graph/features.md#who-answers). `cpu.find sha256` is the same for the steps of
+SHA-256, on aarch64 too.
 
 Further features and build profiles that promise a feature remain proposals.
 For a promised feature the test would be constant. A target that permits

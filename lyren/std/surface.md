@@ -248,7 +248,7 @@ See [functional.md](functional.md) and its [feature table](functional.md#modules
 
 ### Cryptography
 
-The stdlib implements no cipher, signature, key exchange, password hash, or TLS itself; each module is a typed interface passed an audited provider ([Ch. 19](../.x/spec/19-services.md#cryptographic-services), [Ch. 32](../.x/spec/32-toolchain.md#cryptographic-providers)). Needs `services`, `foreign`, `destructors`, `dictionaries`.
+The steps of SHA-256 that a processor has are [instructions](../.x/spec/35-abi.md#features-of-the-processor) of `env.std.cpu` for a provider or a program to use, and no digest. The stdlib implements no cipher, signature, key exchange, password hash, or TLS itself; each module is a typed interface passed an audited provider ([Ch. 19](../.x/spec/19-services.md#cryptographic-services), [Ch. 32](../.x/spec/32-toolchain.md#cryptographic-providers)). Needs `services`, `foreign`, `destructors`, `dictionaries`.
 
 | Module | Replaces | Interface operations |
 | --- | --- | --- |

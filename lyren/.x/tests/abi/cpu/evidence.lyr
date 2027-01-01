@@ -406,3 +406,92 @@ let evidence_not_feature := (
     message := "Evidence that the processor has avx2 is not a feature or a Boolean.",
   ),
 )
+
+// The steps of SHA-256 take evidence of sha256 and vectors of four words. Without the
+// feature nothing behind the test runs.
+let hashing_steps := (
+  id := "ABI.CPU.041",
+  source := raw """
+    let env.std.(cpu, cpu.(has, sha256))
+
+    let four :
+      has sha256 -> simd u32 4 -> simd u32 4 -> simd u32 4 ->
+        (simd u32 4, simd u32 4) :=
+      | proof x y k -> cpu.sha256_rounds proof x y k
+
+    let next : has sha256 -> simd u32 4 -> simd u32 4 :=
+      | proof w -> cpu.sha256_words proof w w w w
+
+    let main :=
+      | () -> match cpu.find sha256 with
+        | some proof -> (
+          let w := next proof (simd.splat 4 (u32 0));
+          let (x, _) := four proof w w w;
+          simd.lane 0 x - simd.lane 0 x
+        )
+        | none -> u32 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "0", native := pass),
+)
+
+// Evidence of one feature is none of another one.
+let hashing_with_avx2 := (
+  id := "ABI.CPU.042",
+  source := raw """
+    let env.std.(cpu, cpu.(avx2, has))
+
+    let next : has avx2 -> simd u32 4 -> simd u32 4 :=
+      | proof w -> cpu.sha256_words proof w w w w
+
+    let main :=
+      | () -> u32 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 4, text := "proof w w"),
+    message := "sha256_words needs evidence of sha256, and proof is that of avx2.",
+  ),
+)
+
+// Two features are two values, and a test of a binder is one of the value that it has.
+let two_features := (
+  id := "ABI.CPU.043",
+  source := raw """
+    let env.std.(cpu, cpu.(avx2, feature, sha256))
+
+    let asked : feature -> bool :=
+      | f -> match cpu.find f with
+        | some _ -> true
+        | none   -> false
+
+    let same : bool -> bool -> bool :=
+      | true b  -> b
+      | false b -> ¬b
+
+    let main :=
+      | () -> (
+        let wide := match cpu.find avx2 with
+          | some _ -> true
+          | none   -> false;
+        let steps := match cpu.find sha256 with
+          | some _ -> true
+          | none   -> false;
+        let names : (feature, feature) := (sha256, avx2);
+        (names, same wide (asked avx2), same steps (asked sha256))
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, value := "((sha256, avx2), true, true)", native := pass),
+)

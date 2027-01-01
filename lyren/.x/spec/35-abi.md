@@ -344,6 +344,29 @@ let sum : ref (slice f32) -> f32 :=
 3. A profile guaranteeing `f` (e.g., `x64_linux (features := [avx2])`) makes both return `some` with no runtime test; targets without detection answer profile guarantees.
 4. `cpu.find` is constant per run (not an effect), refused in `comptime` (unprovable), and returns `none` in the reference evaluator.
 5. Functions using feature-gated instructions must take `has f` (enforced even after inlining).
+6. An instruction of a feature is a function of `env.std.cpu` whose first input is the evidence. It has the same meaning on every architecture that has the feature, and no other one offers it.
+
+| Feature | Present on | Instructions |
+| --- | --- | --- |
+| `avx2` | x86-64 with AVX2 and a system that saves its registers | None. The compiler may use them in such a function |
+| `sha256` | x86-64 with the SHA extensions, SSSE3 and SSE4.1. aarch64 with FEAT_SHA256 | `sha256_rounds`, `sha256_words` |
+
+```lyren
+let sha256_rounds : has sha256 -> simd u32 4 -> simd u32 4 -> simd u32 4 ->
+  (simd u32 4, simd u32 4)
+
+let sha256_words : has sha256 -> simd u32 4 -> simd u32 4 -> simd u32 4 -> simd u32 4 ->
+  simd u32 4
+```
+
+- `sha256_rounds proof abcd efgh k` gives both halves of the state after four rounds of
+  FIPS 180-4. Lane 0 has `a` and `e`, and lane `i` of `k` is the message word plus the constant
+  of round `i`.
+- `sha256_words proof w0 w4 w8 w12` gives the next four words of the message schedule from the last
+  sixteen, where the lowest word is lane 0 of `w0`.
+- They are steps and no digest. A program without the evidence asks a
+  [provider](32-toolchain.md#cryptographic-providers) for the whole digest, and the library has no
+  portable version in their place.
 
 **Native profile 1 wire summary**: single flat data address space (RAM/RO/device permissions); distinct code pointers (no data-pointer cast); spans as `(ptr, len)`; owned spans as `(ptr, len, ctx, nonthrowing void (*release)(ctx, ptr, len))`; callbacks as `(fn, ctx)` with `ctx` first; status results via final nonnull, aligned, writable, exclusive `out` pointer (untouched on failure). No hidden pointer metadata, proofs or dictionaries.
 

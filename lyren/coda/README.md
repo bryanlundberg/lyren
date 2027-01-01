@@ -264,7 +264,9 @@ For 32/64-bit `simd.lane` of `simd.splat` (optionally through an unshared `simd.
 
 ### Features of the processor
 
-[`cpu.find avx2`](../elaborate/features.md) lowers to [`feature`](../../coda/graph/features.md) (evidence takes 0 words; `env.target.find` returns `none`). `avx2` is the only feature, so a value of type `feature` takes 0 words too and is shown as `avx2`, and `cpu.find f` asks for AVX2 for any `f` ([feature_programs.txt](../../tests/compiler/coda/next/feature_programs.txt), `lane_named_feature`). Functions taking `has avx2` (including via a type variable `t -> t` instantiated to `has avx2`) emit two functions: `fn_has_<name>` (`"needs":["x86_64.avx2"]`) for the body, and `<name>` which re-tests and tail-calls `fn_has_<name>` (trapping on `no`). Callers holding the feature call `fn_has_<name>` directly; `embed` + optimization hoist checks out of loops.
+[`cpu.find avx2`](../elaborate/features.md) lowers to [`feature`](../../coda/graph/features.md) (evidence takes 0 words; `env.target.find` returns `none`). A value of type `feature` is one word, the code of its name, and `cpu.find f` for a binder asks for both features and takes the answer for `f` ([feature_programs.txt](../../tests/compiler/coda/next/feature_programs.txt), `lane_named_feature`, `two_features`). Functions taking `has avx2` or `has sha256` (including via a type variable `t -> t` instantiated to it) emit two functions: `fn_has_<name>` (`!need(x64.avx2)`, `!need(x64.sha)` or `!need(aarch64.sha2)`, or both) for the body, and `<name>` which re-tests and tail-calls `fn_has_<name>` (trapping on `no`). Callers holding the same features, or all of them, call `fn_has_<name>` directly; `embed` + optimization hoist checks out of loops.
+
+`cpu.sha256_rounds` is `sha256_abcd` and `sha256_efgh` for aarch64. For x86-64 it is two `sha256_two` between shuffles to and from the order that they want, and `fold` drops those shuffles between rounds. `cpu.sha256_words` is `sha256_mix` and `sha256_next`. See the [steps](../../coda/graph/vectors.md#steps-of-sha-256).
 
 ### Flat memory
 

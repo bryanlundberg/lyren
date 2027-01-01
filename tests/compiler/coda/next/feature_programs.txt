@@ -151,3 +151,156 @@ let main : () -> (u8, u24, i24, u64, u24, u24, u32, u32, u32) :=
     let fs : array (u24 -> u24) 2 := [u24, (| x -> u24 x + 1)];
     (use u8 7, b.run 200, back 0 9, g 5, fs[0] 4 + fs[1] 5, use u24 6, both (| x -> 100) (| _ -> 250), pick (some (| x -> x + 9)), pick none)
   )
+=== hashed_block
+// One block of SHA-256 with the instructions of the processor. Lyren has the steps and no
+// hash: a program that gets `none` needs a provider for the whole digest, as chapter 32
+// says. This one then repeats the published answer, so its output is the same everywhere.
+let env.core.(
+  array.(array, slice),
+  mem.(ref),
+  num.(u32, u8),
+  option.(none, some),
+  simd.(simd),
+  text.(str),
+)
+let env.std.(cpu, cpu.(has, sha256), io.(println))
+
+let round_words : array u32 64 := [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+  0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+  0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+  0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+  0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+  0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+  0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+  0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+  0xc67178f2,
+]
+
+let first : array u32 8 := [
+  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+  0x5be0cd19,
+]
+
+// "abc" and its padding, as words in the order of the network.
+let message : array u32 16 := [
+  0x61626380, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24,
+]
+
+let added : u32 -> simd u32 4 -> simd u32 4 :=
+  | i w when i < 61 -> w + simd.load round_words[i..i + 4]
+  | _ w             -> w
+
+// Four rounds with the words in a, as often as n says.
+let rounds :
+  has sha256 -> u32 -> simd u32 4 -> simd u32 4 -> simd u32 4 -> simd u32 4 ->
+    simd u32 4 -> simd u32 4 -> (simd u32 4, simd u32 4) :=
+  | _ 0 x y _ _ _ _     -> (x, y)
+  | proof n x y a b c d -> (
+    let (p, q) := cpu.sha256_rounds proof x y (added (64 - 4 * n) a);
+    rounds proof (n - 1) p q b c d (cpu.sha256_words proof a b c d)
+  )
+
+let digest : has sha256 -> (simd u32 4, simd u32 4) :=
+  | proof -> (
+    let x := simd.load first[0..4];
+    let y := simd.load first[4..8];
+    let a := simd.load message[0..4];
+    let b := simd.load message[4..8];
+    let c := simd.load message[8..12];
+    let d := simd.load message[12..16];
+    let (p, q) := rounds proof 16 x y a b c d;
+    (p + x, q + y)
+  )
+
+let shown : simd u32 4 -> simd u32 4 -> (u32, u32, u32, u32, u32, u32, u32, u32) :=
+  | p q -> (
+    simd.lane 0 p,
+    simd.lane 1 p,
+    simd.lane 2 p,
+    simd.lane 3 p,
+    simd.lane 0 q,
+    simd.lane 1 q,
+    simd.lane 2 q,
+    simd.lane 3 q,
+  )
+
+let main : () -> (u32, u32, u32, u32, u32, u32, u32, u32) :=
+  | () -> match cpu.find sha256 with
+    | some proof -> (
+      let (p, q) := digest proof;
+      shown p q
+    )
+    | none -> (
+      0xba7816bf, 0x8f01cfea, 0x414140de, 0x5dae2223, 0xb00361a3, 0x96177a9c,
+      0xb410ff61, 0xf20015ad,
+    )
+=== two_features
+let env.core.(
+  mem.(ref),
+  num.(u32),
+  option.(none, option, some),
+  simd.(simd),
+)
+let env.std.(cpu, cpu.(avx2, feature, has, sha256))
+
+let kept := (
+  wide  : option (has avx2),
+  steps : option (has sha256),
+  names : (feature, feature)
+)
+
+let asked : feature -> u32 :=
+  | f -> match cpu.find f with
+    | some _ -> 1
+    | none   -> 0
+
+let wide : has avx2 -> u32 -> u32 :=
+  | _ n -> n * 2
+
+let steps : has sha256 -> u32 -> u32 :=
+  | proof n ->
+    simd.lane 3 (
+      cpu.sha256_words proof (simd.splat 4 n) (simd.splat 4 n) (simd.splat 4 n) (
+        simd.splat 4 n
+      )
+    )
+
+let both : has avx2 -> has sha256 -> u32 -> u32 :=
+  | a b n -> wide a (steps b n)
+
+let crossed : has avx2 -> u32 -> u32 :=
+  | a n -> match cpu.find sha256 with
+    | some b -> both a b n
+    | none   -> wide a n
+
+let run : ref kept -> u32 -> u32 :=
+  | k n -> match (k.wide, k.steps) with
+    | (some a, some b) -> both a b n + crossed a n
+    | (none, some b)   -> steps b n
+    | (some a, none)   -> wide a n
+    | (none, none)     -> n
+
+let same : u32 -> u32 -> u32 :=
+  | a b -> match a with
+    | n when n = b -> 1
+    | _            -> 0
+
+let main : () -> (feature, feature, u32, option feature) :=
+  | () -> (
+    let k := kept (
+      wide  := cpu.find avx2,
+      steps := cpu.find sha256,
+      names := (avx2, sha256)
+    );
+    let n := match k.steps with
+      | some _ -> asked sha256
+      | none   -> 1 - asked sha256;
+    let m := match k.wide with
+      | some _ -> asked avx2
+      | none   -> 1 - asked avx2;
+    let _ := run (ref k) 5;
+    let (x, y) := k.names;
+    (x, y, n + m, some sha256)
+  )

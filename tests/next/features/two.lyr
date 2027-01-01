@@ -1,0 +1,67 @@
+let env.core.(
+  mem.(ref),
+  num.(u32),
+  option.(none, option, some),
+  simd.(simd),
+)
+let env.std.(cpu, cpu.(avx2, feature, has, sha256))
+
+let kept := (
+  wide  : option (has avx2),
+  steps : option (has sha256),
+  names : (feature, feature)
+)
+
+let asked : feature -> u32 :=
+  | f -> match cpu.find f with
+    | some _ -> 1
+    | none   -> 0
+
+let wide : has avx2 -> u32 -> u32 :=
+  | _ n -> n * 2
+
+let steps : has sha256 -> u32 -> u32 :=
+  | proof n ->
+    simd.lane 3 (
+      cpu.sha256_words proof (simd.splat 4 n) (simd.splat 4 n) (simd.splat 4 n) (
+        simd.splat 4 n
+      )
+    )
+
+let both : has avx2 -> has sha256 -> u32 -> u32 :=
+  | a b n -> wide a (steps b n)
+
+let crossed : has avx2 -> u32 -> u32 :=
+  | a n -> match cpu.find sha256 with
+    | some b -> both a b n
+    | none   -> wide a n
+
+let run : ref kept -> u32 -> u32 :=
+  | k n -> match (k.wide, k.steps) with
+    | (some a, some b) -> both a b n + crossed a n
+    | (none, some b)   -> steps b n
+    | (some a, none)   -> wide a n
+    | (none, none)     -> n
+
+let same : u32 -> u32 -> u32 :=
+  | a b -> match a with
+    | n when n = b -> 1
+    | _            -> 0
+
+let main : () -> (feature, feature, u32, option feature) :=
+  | () -> (
+    let k := kept (
+      wide  := cpu.find avx2,
+      steps := cpu.find sha256,
+      names := (avx2, sha256)
+    );
+    let n := match k.steps with
+      | some _ -> asked sha256
+      | none   -> 1 - asked sha256;
+    let m := match k.wide with
+      | some _ -> asked avx2
+      | none   -> 1 - asked avx2;
+    let _ := run (ref k) 5;
+    let (x, y) := k.names;
+    (x, y, n + m, some sha256)
+  )
