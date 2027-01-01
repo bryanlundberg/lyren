@@ -2,7 +2,8 @@
 
 [`lsp_parse`](../elaborate/handlers.md#how-it-works) leaves `ANSWERS` for a handler and
 `REQUEST` for a request. [links.lyr](links.lyr) and [link_requests.lyr](link_requests.lyr)
-lower them for Program mode, where each clause ends with `k`. One that never calls it is
+lower them for Program mode and for a [component with such a
+memory](world.md#the-memory-of-a-program), where each clause ends with `k`. One that never calls it is
 a [way out](#a-request-that-never-comes-back), and what one does behind `k` is
 [work that waits](#work-behind-k). [Futures, handlers and workers](suspension.md#2-handlers)
 has the design for the rest.

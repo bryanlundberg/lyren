@@ -74,21 +74,27 @@ let world_most_exact := 53
 
 let world_unit       := 1
 
-let world_asked : bytes -> bool :=
-  | o -> 0 < load_word o out_world_off
+// The mode whose memory the functions of a module have.
+let world_memory : bytes -> u32 -> u32 :=
+  | o mode -> match world_has_heap o with
+    | true  -> mode_program
+    | false -> mode
+
+// Whether the module has the memory of a program and not that of a library.
+let world_has_heap : bytes -> bool :=
+  | o -> load_word o out_world_off = 2
 
 // A world that names no function of the source gets no module, since a module needs an
 // export. compile_component refuses such a world.
-let coda_run_world : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e o f first own_mod -> match elaborate_failed e with
+let coda_run_world :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> (bytes, u32) -> u32 :=
+  | b e o f first own_mod (text, stop) -> match elaborate_failed e with
     | true  -> 0
     | false -> (
       let _     := out_say o "world source {\n";
       let _     := world_say_types b e o first own_mod;
       let _     := out_say o "}\n";
       let _     := load_word o out_used_off |> store_word o world_said_off;
-      let text  := alloc world_text_limit;
-      let stop  := reach_read text 0;
       let named := world_named b e o text stop first own_mod 0;
       let _     := store_word o world_named_off named;
       match named with
@@ -96,9 +102,31 @@ let coda_run_world : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
         | _ -> world_ask_roots b e o f first own_mod
     )
 
+// The world of the user and its length. A module can be lowered twice, and the input has the
+// text once.
+let world_wanted : bytes -> (bytes, u32) :=
+  | o -> match world_asked o with
+    | false -> (alloc 1, 0)
+    | true  -> (
+      let text := alloc world_text_limit;
+      (text, reach_read text 0)
+    )
+
+let world_asked : bytes -> bool :=
+  | o -> 0 < load_word o out_world_off
+
 // What stands behind the functions of the source. closing.lyr calls this.
 let world_close_module : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e o f first own_mod -> (
+    let heap := world_has_heap o;
+    let _    := match heap with
+      | false -> 0
+      | true  -> match load_word o out_bump_off with
+        | 0     -> (
+          let _ := data_keep_room f;
+          st_finish b e o f
+        )
+        | found -> unsupported e missing_memory (found - 1);
     let _ := match elaborate_failed e with
       | true  -> 0
       | false -> dr_emit_all_drop_fns b e o f;
@@ -110,7 +138,12 @@ let world_close_module : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :
       );
     match elaborate_failed e with
       | true  -> 0
-      | false -> fr_compute_room e o f false
+      | false -> (
+        let _ := fr_compute_room e o f heap;
+        match heap with
+          | true  -> fr_emit_full b e o f
+          | false -> 0
+      )
   )
 
 // What stands behind the helpers. finish.lyr calls this.

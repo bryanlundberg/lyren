@@ -16,7 +16,8 @@ let build_world : dialect_choice -> native_room -> u32 -> u32 :=
       | usual_memory      -> 0
       | asked_frames _    -> fail "--frame-room is for native programs."
       | asked_generator _ -> fail "--generator is for native programs."
-      | asked_memory _    -> fail "--memory is for programs. A component has 1 MiB.";
+      | asked_memory _ ->
+        fail "--memory is for programs. A component has its own limits.";
     let _    := ensure (stack = 0) "--stack is for programs. A host runs a component.";
     let path := option at;
     let _    := match path with
@@ -44,10 +45,11 @@ let build_world : dialect_choice -> native_room -> u32 -> u32 :=
   )
 
 // The request asks next_coda for the world of the source and its module, see
-// ../coda/README.md.
+// ../coda/README.md. A module with the memory of a library is smaller. One with that of a
+// program takes more of the language, such as a handler.
 let world_component : bytes -> u32 -> u32 -> [u32] -> u32 :=
   | files path world texts -> (
-    let answer := coda_module "W" texts |> for_wasm files "next_coda";
+    let answer := coda_world texts |> for_wasm files "next_coda";
     match component_from world answer with
       | finished wasm   -> wasm
       | stopped verdict -> (
@@ -55,6 +57,28 @@ let world_component : bytes -> u32 -> u32 -> [u32] -> u32 :=
         broken_compiler "compile_component" verdict
       )
   )
+
+// Another request can only help after a refusal. With an R a recursion can stand beside
+// frames.
+let coda_world : [u32] -> filter_end :=
+  | texts -> (
+    let small := coda_module "W" texts;
+    match refused_for small "" with
+      | false -> small
+      | true  -> (
+        let whole := coda_module "WP" texts;
+        match refused_for whole "unsupported recursion@" with
+          | false -> whole
+          | true  -> coda_module "WPR" texts
+      )
+  )
+
+let refused_for : filter_end -> bytes -> bool :=
+  | end reason -> match end with
+    | finished _ -> false
+    | stopped verdict -> match is_refusal verdict with
+      | false -> false
+      | true  -> starts verdict reason
 
 // Say what is wrong if the world and what the source offers do not fit.
 let check_offer : u32 -> u32 -> u32 -> u32 -> u32 :=

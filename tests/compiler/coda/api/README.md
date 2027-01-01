@@ -40,6 +40,15 @@ These are the bytes of the components of shelf.lyr that `lyr build --world` make
 | [say](worlds/say.wit) | The same on the standard output | 1,485 |
 | [shelf](worlds/shelf.wit) | All of these and more | 2,659 |
 
+## The memory of a program
+
+A source whose name starts with `heap_` is lowered with
+[`WP`](../../../../lyren/coda/world.md#the-memory-of-a-program).
+[heap_greet.lyr](sources/heap_greet.lyr) has the handler of `env.std.http` in small: its
+inputs change with each request, it can fail, and it stands inside of an `attempt`. Its rows
+in rounds.txt give the same address after one call and after twenty, so the end of a call
+gives back all that the call used.
+
 ## Calls with strings
 
 A caller goes round as often as the request says, all with one instance. The answer has the

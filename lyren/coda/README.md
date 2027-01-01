@@ -95,6 +95,8 @@ Output matches `//coda/graph:optimize` [Wire v2](../../coda/graph/wire.md#the-wa
 
 `printf W | cat - marked tree api.wit | next_coda | coda_lower | coda_close | coda_finish` emits a component's offered world followed by its Wire v2 module for [`compile_component`](../../coda/component/README.md#the-world-of-the-source) (`api.wit` is read in between; see [components](../build/next.md#components) and [world.md](world.md)).
 
+`WP` in place of `W` gives the module [the memory of a program](world.md#the-memory-of-a-program), for which an `R` or a page count can follow as behind `P`.
+
 ## Room for next_coda
 
 C0 compiles each of the four filters as one unit, for which it emits at most [555,000 instructions](../bootstrap/c0/core/README.md#units-with-more-tokens). Past that the unit ends with `E6@0`. An image cannot hold [many more](../bootstrap/b0/README.md#length). See what is left before you merge, on a tree that holds the newest main, since two changes that each fit can pass the limit together:
@@ -211,7 +213,7 @@ by using the declaration's arrow in the key.
 
 ### Handlers
 
-A handler is for Program mode too, see [links.md](links.md).
+A handler is for a module with the memory of a program, which a [component](world.md#the-memory-of-a-program) can have too, see [links.md](links.md).
 
 ### Futures
 

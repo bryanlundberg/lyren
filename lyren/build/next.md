@@ -614,7 +614,9 @@ the last file (`_` for `-`); unexported declarations are tree-shaken (`greet` + 
 limits: no options/results/records/lists/resources/failable exports or function imports;
 inputs `<= 16` words (`string` = `2`); reachable unit must fit
 [direct Coda](../coda/README.md) without `comptime` (else `N38`); `1` MiB allocation cap
-per call (overflow traps). World type mismatches report `N40` with a suggested signature
+per call (overflow traps). A source with a handler, a provider scope or a function value that
+can fail gets [the memory of a program](../coda/world.md#the-memory-of-a-program) instead,
+with 64 MiB and `oom`. World type mismatches report `N40` with a suggested signature
 ([transcript](../../tests/next/world/transcript.txt), [cli/world.lyr](../cli/world.lyr),
 [component compiler](../../coda/component/README.md)). Programs with `main` build WASI
 commands via [`wasip1`/`wasip2`/`wasip3`](wasm.md#the-full-dialect).

@@ -178,8 +178,12 @@ let world_need_texts : bytes -> u32 :=
     let _ := match load_word o out_mem_off with
       | 0 -> store_word o out_mem_off 1
       | _ -> 0;
-    let mask := load_word o out_rt_off;
-    store_word o out_rt_off (coda_add_bit mask 512)
+    let mask := coda_add_bit (load_word o out_rt_off) 512;
+    // With the memory of a program the room comes from its free lists.
+    let whole := match world_has_heap o with
+      | true  -> coda_add_bit (coda_add_bit mask req_bit_alloc) req_bit_class
+      | false -> mask;
+    store_word o out_rt_off whole
   )
 
 let world_give_texts : bytes -> bytes -> bytes -> bytes -> u32 :=
@@ -266,22 +270,39 @@ let world_push_often : bytes -> bytes -> u32 -> u32 :=
       world_push_often e f (times - 1)
     )
 
-// rt_give_back(): the state of the memory before the call. An array relies on fresh bytes
-// that are 0.
+// rt_give_back(): the state of the memory before the call.
 let world_give_ends : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e o f first own_mod -> (
+    let _ := ir_begin_rt e f 0 0 0 0;
+    let _ := match world_has_heap o with
+      | true  -> world_clear_header e f
+      | false -> world_clear_heap   e f;
+    let _ := ir_end_return f 0 0;
+    let _ := ir_add_noted b e o f (rt_fn_base + rt_give_back);
+    world_give_end b e o f first own_mod
+  )
+
+// The words of the header, among them the lists of free blocks and the end of the heap, are
+// 0 until the first request. So no block of the call is left, whoever still had it.
+let world_clear_header : bytes -> bytes -> u32 :=
+  | e f -> (
+    let header := emit_const32 e f (fr_base_addr f - req_hdr_size) 0;
+    let empty  := emit_const32 e f 0 0;
+    let whole  := emit_const32 e f req_hdr_size 0;
+    emit_fill e f header empty whole 0
+  )
+
+// An array relies on fresh bytes that are 0.
+let world_clear_heap : bytes -> bytes -> u32 :=
+  | e f -> (
     let start := load_word f data_used_off;
-    let _     := ir_begin_rt e f 0 0 0 0;
     let zero  := emit_const32 e f 0     0;
     let used  := emit_load32  e f zero  0;
     let kept  := emit_const32 e f start 0;
     let more  := emit_binary e f op_sub used kept 0;
     let at    := emit_const32 e f (heap_base + start) 0;
     let _     := emit_fill e f at zero more 0;
-    let _     := emit_store32 e f zero kept 0;
-    let _     := ir_end_return f 0 0;
-    let _     := ir_add_noted b e o f (rt_fn_base + rt_give_back);
-    world_give_end b e o f first own_mod
+    emit_store32 e f zero kept 0
   )
 
 let world_give_end : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
