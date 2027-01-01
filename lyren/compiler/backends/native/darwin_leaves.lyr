@@ -4,7 +4,8 @@
 // helper records.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, put, size)
+let env.s0.io.(read)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
 // Grouping has already recognized the frame helpers as 62. For a
 // backward call layout may have changed Const and Add from 1 and 5
@@ -515,7 +516,9 @@ let buffered_word : bytes -> u32 :=
   | t -> match get (t, 2560) with
     | 1 -> 96
     | _ -> (
-      let _ := raw "\xab\x22\x00\x91\xdf\x06\x07\xf1\xe2\x22\x54\xfa";
+      let _ := raw "\xab\x22\x00\x91";
+      let _ := uncounted t flags_only 4043769567 |> output_word;
+      let _ := raw "\xe2\x22\x54\xfa";
       let _ := raw "\xc0\x31\x54\xfa\xa0\x29\x50\x7a\x62\x21\x59\xfa";
       let _ := raw "\x42\x02\x00\x54\xec\x73\x40\xb9\x8b\x11\x00\x11";
       let _ := raw "\xeb\x01\x70\x37\x89\xc2\x5f\xb8\x20\x13\x40\x91";
@@ -524,6 +527,72 @@ let buffered_word : bytes -> u32 :=
       let _ := raw "\x21\x3d\x08\x53\x22\x5d\x10\x53\x23\x7d\x18\x53";
       // Two STPs for slots, scratch at 12, result, debit and skip Call.
       let _ := raw "\x49\x01\x02\x29\x41\x09\x03\x29\x62\x0e\x00\xb9";
-      let _ := raw "\x83\xc2\x1f\xb8\xd6\x06\x07\xd1\x04\x00\x00\x14";
+      let _ := raw "\x83\xc2\x1f\xb8";
+      let _ := uncounted t no_debit 3506898646 |> output_word;
+      let _ := raw "\x04\x00\x00\x14";
       96
+    )
+
+// Read the image and its length. The first buffer holds 65,536 instructions,
+// for which one MiB has room. A longer image moves into the second one.
+let read_image : u32 -> (bytes, u32) :=
+  | _ -> ingest (alloc 327684) 0
+
+let ingest : bytes -> u32 -> (bytes, u32) :=
+  | b i -> (
+    let x := read 0;
+    match x with
+      | 4294967295 -> (b, i)
+      | _ -> (
+        let image := match i < size b with
+          | true  -> b
+          | false -> longest_image b;
+        let _ := put (image, i, x);
+        ingest image (i + 1)
+      )
+  )
+
+// 557,056 instructions fit. A program with one MiB of memory traps here, and
+// behind memory.lyr one byte more does.
+let longest_image : bytes -> bytes :=
+  | b -> (
+    let image := alloc 2785284;
+    let _     := copy image 0 b 0;
+    image
+  )
+
+// The image, its length and its budget. LRF0 and four bytes in front of it are a budget as
+// in front of a table, see process_table.lyr. Without them it follows from the memory. A
+// wrong one leaves no image.
+let read_limited : u32 -> (bytes, u32, u32) :=
+  | _ -> (
+    let first := alloc 327684;
+    let n     := read_start first 4 0;
+    match load_word first 0 with
+      | 809914956 -> (
+        let _     := read_start first 4 0;
+        let limit := load_word first 0;
+        let (image, end) := ingest first 0;
+        match limit with
+          | 4294967295              -> (image, end, 9999)
+          | _ when limit - 1 < 5120 -> (image, end, limit)
+          | _                       -> (image, 0,   1)
+      )
+      | _ -> (
+        let (image, end) := ingest first n;
+        (image, end, 5 * memory_mib (get (image, 3)))
+      )
+  )
+
+let read_start : bytes -> u32 -> u32 -> u32 :=
+  | b n i -> match i with
+    | _ when i = n -> i
+    | _ -> (
+      let x := read 0;
+      match x with
+        | 4294967295 -> i
+        | _ -> (
+          let _ := put (b, i, x);
+          read_start b n (i + 1)
+        )
     )

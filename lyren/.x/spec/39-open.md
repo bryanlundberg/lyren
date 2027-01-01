@@ -104,10 +104,13 @@ implications, contextual inference beyond the entry computation and
 [editor explanations](54-refactoring.md#what-an-editor-must-explain)
 separately from the cases exercised by this stage.
 
+[Measured runs](30-execution.md#native-programs-and-fuel) end with one report after
+every thread has stopped. Here the process ends too, but a worker that computes
+[first spends its own budget](../../build/next.md#steps) and may report a second time.
+
 | Issue | Contract | Cases |
 | --- | --- | --- |
 | [#10334](https://github.com/lyren-lang/lyren/issues/10334) | [Shared loans in local storage](26-destruction.md#shared-loans-in-local-storage) | [Overwrites and escapes](../tests/ownership/borrows/fixed_loans.lyr) |
-| [#9833](https://github.com/lyren-lang/lyren/issues/9833) [#7740](https://github.com/lyren-lang/lyren/issues/7740) | [Native programs and fuel](30-execution.md#native-programs-and-fuel) | [Countdown](../tests/evaluation/programs/effects.lyr) and [teardown](30-execution.md#distinguishing-runs) |
 | [#9830](https://github.com/lyren-lang/lyren/issues/9830) | [Awaited signals](19-services.md#awaited-signals) | [Delivery and cleanup](../tests/effects/host/cleanup.lyr) |
 | [#9948](https://github.com/lyren-lang/lyren/issues/9948) | [macOS frameworks](35-abi.md#macos-frameworks) | [Import metadata](../tests/abi/link/metadata.lyr) |
 | [#10256](https://github.com/lyren-lang/lyren/issues/10256) | [Linking several roots](32-toolchain.md#linking-several-roots) | [One build, shared dependencies and stale objects](32-toolchain.md#linking-several-roots) |

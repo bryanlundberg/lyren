@@ -124,8 +124,12 @@ Keep [plain checks](../compiler/backends/native/darwin_arm64.md#focused-checks) 
 
 Prepending `LRF0` + LE `u32` (`1`–`5,120` billion instructions) before the tag overrides
 the [memory-based fuel budget](../bootstrap/b0/README.md#memory) on both linkers
-([process_table.lyr](../compiler/backends/native/process_table.lyr)); refused for `LRP5`
-and `LRPE` (workers use memory budget). Used by [mutation tests](../test/mutation.md#the-full-dialect).
+([process_table.lyr](../compiler/backends/native/process_table.lyr)). `darwin_arm64`,
+`lower` and `filter` take the same eight bytes before an image. Each worker of `LRP5` and
+`LRPE` gets the same budget as the program. All 32 bits set mean no limit: the program then
+has no charge of fuel. On a Mac a `CMP` that sets only the flags and a `NOP` stand in the
+places of the charges, so its layout stays. `lyr` writes that for
+[programs that a user builds](next.md#steps). Another budget is used by [mutation tests](../test/mutation.md#the-full-dialect).
 
 ### Extra routines
 

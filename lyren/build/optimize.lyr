@@ -5,13 +5,41 @@
 // refuses the image, fallback takes it, and a line says so.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(alloc, bytes)
 
-let optimized : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | writer fallback target image -> (
-    let program := written_through writer target "" image;
+// When a program has to stop. One that a user builds has no limit. --steps sets one in
+// billions of steps of B0, which only the process linker counts, so such a program always
+// takes that way. A rule of a lint task has what its memory gives if it takes it.
+let step_choice := (
+  | without_limit
+  | usual_limit
+  | asked_limit u32
+)
+
+// An image for a lowerer or the process linker with the budget of its program in front,
+// see ../compiler/backends/native/process_table.lyr.
+let limited_image : step_choice -> u32 -> u32 :=
+  | limit image -> match limit with
+    | usual_limit   -> image
+    | without_limit -> budget_image 4294967295 image
+    | asked_limit n -> budget_image n image
+
+let budget_image : u32 -> u32 -> u32 :=
+  | billions image -> (
+    let b := alloc 4;
+    let _ := store_word b 0 billions;
+    cat (literal "LRF0") (literal b) image
+  )
+
+// An F in front of the image leaves the units of lift out, for a program without a limit.
+let optimized : bytes -> bytes -> u32 -> step_choice -> u32 -> u32 :=
+  | writer fallback target limit image -> (
+    let request := match limit with
+      | without_limit -> "F"
+      | _             -> "";
+    let program := written_through writer target request image;
     match program with
-      | 0 -> execute (fallback, image)
+      | 0 -> lower_limited fallback limit image
       | _ -> program
   )
 

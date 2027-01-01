@@ -140,11 +140,10 @@ runtime nests 15 to write out a log entry. A tail call takes no frame, see
 [lowering](lowering.md), so a function whose only calls are such ones, as most
 loops are, takes a single frame and counts nothing.
 
-A program that comes [through Coda](#through-coda) runs as long as it likes. One that
-`link` makes has the fuel of B0, five billion instructions for each MiB. After 1,280
-billion a program with 256 MiB says `Out of fuel` and has status 1. These are the
-instructions of a stack machine that reads a word from its bytes, so a loop through a
-vec can take them in some seconds.
+A program runs as long as it likes, whether it comes [through Coda](#through-coda) or from
+`link`. Only `link` counts steps, and only [`--steps`](../build/next.md#steps) gives them a
+limit. These are the instructions of a stack machine that reads a word from its bytes, so a
+loop through a vec can take a thousand billion of them in some seconds.
 
 ## Operations of the host
 

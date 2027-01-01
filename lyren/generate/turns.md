@@ -328,8 +328,9 @@ private tasks or reports limit on shared-count tasks). Tasks naming a declared a
 stay local ([arena_grants.lyr](../../tests/compiler/program/arena_grants.lyr)). Private
 tasks hitting table limits or enclosing arenas fall back and re-run locally (reducing
 scope worker budget by 1); shared-count/mutex tasks never retry once started. Workers
-close a completion pipe (always awaited, even on scope failure) and have independent
-fuel (exit status 1 on exhaustion).
+close a completion pipe (always awaited, even on scope failure). With
+[`--steps`](../build/next.md#steps) each has as many steps as the program (exit status 1
+on exhaustion).
 
 ### Tasks with connections
 
@@ -339,7 +340,13 @@ across workers. Because external I/O cannot replay:
   timer-only tasks without `net` stay local.
 - Worker table/text exhaustion exits with status 3.
 - Scope cancellation or normal early exit closes a wakeup pipe read by the worker's
-  `epoll` (stopping at next turn; traps/fuel exhaustion wait).
+  `epoll` (stopping at next turn). After a trap or without fuel the first thread closes
+  nothing and waits for its workers. So a worker that waits for a line, a connection or a
+  time sleeps at most half a second, looks at the
+  [status of its caller](../compiler/backends/native/workers.md#shared-memory) and ends
+  itself with status 1 (`heed_caller` in [program_loop.lyr](program_loop.lyr)). One that
+  has work looks every fourth round of its loop. Only a task that never gives up its turn
+  goes on.
 
 ### Lines between workers
 

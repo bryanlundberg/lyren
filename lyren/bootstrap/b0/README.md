@@ -38,7 +38,9 @@ not support, as it refuses any other malformed image.
 
 A program with more memory usually has more to do, so its budget grows too.
 The backends below stop it after five billion instructions for each MiB. The process
-linkers also take [another budget](../../build/native_darwin.md#a-budget).
+linkers and the lowerers for programs also take
+[another budget, or none](../../build/native_darwin.md#a-budget), which is what
+[`lyr build` and `lyr exec`](../../build/next.md#steps) ask for.
 
 | Tools | Supported |
 | --- | --- |

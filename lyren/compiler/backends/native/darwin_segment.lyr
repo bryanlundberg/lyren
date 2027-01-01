@@ -2,7 +2,7 @@
 // I/O before a trap, the segment can share one fuel charge and stack check.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, put, size)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
 // An op that ends a segment keeps its own id.
 let segment_id : u32 -> u32 :=
@@ -63,7 +63,7 @@ let heads_at : u32 -> u32 -> u32 :=
   | n pc -> 4 * (n + 48 + pc)
 
 // Templates through 35, the operand cache and the segment state.
-let table_size    := 3252
+let table_size    := 3256
 
 let segment_limit := 4095
 
@@ -71,7 +71,8 @@ let segment_limit := 4095
 // The word at 3235 is already a header. Its high byte at 3238
 // tells select whether a Call has a checked return slot.
 // Byte 3239 reserves x14 and x15. Header offsets in the table and
-// code follow. Word 3248 tracks the last BR x26 per pass.
+// code follow. Word 3248 tracks the last BR x26 per pass. Byte 3252 is 1 for a program
+// that counts no steps.
 let close_segment : bytes -> bytes -> u32 :=
   | t offsets -> match get (t, 3232) with
     | 0 -> 0
@@ -156,6 +157,28 @@ let segment_join : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     | true  -> join_segment t offsets codes pc id
     | false -> (close_segment t offsets, 0)
 
+// The table for a program with this budget, where 9999 is none.
+let counting_table : u32 -> bytes :=
+  | billions -> (
+    let t := alloc table_size;
+    let _ := match billions with
+      | 9999 -> put (t, 3252, 1)
+      | _    -> 0;
+    t
+  )
+
+// The record of a charge in a program without a limit. CMP XZR,XZR leaves the flags that
+// SUBS leaves on x22 as long as there is fuel, and a NOP stands for SUB. So both kinds of
+// programs have the same layout and the same checks of their stacks.
+let uncounted : bytes -> u32 -> u32 -> u32 :=
+  | t op spent -> match get (t, 3252) with
+    | 0 -> spent
+    | _ -> op
+
+let flags_only := 3944678399
+
+let no_debit   := 3573751839
+
 // SUBS passes on PL. Most comparisons require LO and skip to NZCV=2.
 // Three or five free slots use HS and skip to NZCV=0 instead.
 // The pointers are aligned. For n words test the last required slot
@@ -167,7 +190,7 @@ let segment_head : bytes -> u32 -> u32 -> u32 :=
       let records := h % 4096;
       let need    := h / 4096   % 64;
       let free    := h / 262144 % 64;
-      let fuel    := gen (t, 4043309782 + records * 1024);
+      let fuel    := gen (t, uncounted t flags_only (4043309782 + records * 1024));
       // x23 < x20 - 4 * (need - 1)
       let inputs := match need with
         | 0 -> 0

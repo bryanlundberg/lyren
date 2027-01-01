@@ -1,0 +1,77 @@
+// When a program of a user stops, for .x/cli_tests.lyr: never by default, whichever way
+// makes it, and with --steps after a line that says so, also beside other threads.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let step_limit_checks : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    // Both loops take more steps than the memory of their program once gave them.
+    let whole := literal "started\n200000000\n";
+    let _     := limited_program dir driver "--memory\t16\t" "spin" 0 whole;
+    let _     := loop_in_s0 dir driver;
+
+    let spent := literal ": Out of fuel after 1 billion steps\n";
+    let first := cat (literal "started\n") (literal "spin") spent;
+    let _     := limited_program dir driver "--steps\t1\t" "spin" 1 first;
+
+    // The first thread has no steps left while a task on another one waits for it.
+    let full  := append (literal "filling") spent;
+    let _     := limited_program dir driver "--steps\t1\t" "filling" 1 full;
+    let empty := append (literal "emptied") spent;
+    let _     := limited_program dir driver "--steps\t1\t" "emptied" 1 empty;
+
+    // Here the task has none left, and the first thread waits for it.
+    let lost := literal "A task ended on its worker without a result\n";
+    let last := cat (literal "working") spent lost;
+    let _    := limited_program dir driver "--steps\t1\t" "working" 1 last;
+    interrupted_program dir driver
+  )
+
+// Build a program of tests/next/steps and compare its status, its output and then what
+// it says on stderr.
+let limited_program : u32 -> u32 -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | dir driver options name code said -> (
+    let _     := build_steps dir driver options name;
+    let ended := capture_in (join dir (literal name)) 0 dir;
+    let shown := append (stream 1) (stream 2);
+    let right := match same shown said with
+      | true  -> ended = code
+      | false -> false;
+    match right with
+      | true  -> 0
+      | false -> (
+        let _ := log shown;
+        fail "Wrong end of a program that counts its steps.\n"
+      )
+  )
+
+let build_steps : u32 -> u32 -> bytes -> bytes -> u32 :=
+  | dir driver options name -> (
+    let source := append (literal name) (literal ".lyr");
+    let text   := append (literal "tests/next/steps/") source |> file;
+    let _      := save (join dir source) text;
+    let build  := cat driver (literal "\tbuild\t--dialect\tfull\t") (literal options);
+    let place  := append (literal "\t--out\t") (literal name);
+    check_result dir (cat build source place) 0
+  )
+
+let loop_in_s0 : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let words := literal "let env.core.num.(u32)\nlet env.s0.io.(write)\n";
+    let loop  := literal "let spin : u32 -> u32 := | 0 -> 0 | n -> spin (n - 1)\n";
+    let main := literal "let main : u32 -> u32 := | _ -> write (65 + spin 400000000)\n";
+    let _    := save (join dir (literal "loop.lyr")) (cat words loop main);
+    let run  := append driver (literal "\texec\t--dialect\ts0\tloop.lyr");
+    ensure (is (command dir run) "A") "A loop in S0 stopped early.\n"
+  )
+
+// A signal still ends a program without a limit that only spins, with its other thread. A
+// runner in the background passes an ignored SIGINT on, so this sends SIGTERM.
+let interrupted_program : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let _      := build_steps dir driver "--memory\t16\t" "filling";
+    let start  := literal "/bin/sh\t-c\t./filling & p=$!; sleep 1; ";
+    let script := append start (literal "kill -TERM $p; wait $p; test $? = 143");
+    command dir script
+  )

@@ -43,7 +43,7 @@ ordinary sources, `check`, `run`, `build`, `test`, `fmt` and the
 in the selected dialect. The driver never retries a rejected file as S0.
 
 1. `--dialect full|s0` right after the command, or after mode + options (`--memory`,
-   `--stack`, `--frame-room`, `--js`, `--workers`) for `exec`/`run`/`build`.
+   `--stack`, `--frame-room`, `--steps`, `--js`, `--workers`) for `exec`/`run`/`build`.
 2. The nearest [configuration](../std/build/README.md) that names a dialect,
    up to and including the workspace root. The search stops there even if
    that workspace has no dialect. The [driver](dialect.lyr) reads configuration
@@ -68,7 +68,7 @@ S0 explicitly. The search stops there, before reaching the
 [repository workspace](../../.config.lyr).
 The first command runs S0 and writes no bytes. The second prints `value 65`.
 
-`--interpret`, `--host`, `--native`, `--memory`, `--frame-room`, and `--stack` require
+`--interpret`, `--host`, `--native`, `--memory`, `--frame-room`, `--steps`, and `--stack` require
 `full`; S0 `lyr run` compiles S0 and reads stdin. `lyr types` and `lyr profile` accept S0
 (pass `--dialect s0` for loose files) and the
 [dependent grammar](../compiler/dependent/README.md#selecting-a-grammar), refusing other
@@ -453,7 +453,7 @@ program contract](../.x/spec/33-build.md#one-checked-program) governs
 which refusals may switch lowerings. The [retirement checks](../.x/spec/32-toolchain.md#retiring-s0)
 also cover builds that still invoke the generator.
 
-`lyr build [--memory MIB|--frame-room KIB] [--stack KIB] [--target NAME|--origins] FILE... [--out PROGRAM]`
+`lyr build [--memory MIB|--frame-room KIB] [--stack KIB] [--steps N] [--target NAME|--origins] FILE... [--out PROGRAM]`
 compiles
 units in the [direct Coda fragment](../coda/README.md) via `next_coda` -> `coda_lower` ->
 `coda_close` -> `coda_finish` -> `optimize` -> host target (`x64_linux` ELF / `aarch64_macos` Mach-O + SDK `ld`), reporting `through Coda`.
@@ -520,29 +520,8 @@ compares bytes (objects on macOS; exit `0` if identical, else sizes + exit `1`),
 zero-cost abstractions (e.g. [R122](../../tests/next/rules/evaluation/dictionary.lyr),
 [R177](../../tests/next/rules/products/forwarded.lyr)).
 
-The [full language](../.x/spec/30-execution.md#native-programs-and-fuel)
-requires ordinary native programs to run without fuel checks. This stage
-still differs. Direct Coda and [lifted programs](../generate/program.md#through-coda)
-run without a step limit. The generator's `link` fallback still charges
-[five billion B0 instructions per MiB](../compiler/backends/native/README.md#exhausted-fuel)
-on each thread. At 256 MiB that gives 1,280 billion steps. The caller
-can report `Out of fuel` and then [wait for a worker](../compiler/backends/native/workers.md)
-that needs the caller to read. A diagnostic alone does not establish exit.
-Track [the limit](https://github.com/lyren-lang/lyren/issues/9833)
-and [the blocked join](https://github.com/lyren-lang/lyren/issues/7740)
-separately. Bound reproductions with an external watchdog.
-
-On Linux x86-64, take the source of
-[RUN.PROG.884](../.x/tests/evaluation/programs/effects.lyr) as `unit.lyr`.
-Replace `count 64` with `count 200000000`. Use the [process linker
-recipe](../generate/program.md#packaged-tools) with `printf 'P\030'`
-(16 MiB) and `printf 'P\032'` (64 MiB). The former currently prints
-`start` and runs out of fuel. The latter prints `start`, `caught` and
-`value ()`. The target requires that second result in both runs.
-
 An explicit [exit](../.x/spec/30-execution.md#program-entry) controls status.
-Uncaught `main` failure exits `1` (`main failed with oom`). Process-linker fuel
-exhaustion exits `1` if the caller finishes its joins. A full generator text
+Uncaught `main` failure exits `1` (`main failed with oom`). A full generator text
 or call stack exits `3` (about `1,900` small non-tail calls, tail self-calls
 loop). Direct Coda stack overflow exits `2` (`Out of stack`) or `3` past
 `130,000` calls beside `vec` or array. See the [Coda system](../../coda/system/README.md#how-a-program-ends).
@@ -550,6 +529,36 @@ The generator reports `N38`
 ([not yet](../generate/README.md#not-yet)) and `N39` ([limits](../generate/limits.md));
 see [hello.lyr](../../tests/next/hello.lyr), [cli/program.lyr](../cli/program.lyr), and
 [generator speed](../generate/program.md#speed).
+
+### Steps
+
+A program that `lyr build`, `lyr run` or `lyr exec` makes of a source runs for as long as it
+wants, so a watcher or a server needs no option. As the
+[full language](../.x/spec/30-execution.md#native-programs-and-fuel) asks, no route emits a
+charge or a test of fuel: direct Coda, [lifted programs](../generate/program.md#through-coda)
+and the generator with `link`. The same holds for binaries of S0. Ctrl-C ends such a program
+as any other one. [step_limits.lyr](tests/step_limits.lyr) runs loops past the limits that
+`link` once gave.
+
+`--steps N` measures a run. It ends the program after `N` billion steps, from 1 to 5,120,
+with status 1:
+
+```text
+spin: Out of fuel after 5 billion steps
+```
+
+A step is an instruction of [B0](../bootstrap/b0/README.md), which only the process linker
+counts, so `--steps` always takes the generator and that linker. It goes with `--memory` and
+with no other option of `lyr build`. Each [worker](../compiler/backends/native/workers.md) has
+`N` billion steps of its own, which may bring a second line. When the first thread has spent
+its steps, a worker that waits for a line, a connection or a lock
+[ends within half a second](../generate/turns.md#tasks-with-connections). One that computes
+goes on until its own steps end. So the process always ends, but it does not stop all of its
+threads at once yet, as the full language asks of a measured run.
+
+These keep the limit of [five billion steps per MiB](../bootstrap/b0/README.md#memory): the
+tools of `lyr`, configurations, suites in S0, and rules of [lint tasks](../lint/README.md) that
+the process linker makes.
 
 ## Core Wasm libraries
 

@@ -24,7 +24,9 @@ let start_job : u32 -> u32 :=
   `host_scratch` slice, taken at the call. Pages that are all zero cost little, since
   the spawn only reads them. So it costs more in a program that has used more memory, or
   that [asks for more](../../../.x/spec/s0/README.md#memory). The thread
-  has its own fuel and native stack. The caller receives the lowest free handle
+  has its own native stack and as much fuel as the program had at its start, or
+  [none to count](../../../build/native_darwin.md#a-budget).
+  The caller receives the lowest free handle
   from 1 to 16. Neither side sees a later write by the other.
 - `host_spawn (file + 1)` also gives the descriptor `file` to the worker, which closes
   it at its end, whatever ends it: `host_finish`, a trap, `process_exit` or spent fuel.
@@ -62,7 +64,9 @@ let start_job : u32 -> u32 :=
 - Halt, a trap, `process_exit`, spent fuel and an I/O error in the caller first
   join every unjoined worker and release its result. The line on stderr about
   fuel or I/O comes before that wait. No worker outlives the image, and none is
-  cancelled. Only `host_exec` and `host_command` in the caller and a signal that
+  cancelled. But the caller [publishes its status](#shared-memory) first, and the
+  workers of the full dialect end themselves when they wait and find it.
+  Only `host_exec` and `host_command` in the caller and a signal that
   ends the process stop the workers too. A forked child drops the copied handles.
 
 ## Shared memory
@@ -79,8 +83,9 @@ the first spawn. A forked child has a copy.
 Before waiting for outstanding workers the caller publishes its exit status.
 A worker can read it with `host_socket (2055, 0, 0, 0, "")` in LRPE. A zero
 means the caller is still running or is exiting successfully. A worker
-[waiting on a lock](../../../generate/counts.md#a-holder-that-ends) can
-end on a nonzero result even if a trap bypassed the caller's cleanup.
+[waiting on a lock](../../../generate/counts.md#a-holder-that-ends) or
+[for a line, a connection or a time](../../../generate/turns.md#tasks-with-connections)
+ends on a nonzero result even if a trap or spent fuel bypassed the caller's cleanup.
 The caller still joins every worker. The status is private to the runtime,
 outside the 8 MiB available to the program.
 

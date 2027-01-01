@@ -22,15 +22,18 @@ let memory_choice := (
   | asked_frames u32
 )
 
-// What a program may take: its memory, and the KiB of its stack or 0 if nobody asked.
-let native_room := new (memory_choice, u32)
+// What a program may take: its memory, the KiB of its stack or 0 if nobody asked, and its
+// steps, see ../build/optimize.lyr.
+let native_room := new (memory_choice, u32, step_choice)
 
-let free_room : native_room := native_room (usual_memory, 0)
+let free_room : native_room := native_room (usual_memory, 0, without_limit)
+
+let rule_room : native_room := native_room (usual_memory, 0, usual_limit)
 
 // next_coda lacks parts that the generator has, so two units may take different ways, and
 // then their programs say nothing of the sources. A unit that asks for its memory always
 // takes the generator, and here it asks for the usual size.
-let one_way : native_room := native_room (asked_memory 28, 0)
+let one_way : native_room := native_room (asked_memory 28, 0, without_limit)
 
 let cost_command : u32 -> u32 :=
   | path -> (
@@ -82,7 +85,7 @@ let room_options : u32 -> (native_room, program_aim, u32) :=
 
 let more_options : u32 -> native_room -> u32 -> (native_room, program_aim, u32) :=
   | at room target -> (
-    let native_room (memory, stack) := room;
+    let native_room (memory, stack, limit) := room;
     let word     := option at;
     let separate := "Choose either --frame-room or --memory.";
     match word with
@@ -101,14 +104,25 @@ let more_options : u32 -> native_room -> u32 -> (native_room, program_aim, u32) 
           | 0 -> 0
           | _ -> unexpected word;
         let (size, next) := stack_option at;
-        more_options next (native_room (memory, size)) target
+        more_options next (native_room (memory, size, limit)) target
       )
       | _ -> (
         let (wanted, next) := memory_option at;
         match wanted with
-        | usual_memory -> match target with
-          | 0 -> (room, for_host, at)
-          | _ -> (room, aim_named target, at)
+        | usual_memory -> match matches word "--steps" with
+          | true  -> (
+            let _ := match limit with
+              | asked_limit _ -> unexpected word
+              | _             -> 0;
+            let asked := option (at + 1) |> step_limit;
+            more_options (at + 2) (native_room (memory, stack, asked)) target
+          )
+          | false -> (
+            let _ := counts_steps memory stack target limit;
+            match target with
+              | 0 -> (room, for_host, at)
+              | _ -> (room, aim_named target, at)
+          )
         | _ -> (
           let _ := match memory with
             | usual_memory   -> 0
@@ -118,10 +132,40 @@ let more_options : u32 -> native_room -> u32 -> (native_room, program_aim, u32) 
             | asked_memory _ -> match wanted with
               | asked_frames _ -> fail separate
               | _              -> unexpected word;
-          more_options next (native_room (wanted, stack)) target
+          more_options next (native_room (wanted, stack, limit)) target
         )
       )
   )
+
+let step_limit : u32 -> step_choice :=
+  | word -> (
+    let billions := match word with
+      | 0 -> 0
+      | _ -> read_count word 0 0;
+    let _ := ensure (billions - 1 < 5120)
+      "Expected --steps with a number of billions from 1 to 5120.";
+    asked_limit billions
+  )
+
+// For what is no program of the process linker.
+let native_steps : step_choice -> u32 :=
+  | limit -> match limit with
+    | without_limit -> 0
+    | usual_limit   -> 0
+    | asked_limit _ -> fail "--steps is for native programs alone. Omit --steps."
+
+// Coda makes what the other options ask for, and its programs count no steps.
+let counts_steps : memory_choice -> u32 -> u32 -> step_choice -> u32 :=
+  | memory stack target limit -> match limit with
+    | without_limit -> 0
+    | usual_limit   -> 0
+    | asked_limit _ -> (
+      let _ := match memory with
+        | asked_frames _ -> fail "Choose either --steps or --frame-room."
+        | _              -> 0;
+      let _ := ensure (stack = 0) "Choose either --steps or --stack.";
+      ensure (target = 0) "Choose either --steps or --target."
+    )
 
 let memory_option : u32 -> (memory_choice, u32) :=
   | at -> match option at with

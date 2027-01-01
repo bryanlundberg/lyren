@@ -328,10 +328,30 @@ let driver_wait : bytes -> u32 -> u32 -> u32 -> u32 :=
         line_woke m
       )
 
+// Another worker never sleeps longer than so many milliseconds. The caller can have ended
+// by a trap or without fuel and then wakes nobody, but waits for each worker.
+let worker_nap := 500
+
+// The native exit routine puts the status of the caller where the workers read it.
+let heed_caller : bytes -> u32 :=
+  | m -> match word_at m machine_away with
+    | 0 -> 0
+    | _ -> match host_socket (2055, 0, 0, 0, "") with
+      | 0 -> 0
+      | _ -> process_exit 1
+
+let nap : bytes -> u32 -> u32 :=
+  | m left -> match word_at m machine_away with
+    | 0 -> left
+    | _ -> match left < worker_nap with
+      | true  -> left
+      | false -> worker_nap
+
 // A signal can end the wait early, and a long one is cut, so the clock and the
 // answers decide.
 let look_around : bytes -> u32 -> u32 -> u32 -> u32 :=
   | m seconds nanos idle -> (
+    let _ := heed_caller m;
     let (now, part) := host_monotonic 0;
     let count := word_at m loop_waits;
     let _     := match count with
@@ -345,7 +365,7 @@ let look_around : bytes -> u32 -> u32 -> u32 -> u32 :=
       | 0 when idle = 2 -> note_time m now part
       | 0 when left = 0 -> note_time m now part
       | _ -> (
-        let ready := ask_system m count left;
+        let ready := nap m left |> ask_system m count;
         match ready with
           | 0 when left = 0 -> note_time m now part
           | 0               -> look_around m seconds nanos idle

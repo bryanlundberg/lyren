@@ -1,6 +1,6 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.io.(read, write)
+let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
 // The register of the consumed divisor is free for the quotient.
@@ -135,8 +135,10 @@ let span : u32 -> u32 :=
 // SUBS x22,x22,#records. The following stack check tests PL.
 let charge : bytes -> u32 -> u32 -> u32 :=
   | t op records -> (
-    let _ := append t op "\xd6\x06\x00\xf1";
-    put (t, template_stride * op + 2, 2 + 4 * records)
+    let base  := template_stride * op;
+    let spent := 4043309782 + 1024 * records;
+    let _     := save_word t (base + 1 + get (t, base)) (uncounted t flags_only spent);
+    put (t, base, get (t, base) + 4)
   )
 
 // A cached Zero only follows a checked segment. SUB keeps the flags of Lt.
@@ -147,7 +149,9 @@ let prepare : bytes -> u32 -> u32 :=
   | t op -> match op with
     | 36 -> 0
     | _ when cached_zero op -> (
-      let _ := append t op "\xd6\x06\x00\xd1";
+      let base := template_stride * op;
+      let _ := save_word t (base + 1 + get (t, base)) (uncounted t no_debit 3506439894);
+      let _ := put (t, base, get (t, base) + 4);
       prepare t (op + 1)
     )
     | _ -> (
@@ -155,34 +159,6 @@ let prepare : bytes -> u32 -> u32 :=
       let _ := template t op;
       prepare t (op + 1)
     )
-
-// Read the image and its length. The first buffer holds 65,536 instructions,
-// for which one MiB has room. A longer image moves into the second one.
-let read_image : u32 -> (bytes, u32) :=
-  | _ -> ingest (alloc 327684) 0
-
-let ingest : bytes -> u32 -> (bytes, u32) :=
-  | b i -> (
-    let x := read 0;
-    match x with
-      | 4294967295 -> (b, i)
-      | _ -> (
-        let image := match i < size b with
-          | true  -> b
-          | false -> longest_image b;
-        let _ := put (image, i, x);
-        ingest image (i + 1)
-      )
-  )
-
-// 557,056 instructions fit. A program with one MiB of memory traps here, and
-// behind memory.lyr one byte more does.
-let longest_image : bytes -> bytes :=
-  | b -> (
-    let image := alloc 2785284;
-    let _     := copy image 0 b 0;
-    image
-  )
 
 // An image starts with LB0 and the memory of its program, see memory_mib.
 let count : bytes -> u32 -> u32 :=
@@ -585,11 +561,11 @@ let emit_template : bytes -> u32 -> u32 :=
   )
 
 // SUBS x22,x22,#1 / B.PL target / BR x26.
-let jump_nearby : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | image offsets p pos -> (
+let jump_nearby : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | image t offsets p pos -> (
     let target := load_word image (p + 1);
     let to     := load_word offsets (target * 4);
-    let charge := word 4043310806;
+    let charge := uncounted t flags_only 4043310806 |> word;
     let take   := short_branch 1409286149 (pos + 4) to;
     charge + take + word 3592356672
   )
@@ -613,7 +589,7 @@ let lower_from : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       let at    := entry + segment_head t h entry;
       let next  := match true with
         | _ when cached op              -> at + cache_body t image p op at
-        | _ when direct_jump image p op -> at + jump_nearby image offsets p at
+        | _ when direct_jump image p op -> at + jump_nearby image t offsets p at
         | _ -> (
           let check := at + emit_template t op;
           let end   := check + transfer t op check;
@@ -643,9 +619,9 @@ let body_start : bytes -> u32 -> u32 :=
 
 let main : u32 -> u32 :=
   | _ -> (
-    let (image, end) := read_image 0;
+    let (image, end, billions) := read_limited 0;
     let n       := count image end;
-    let t       := alloc table_size;
+    let t       := counting_table billions;
     let offsets := alloc (4 * (2 * n + 48));
     let codes   := alloc n;
     let _       := prepare_image image t offsets codes;
@@ -655,7 +631,7 @@ let main : u32 -> u32 :=
     let length  := plan_image image t offsets codes 348;
     let padding := length % 8;
     let _       := header (length + padding) 7 7 64;
-    let _       := runtime (memory_mib (get (image, 3))) (get (t, 2566));
+    let _       := runtime (memory_mib (get (image, 3))) billions (get (t, 2566));
     let _       := lower image t offsets 0 n (body_start t 348);
     let _       := zeros padding;
     link_edit 0

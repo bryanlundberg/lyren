@@ -488,8 +488,9 @@ let bind_process : bytes -> bytes -> u32 -> bytes -> bytes -> u32 -> u32 :=
 
 // LRP1 uses only the zeroed counters. The longer formats branch here
 // from byte 24 to save argc, argv and envp, then resume initialization.
-let host_entry : u32 -> u32 -> bytes :=
-  | mib slots -> match slots with
+// A worker starts with the memory and the budget.
+let host_entry : u32 -> u32 -> u32 -> bytes :=
+  | mib billions slots -> match slots with
     | 5 -> alloc 8
     | _ -> (
       let host := match slots with
@@ -498,7 +499,8 @@ let host_entry : u32 -> u32 -> bytes :=
         | 41 -> alloc 8192
         | 45 -> alloc 12288
         | _  -> alloc 5888;
-      let _ := save_word host 8 mib;
+      let _ := save_word host 8  mib;
+      let _ := save_word host 16 billions;
       let _ := match slots with
         | 45 -> save_word host 12 threads_behind
         | _  -> 0;
@@ -519,29 +521,22 @@ let emit_host : bytes -> u32 :=
       | _ -> emit host text_base (text_base + n)
   )
 
-// A program with workers has no budget of its own.
-let count_within : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | image end slots budget -> match slots with
-    | 25 when 0 < budget -> write 256
-    | 45 when 0 < budget -> write 256
-    | _                  -> count image end
-
 let main : u32 -> u32 :=
   | _ -> (
     let (tag, budget) := read_head 0;
     let slots := process_slots tag;
     let table := read_table (alloc (slots * 4)) 0;
     let (image, end) := read_image 0;
-    let n        := count_within image end slots budget;
-    let t        := alloc table_size;
+    let n        := count image end;
     let offsets  := alloc (4 * (2 * n + 48));
     let codes    := alloc n;
-    let _        := prepare_image image t offsets codes;
-    let mib      := memory_mib (get (image, 3));
     let billions := match budget with
-      | 0 -> 5 * mib
+      | 0 -> 5 * memory_mib (get (image, 3))
       | _ -> budget;
-    let host  := host_entry mib slots;
+    let t     := counting_table billions;
+    let _     := prepare_image image t offsets codes;
+    let mib   := memory_mib (get (image, 3));
+    let host  := host_entry mib billions slots;
     let _     := bind_process image offsets n table host 0;
     let exit  := exit_path host slots;
     let start := host_position host;

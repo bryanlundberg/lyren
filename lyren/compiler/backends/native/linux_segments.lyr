@@ -255,13 +255,14 @@ let code_scan :
       | _                       -> (stop, spent, down, up, calls)
   )
 
-// Charge the fuel of a segment and check the operands it needs and the room
+// Charge the fuel of a segment unless the program has no limit, and check the operands it needs and the room
 // it takes, 1 <= depth - need <= 4096 - need - more in one comparison.
 let code_check : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at fuel need more level -> (
-    let _ := match fuel < 128 with
-      | true  -> code_spend b at fuel
-      | false -> code_bound b at 73 129 232 fuel 2;
+    let _ := match code_billions b with
+      | 9999              -> 0
+      | _ when fuel < 128 -> code_spend b at fuel
+      | _                 -> code_bound b at 73 129 232 fuel 2;
     let _ := match need with
       | 0 when more = 0 -> 0
       | 0               -> code_stack b at (code_operands + 4 * (4096 - more)) 7
@@ -549,6 +550,24 @@ let code_begin : bytes -> u32 :=
     elf_pad (used + next) 64
   )
 
+// The image at the start of b, and its length. LRF0 and four bytes in front of it are a
+// budget as in front of a table, see process_table.lyr. A wrong one leaves no image.
+let code_read_image : bytes -> u32 :=
+  | b -> (
+    let n := code_read_start b 0;
+    match elf_read_word b 0 with
+      | 809914956 -> (
+        let _     := code_read_start b 0;
+        let limit := elf_read_word  b 0;
+        let end   := elf_read_image b 0;
+        match limit with
+          | 4294967295              -> code_limited b 9999  end
+          | _ when limit - 1 < 5120 -> code_limited b limit end
+          | _                       -> 0
+      )
+      | _         -> elf_read_image b n
+  )
+
 // How many billion records a program may run: five for each MiB, as elf_registers has
 // them, unless the program has a budget of its own.
 let code_billions : bytes -> u32 :=
@@ -559,11 +578,15 @@ let code_billions : bytes -> u32 :=
       | _ -> budget
   )
 
+// mov r8,1000000000 * billions, or 2^63 - 1 without a limit, and then code_check takes
+// nothing from it.
 let code_fuel : u32 -> u32 :=
-  | billions -> (
-    let high := (15258 * billions + 51712 * billions / 65536) / 65536;
-    elf_two 73 184 + elf_word (1000000000 * billions) + elf_word high
-  )
+  | billions -> match billions with
+    | 9999 -> elf_two 73 184 + elf_word 4294967295 + elf_word 2147483647
+    | _    -> (
+      let high := (15258 * billions + 51712 * billions / 65536) / 65536;
+      elf_two 73 184 + elf_word (1000000000 * billions) + elf_word high
+    )
 
 // mov rsp,[saved]: the machine stack of the process, with its arguments.
 let code_process_stack : bytes -> u32 :=
