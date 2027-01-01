@@ -1,0 +1,426 @@
+// Give a function a copy for the calls that name the same number for an input, if that number
+// decides which blocks run (I3 in ../optimizations/program.md). The copy has the code of the
+// function, and those calls name the copy. `given` then finds that all calls of the copy agree,
+// puts the number there, and `fold` and `line` take the blocks that nothing reaches any more.
+// So nothing here changes what a function does, and each other call keeps the function.
+//
+// An input decides if a switch reads it, or reads a comparison of it with a literal.
+// mode_gains.lyr says whether a copy is worth it. All copies together bring no more than an
+// eighth of what the module had, and a little more in a small one. If all calls of a function
+// agree, it needs no copy.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.extrema.(lesser)
+
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.number
+
+let env.package.graph.flow
+
+let env.package.graph.starts
+
+let env.package.graph.check
+
+let env.package.graph.origins
+
+let env.package.graph.outgoing
+
+let env.package.graph.shelf
+
+let env.package.graph.mode_gains
+
+// A row for each function, input and number that some calls share: those three, how many
+// calls, and the name of the copy and one, or 0. A module can have so many.
+let most_rows := 128
+
+let row_size  := 20
+
+let row_count := mode_gains.extent
+
+let rows      := row_count + 4
+
+// Two bytes for each name: how many calls and tail calls the module has.
+let uses := rows + most_rows * row_size
+
+// A byte for each name: a bit for each of the first eight inputs that decide.
+let deciding := uses + 2 * places.name_room
+
+// A small module can take so much work on top of its eighth.
+let spare_work := 512
+
+// What a walk over the functions looks for.
+let aim := (
+  | deciders
+  | sharers
+)
+
+// What to do at each call of a function whose meanings are at hand.
+let errand := (
+  | collecting
+  | naming (u32, u32)
+)
+
+// Write the module with its copies to a place. It stays as it is if nothing is worth one.
+let {pub} copy : bytes -> u32 -> u32 :=
+  | b to -> (
+    let _    := cells.store4 b row_count 0;
+    let _    := cells.clear b uses (deciding + places.name_room);
+    let _    := each_function b deciders 0;
+    let _    := each_function b sharers  0;
+    let free := lesser (starts.total b / 8 + spare_work) (free_work b);
+    let made := choose b 0 0 free;
+    match made with
+      | 0 -> 0
+      | _ -> spread b to
+  )
+
+// The copies also need their room in the buffer, in units of work.
+let free_work : bytes -> u32 :=
+  | b -> (
+    let used := starts.stop b - starts.first b;
+    let room := places.other_data - places.other_code;
+    match 2 * used + 65536 < room with
+      | true  -> (room - 2 * used - 65536) / 4
+      | false -> 0
+  )
+
+let each_function : bytes -> aim -> u32 -> u32 :=
+  | b it k -> match k with
+    | _ when k = starts.count b -> 0
+    | _ -> (
+      let at := starts.at b k;
+      let _  := match mode_gains.learn b at with
+        | false -> 0
+        | true  -> match it with
+          | deciders -> note_deciders b at
+          | sharers  -> each_call b (code.blocks b at) collecting at;
+      each_function b it (k + 1)
+    )
+
+// The inputs of a block have no meaning. Those of the first one are the inputs themselves.
+let note_deciders : bytes -> u32 -> u32 :=
+  | b at -> (
+    let inputs := code.inputs b at |> cells.load b |> lesser 8;
+    let count  := code.blocks b at |> cells.load b;
+    let bits   := decided_by b inputs 0 count 0;
+    put (b, deciding + cells.load b at, bits)
+  )
+
+let decided_by : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b inputs n count bits -> match n = count with
+    | true  -> bits
+    | false -> (
+      let last := flow.ending b n;
+      let more := match code.operation b last with
+        | 24 -> cells.load b (last + 2) |> input_behind b inputs
+        | _  -> 0;
+      let next := match more with
+        | 0 -> bits
+        | k -> with_bit bits (k - 1);
+      decided_by b inputs (n + 1) count next
+    )
+
+let with_bit : u32 -> u32 -> u32 :=
+  | bits k -> match has_bit bits k with
+    | true  -> bits
+    | false -> bits + number.power k
+
+let has_bit : u32 -> u32 -> bool :=
+  | bits k -> match k < 8 with
+    | true  -> bits / number.power k % 2 = 1
+    | false -> false
+
+// The input that a value is or compares with a literal, and one, or 0.
+let input_behind : bytes -> u32 -> u32 -> u32 :=
+  | b inputs v -> match v < inputs with
+    | true  -> v + 1
+    | false -> match mode_gains.comparison_at b v with
+      | 0  -> 0
+      | at -> (
+        let x := cells.load b (at + 2);
+        let y := cells.load b (at + 4);
+        match x with
+          | _ when x < inputs -> beside_word b x y
+          | _ when y < inputs -> beside_word b y x
+          | _                 -> 0
+      )
+
+let beside_word : bytes -> u32 -> u32 -> u32 :=
+  | b input other -> match mode_gains.is_word b other with
+    | true  -> input + 1
+    | false -> 0
+
+let each_call : bytes -> u32 -> errand -> u32 -> u32 :=
+  | b list what at -> calls_from b 0 (cells.load b list) what at
+
+let calls_from : bytes -> u32 -> u32 -> errand -> u32 -> u32 :=
+  | b n count what at -> match n = count with
+    | true  -> 0
+    | false -> (
+      let last := flow.ending b n;
+      let _    := flow.start b n |> code.after_list b |> calls_in b last what at;
+      let _    := match code.operation b last with
+        | 25 -> one_call b last what at
+        | _  -> 0;
+      calls_from b (n + 1) count what at
+    )
+
+let calls_in : bytes -> u32 -> errand -> u32 -> u32 -> u32 :=
+  | b last what from at -> (
+    let open := code.next_open b at;
+    match open = last with
+      | true  -> 0
+      | false -> (
+        let _ := match code.operation b open with
+          | 21 -> one_call b open what from
+          | _  -> 0;
+        code.after b open |> calls_in b last what from
+      )
+  )
+
+// A call and a tail call both have the name behind the operation and then the list.
+let one_call : bytes -> u32 -> errand -> u32 -> u32 :=
+  | b call what from -> (
+    let f := cells.load b (call + 2);
+    match what with
+      | collecting -> (
+        let cell := uses + 2 * f;
+        let _    := match cells.load b cell with
+          | 65535 -> 0
+          | n     -> cells.store b cell (n + 1);
+        let count := cells.load b (call + 4) |> lesser 8;
+        collect b f (get (b, deciding + f)) (call + 6) 0 count
+      )
+      | naming (own, turn) -> (
+        let count := cells.load b (call + 4);
+        match matching b f (call + 6) count own 0 with
+        | 0 -> 0
+        | n -> cells.store b (call + 2 + turn - from) (n - 1)
+      )
+    )
+
+let collect : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f bits at k count -> match k = count with
+    | true  -> 0
+    | false -> (
+      let v := cells.load b (at + 2 * k);
+      let _ := match has_bit bits k with
+        | false -> 0
+        | true  -> match mode_gains.is_word b v with
+          | false -> 0
+          | true  -> mode_gains.word_of b v |> add_row b f k 0;
+      collect b f bits at (k + 1) count
+    )
+
+let row_at : u32 -> u32 :=
+  | n -> rows + row_size * n
+
+let add_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f k n word -> (
+    let row := row_at n;
+    match n with
+      | _ when n = cells.load4 b row_count -> match n = most_rows with
+        | true  -> 0
+        | false -> (
+          let _ := cells.store4 b row f;
+          let _ := cells.store4 b (row + 4)  k;
+          let _ := cells.store4 b (row + 8)  word;
+          let _ := cells.store4 b (row + 12) 1;
+          let _ := cells.store4 b (row + 16) 0;
+          cells.store4 b row_count (n + 1)
+        )
+      | _ when is_row b row f k word ->
+        cells.store4 b (row + 12) (cells.load4 b (row + 12) + 1)
+      | _                            -> add_row b f k (n + 1) word
+  )
+
+let is_row : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b row f k word -> match cells.load4 b row = f with
+    | false -> false
+    | true  -> match cells.load4 b (row + 4) = k with
+      | false -> false
+      | true  -> cells.load4 b (row + 8) = word
+
+// The name of the copy for a call and one, or 0. In a copy, an input with the number of that
+// copy counts as the number. `own` is the row of that copy and one, or 0.
+let matching : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f at count own n -> match n = cells.load4 b row_count with
+    | true  -> 0
+    | false -> (
+      let row  := row_at n;
+      let copy := cells.load4 b (row + 16);
+      let fits := match copy with
+        | 0 -> false
+        | _ -> match cells.load4 b row = f with
+          | false -> false
+          | true  -> gives_number b row at count own;
+      match fits with
+        | true  -> copy
+        | false -> matching b f at count own (n + 1)
+    )
+
+let gives_number : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b row at count own -> (
+    let k := cells.load4 b (row + 4);
+    match k < count with
+      | false -> false
+      | true  -> cells.load b (at + 2 * k) |> has_number b own (cells.load4 b (row + 8))
+  )
+
+let has_number : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b own word v -> match mode_gains.is_word b v with
+    | true  -> mode_gains.word_of b v = word
+    | false -> match own with
+      | 0 -> false
+      | _ -> match v = cells.load4 b (row_at (own - 1) + 4) with
+        | true  -> word = cells.load4 b (row_at (own - 1) + 8)
+        | false -> false
+
+// Give names to the rows that are worth a copy, from the first one on, as long as there is
+// room. Return how many.
+let choose : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n made free -> match n = cells.load4 b row_count with
+    | true  -> made
+    | false -> (
+      let row  := row_at n;
+      let f    := cells.load4 b row;
+      let size := work_of b f;
+      let pays := match free < size with
+        | true  -> false
+        | false -> is_wanted b row f;
+      match pays with
+        | false -> choose b (n + 1) made free
+        | true  -> match new_name b f with
+          | 0    -> made
+          | name -> (
+            let _ := cells.store4 b (row + 16) (name + 1);
+            choose b (n + 1) (made + 1) (free - size)
+          )
+    )
+
+// If all calls agree, `given` puts the number into the function itself.
+let is_wanted : bytes -> u32 -> u32 -> bool :=
+  | b row f -> match cells.load4 b (row + 12) = cells.load b (uses + 2 * f) with
+    | true  -> false
+    | false -> (
+      let input := cells.load4 b (row + 4);
+      cells.load4 b (row + 8) |> mode_gains.is_worth b f input
+    )
+
+// The code of a function in units of work, and some for its blocks.
+let work_of : bytes -> u32 -> u32 :=
+  | b f -> (
+    let at := names.code b f;
+    let n  := code.blocks b at |> cells.load b;
+    (flow.survey b at - at) / 2 + 16 * n
+  )
+
+// The name of the function, a `_` and a number that makes it new. Return 0 without room.
+let new_name : bytes -> u32 -> u32 :=
+  | b f -> try_name b f 1
+
+let try_name : bytes -> u32 -> u32 -> u32 :=
+  | b f turn -> (
+    let count  := names.count b;
+    let _      := cells.store b places.string_hash 0;
+    let length := letters_of b (names.spelling b f) 0 |> add_letter b 95;
+    let _      := digits b turn length;
+    match names.has_room b with
+      | false -> 0
+      | true  -> (
+        let n := names.intern b;
+        match n = count with
+          | false -> try_name b f (turn + 1)
+          | true  -> (
+            let _ := names.declare b n 0;
+            let _ := names.needs b f |> names.need b n;
+            let _ := names.values b f |> names.set_values b n;
+            n
+          )
+      )
+  )
+
+let letters_of : bytes -> u32 -> u32 -> u32 :=
+  | b at i -> match get (b, at) with
+    | 0 -> i
+    | x -> add_letter b x i |> letters_of b (at + 1)
+
+let digits : bytes -> u32 -> u32 -> u32 :=
+  | b n i -> match n < 10 with
+    | true  -> add_letter b (48 + n) i
+    | false -> digits b (n / 10) i |> add_letter b (48 + n % 10)
+
+// The hash is the one that the reader makes of a name.
+let add_letter : bytes -> u32 -> u32 -> u32 :=
+  | b x i -> (
+    let hash := cells.load b places.string_hash * 37 + x;
+    let _    := cells.store b (places.string + i) x;
+    let _    := cells.store b places.string_hash (hash % 65536);
+    let _    := cells.store b places.string_size (i + 1);
+    i + 1
+  )
+
+// Copy the functions, let their calls name the copies, and put the copies behind them. If
+// the verifier refuses one of them, the functions from before stay.
+let spread : bytes -> u32 -> u32 :=
+  | b to -> (
+    let count := starts.count b;
+    let at    := starts.first b;
+    let stop  := starts.stop  b;
+    let end   := write_old b to 0 count |> write_new b 0;
+    let _     := shelf.forget_all b;
+    let _     := outgoing.forget_all b;
+    let _     := starts.find b to end;
+    let _     := starts.count b |> starts.place_names b;
+    match holds b 0 with
+      | true  -> 0
+      | false -> starts.find b at stop
+  )
+
+let write_old : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b to k count -> match k = count with
+    | true  -> to
+    | false -> (
+      let at  := starts.at b k;
+      let _   := origins.say b origins.moves at (starts.after b k) to;
+      let end := cells.copy b at (starts.after b k) to;
+      let _   := match mode_gains.learn b at with
+        | false -> 0
+        | true  -> each_call b (code.blocks b at) (naming (0, to)) at;
+      write_old b end (k + 1) count
+    )
+
+let write_new : bytes -> u32 -> u32 -> u32 :=
+  | b n to -> match n = cells.load4 b row_count with
+    | true  -> to
+    | false -> match cells.load4 b (row_at n + 16) with
+      | 0    -> write_new b (n + 1) to
+      | name -> (
+        let at   := cells.load4 b (row_at n) |> names.code b;
+        let stop := flow.survey b at;
+        let _    := origins.say b origins.moves at stop to;
+        let end  := cells.copy b at stop to;
+        let _    := cells.store b to (name - 1);
+        let _    := match mode_gains.learn b at with
+          | false -> 0
+          | true  -> each_call b (code.blocks b at) (naming (n + 1, to)) at;
+        write_new b (n + 1) end
+  )
+
+let holds : bytes -> u32 -> bool :=
+  | b k -> match k = starts.count b with
+    | true  -> true
+    | false -> (
+      let _ := starts.at b k |> check.examine b;
+      match check.refused b with
+        | 0 -> holds b (k + 1)
+        | _ -> false
+    )

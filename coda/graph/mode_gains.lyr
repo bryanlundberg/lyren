@@ -1,0 +1,337 @@
+// What a function saves if one of its inputs is a known number: a walk over the blocks that
+// are left. A copy for the number is worth it if a good part of the function goes, and if
+// what stays is small. See modes.lyr.
+//
+// A function that calls itself gets a copy only if it hands the number on as it is. Else the
+// copy would run once, in front of the function. Nobody follows a longer way around, so a
+// function that comes back to itself through others has none.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.number
+
+let env.package.graph.flow
+
+let env.package.graph.starts
+
+let env.package.graph.outgoing
+
+// A byte for each block that a walk has seen.
+let seen := places.notes
+
+// Four bytes for each value of the function at hand: the place of a literal or a comparison.
+let meanings    := seen + places.block_room
+
+let most_values := 8192
+
+// A byte for each name that a function reaches by calls, and those names in turn.
+let reached      := meanings + 4 * most_values
+
+let queue        := reached + places.name_room
+
+let most_queue   := 1024
+
+let {pub} extent := queue + 2 * most_queue
+
+// So many blocks go at least, and so much of all weight, in quarters. The rest of the
+// function may weigh so much, where each block and each instruction but a literal counts one.
+let least_gone := 2
+
+let most_left  := 3
+
+let most_kept  := 160
+
+// Note the literals and comparisons among the values of a function. Say whether it is small
+// enough. The values have their numbers in the order of the code.
+let {pub} learn : bytes -> u32 -> bool :=
+  | b at -> (
+    let list  := code.blocks b at;
+    let count := cells.load b list;
+    let _     := flow.survey b at;
+    learn_blocks b 0 count 0
+  )
+
+let learn_blocks : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n count v -> match n = count with
+    | true  -> true
+    | false -> (
+      let list  := flow.start b n;
+      let first := v + cells.load b list;
+      let next  := learn_block b (code.after_list b list) (flow.ending b n) first;
+      match next with
+        | 65535 -> false
+        | _     -> learn_blocks b (n + 1) count next
+    )
+
+let learn_block : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v -> match most_values - v with
+    | _ when at = last           -> v
+    | _ when most_values < v + 9 -> 65535
+    | _ -> (
+      let op := code.operation b at;
+      let _  := match op with
+        | 0 -> cells.store4 b (meanings + 4 * v) at
+        | _ when op - words.first_comparison < 4 -> cells.store4 b (meanings + 4 * v) at
+        | _ -> forget_values b v (code.defined b at);
+      learn_block b (code.after b at) last (v + code.defined b at)
+    )
+
+let forget_values : bytes -> u32 -> u32 -> u32 :=
+  | b v left -> match left with
+    | 0 -> 0
+    | _ when most_values < v + 1 -> 0
+    | _ -> (
+      let _ := cells.store4 b (meanings + 4 * v) 0;
+      forget_values b (v + 1) (left - 1)
+    )
+
+// The inputs of other blocks leave what stood in the table for a function before. The place
+// tells whether it is one of this function.
+let meaning_of : bytes -> u32 -> u32 :=
+  | b v -> match v < most_values with
+    | false -> 0
+    | true  -> (
+      let at := cells.load4 b (meanings + 4 * v);
+      match at - flow.start b 0 < places.most_code with
+        | true  -> at
+        | false -> 0
+    )
+
+let {pub} comparison_at : bytes -> u32 -> u32 :=
+  | b v -> match meaning_of b v with
+    | 0  -> 0
+    | at -> match code.operation b at with
+      | 0 -> 0
+      | _ -> match code.type b at with
+        | 0 -> at
+        | _ -> 0
+
+// Whether a value is a literal of 32 bits.
+let {pub} is_word : bytes -> u32 -> bool :=
+  | b v -> match meaning_of b v with
+    | 0  -> false
+    | at -> cells.load b at = 0
+
+let {pub} word_of : bytes -> u32 -> u32 :=
+  | b v -> cells.load4 b (meaning_of b v + 2)
+
+// Whether a copy of a function for a number in the place of an input gains enough.
+let {pub} is_worth : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b f input word -> (
+    let at := names.code b f;
+    match learn b at with
+      | false -> false
+      | true  -> (
+        let count := code.blocks b at |> cells.load b;
+        let all   := weigh_all b 0 count 0;
+        let _     := cells.clear b seen (seen + count + count % 2);
+        let left  := walk b input word 0;
+        let gone  := count - seen_blocks b 0 count 0;
+        match left with
+          | _ when gone < least_gone          -> false
+          | _ when most_kept < left           -> false
+          | _ when most_left * all < 4 * left -> false
+          | _ -> match hands_on b f input word 0 count with
+            | false -> false
+            | true  -> comes_back b f |> number.misses
+      )
+  )
+
+// Whether each call of the function itself in the blocks that are left has the number.
+let hands_on : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b f input word n count -> match n = count with
+    | true  -> true
+    | false -> match get (b, seen + n) with
+      | 0 -> hands_on b f input word (n + 1) count
+      | _ -> (
+        let from := flow.start b n |> code.after_list b;
+        match keeps b f input word (flow.ending b n) from with
+          | false -> false
+          | true  -> hands_on b f input word (n + 1) count
+      )
+
+let keeps : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b f input word last from -> (
+    let at   := code.next_open b from;
+    let fits := match code.operation b at with
+      | 21 -> keeps_one b f input word at
+      | 25 -> keeps_one b f input word at
+      | _  -> true;
+    match fits with
+      | false -> false
+      | true  -> match at = last with
+        | true  -> true
+        | false -> code.after b at |> keeps b f input word last
+  )
+
+let keeps_one : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b f input word at -> match cells.load b (at + 2) = f with
+    | false -> true
+    | true  -> (
+      let (known, x) := cells.load b (at + 6 + 2 * input) |> plain_value b input word;
+      match known with
+        | true  -> x = word
+        | false -> false
+    )
+
+// Whether a function reaches itself through another one, or reaches more than the queue holds.
+let comes_back : bytes -> u32 -> bool :=
+  | b f -> (
+    let _     := cells.clear b reached queue;
+    let _     := put (b, reached + f, 1);
+    let count := names_in b f 0 f;
+    match count = most_queue + 1 with
+      | true  -> true
+      | false -> follow b f 0 count
+  )
+
+let follow : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b f i count -> match i = count with
+    | true  -> false
+    | false -> (
+      let more := cells.load b (queue + 2 * i) |> names_in b f count;
+      match more = most_queue + 1 with
+        | true  -> true
+        | false -> follow b f (i + 1) more
+    )
+
+// Put the functions that g names into the queue, and return how many it has now. It is one
+// more than the queue holds if f is among them and g is another function.
+let names_in : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f count g -> (
+    let at := names.code b g;
+    match at - starts.first b < starts.stop b - starts.first b with
+      | false -> count
+      | true  -> match outgoing.list_of b g at with
+        | 0    -> most_queue + 1
+        | list -> code.after_list b list |> each_name b f count g (list + 2)
+  )
+
+let each_name : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f count g at stop -> match at = stop with
+    | true  -> count
+    | false -> (
+      let h    := outgoing.name_of b at;
+      let next := match outgoing.is_unnamed b at with
+        | true  -> count
+        | false -> named b f count g h;
+      match next = most_queue + 1 with
+        | true  -> next
+        | false -> each_name b f next g (at + 2) stop
+    )
+
+let named : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f count g h -> match h = f with
+    | false -> queued b count h
+    | true  -> match g = f with
+      | true  -> count
+      | false -> most_queue + 1
+
+let queued : bytes -> u32 -> u32 -> u32 :=
+  | b count h -> match get (b, reached + h) with
+    | 1 -> count
+    | _ -> match count = most_queue with
+      | true  -> count + 1
+      | false -> (
+        let _ := put (b, reached + h, 1);
+        let _ := cells.store b (queue + 2 * count) h;
+        count + 1
+      )
+
+let seen_blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n count found -> match n = count with
+    | true  -> found
+    | false -> seen_blocks b (n + 1) count (found + get (b, seen + n))
+
+let weigh_all : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n count sum -> match n = count with
+    | true  -> sum
+    | false -> weigh_all b (n + 1) count (sum + weight b n)
+
+let weight : bytes -> u32 -> u32 :=
+  | b n -> flow.start b n |> code.after_list b |> weigh b (flow.ending b n) 1
+
+let weigh : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b last sum at -> match at = last with
+    | true  -> sum
+    | false -> match code.operation b at with
+      | 0 -> code.after b at |> weigh b last sum
+      | _ -> code.after b at |> weigh b last (sum + 1)
+
+// The weight of the blocks behind this one that nobody has seen, if the input is the word.
+let walk : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b input word n -> match get (b, seen + n) with
+    | 1 -> 0
+    | _ -> (
+      let _    := put (b, seen + n, 1);
+      let last := flow.ending b n;
+      let (way, left) := code.first_edge b last;
+      let sum := match code.operation b last with
+        | 24 -> (
+          let (known, x) := cells.load b (last + 2) |> value_of b input word;
+          match known with
+            | true  -> taken_edge b way left x |> cells.load b |> walk b input word
+            | false -> walk_edges b input word way left 0
+        )
+        | _  -> walk_edges b input word way left 0;
+      weight b n + sum
+    )
+
+let walk_edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b input word way left sum -> match left with
+    | 0 -> sum
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let more := cells.load b way |> walk b input word;
+      walk_edges b input word following rest (sum + more)
+    )
+
+// The word of a case stands in front of its edge, and the last edge has none.
+let taken_edge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b way left x -> match left with
+    | 1 -> way
+    | _ when cells.load4 b (way - 4) = x -> way
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      taken_edge b following rest x
+    )
+
+// What a value is if the input is the word, and whether that is known.
+let value_of : bytes -> u32 -> u32 -> u32 -> (bool, u32) :=
+  | b input word v -> match v with
+    | _ when v = input   -> (true, word)
+    | _ when is_word b v -> (true, word_of b v)
+    | _ -> match comparison_at b v with
+      | 0  -> (false, 0)
+      | at -> (
+        let x := cells.load b (at + 2) |> plain_value b input word;
+        let y := cells.load b (at + 4) |> plain_value b input word;
+        compared (code.operation b at) x y
+      )
+
+let plain_value : bytes -> u32 -> u32 -> u32 -> (bool, u32) :=
+  | b input word v -> match v = input with
+    | true  -> (true, word)
+    | false -> match is_word b v with
+      | true  -> (true, word_of b v)
+      | false -> (false, 0)
+
+let compared : u32 -> (bool, u32) -> (bool, u32) -> (bool, u32) :=
+  | op (known, x) (also, y) -> match known with
+    | false -> (false, 0)
+    | true  -> match also with
+      | false -> (false, 0)
+      | true  -> (
+        let (_, low, _) := number.pair op 0 x 0 y 0;
+        (true, low)
+      )

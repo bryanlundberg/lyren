@@ -108,6 +108,7 @@ a reference can do anything that a function can do.
 | `uncalled` | Keeps a function if one that stays has a `&@` to it, whether anything calls through it or not |
 | `merge` | Keeps every function with a `&@` to it and never rewrites a `&@` to another function |
 | `given` | Keeps all inputs of a function with a reference to it, also those that each direct call gives the same number. A call through a reference keeps all of its inputs |
+| `modes` | Lets each reference name the function. Only direct calls name a [copy](modes.md) |
 | `inline` | Never writes a function in the place of a call through a reference. A function with a `&@` can be inlined, one with a call or `⇒` through a reference is no leaf |
 | `embed` | The same, but a function with a call or `⇒` through a reference can be embedded where it is called by name. The `⇒` becomes a call. The original stays if there is a reference to it |
 | `pure`, `dead` | A function that calls through a reference may act, trap and never come back, so no call of it goes or is shared, and neither does a call through a reference. A `&@` that nobody uses goes |

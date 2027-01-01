@@ -259,8 +259,8 @@ line inputs fold share ranges line inputs fold share ranges dead line
 Default `all` sequence (used by `./x boot` and [`lyr build`](../arch/x64/README.md#programs-of-lyr-build); `small` targets [size](webassembly.md#a-program-that-stays-short), `growing` [imported memory](webassembly.md#imported-memory), `core` [`next_coda` programs and core libraries](webassembly.md#core-libraries)):
 ```text
 ranges halt answers unread inputs inline share thread line absorb uncalled fold share thread line embed inline
-uncalled loads given unread wholes fold share ranges dead line absorb uncalled thread line loads checks gather dead
-line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled fuse inputs share ranges dead thread
+uncalled loads modes given unread wholes fold share ranges dead line absorb uncalled thread line loads checks gather
+dead line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled fuse inputs share ranges dead thread
 loads fold share dead absorb uncalled thread line frames fold given wholes once copies loads inputs fold share ranges callers line
 checks gather checks dead unroll inputs fold dead nest retest nest apart ranges line hoist ahead seek assured dead prune share hoist line cases charges dead
 merge uncalled
@@ -284,6 +284,7 @@ Max request price is `72,000,000` (32× with [`wide`](groups.md#a-wide-request))
 | --- | --- | --- |
 | `inline` | Inlines single-block non-calling `return` leaves (≤ 32 instrs, or ≤ 128 literals/charges, plus pure derived words if no inputs) using pre-pass bodies | [I1](../optimizations/program.md) |
 | `given` | Drops unused or constant-across-all-callers params of unreferenced non-exports (chains/rings up to 32,768 module params; also propagates single-export `main` arena-start store→load); re-verifies whole module (`given refused`) | [I3](../optimizations/program.md) |
+| `modes` | Gives a function [a copy](modes.md) for calls that name the same number, if that decides its switches | [I3](../optimizations/program.md) |
 | `nest` | Inlines a [leaf loop](embed.md#leaf-loops), [guarded retry](embed.md#guarded-return-paths) or [shared return](embed.md#shared-returns) at a call in a loop | [I1](../optimizations/program.md) |
 | `embed`, `spare`, `absorb` | Inlines acyclic multi-block callees (≤ 20 blocks) using pre-pass bodies ([limits](embed.md); `spare` for [short modules](embed.md#a-module-that-stays-short), `absorb` for [small modules](embed.md#small-modules); `all` runs [4×](../../.x/bench/optimizer.md#a-row-with-two-ends--2026-12-26)) | [I1](../optimizations/program.md) |
 | `move`, `bring` | Inlines sole call/[tail call](tails.md) or trivial return-only tail calls; `bring` keeps [loop functions](webassembly.md#a-loop-that-stays-a-function) separate | [C9](../optimizations/values.md) |
