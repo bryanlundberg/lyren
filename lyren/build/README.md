@@ -304,7 +304,8 @@ let {pub} demo := workspace (
 Join `linux_{x64,code,records,segments}.lyr` and `program_entry.lyr` from
 [native backend](../compiler/backends/native/) into `native driver.lyr` and build with
 `lyr build //app:main --profile custom` in an `s0` project. Executed like `run` (workspace
-root, tool pins, literal args, no shell), it reads a [B0 image](../bootstrap/b0/) on stdin,
+root, tool pins, literal args, no shell), it reads a [B0 image](../bootstrap/b0/) on stdin
+without the [budget](native_darwin.md#process-boundary) that gives other programs no limit,
 writes little-endian x86-64 ELF64 `ET_EXEC` to stdout (diagnostics on stderr), and runs on
 every build. CLI validates ELF header, program table bounds, and a nonempty file-backed
 executable load segment (excludes PIE, relocatable objects, libraries, suites, other
