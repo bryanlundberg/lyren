@@ -246,7 +246,7 @@ $ wasmtime run -S inherit-network --dir . .work/wasip3/app/sends.wasm app/pi.lyr
   for the addresses and tries them in order. Grant `allow-ip-name-lookup` as well for
   these calls. A listener still needs a local address.
 - Nothing runs while all tasks wait. `sends` has 16 KB as a component of WASI 0.3,
-  and a server of `env.std.http` that counts votes 73 KB, still through the generator.
+  and a server of `env.std.http` that counts votes 55 KB.
 
 #### Sizes
 
