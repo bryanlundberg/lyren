@@ -329,8 +329,11 @@ that, a name or a literal on the left is not supported yet, nor is a call that w
 place while a name in front of it may read it. The type of `view` must show the loan in
 its result, as `ref file` and `option (ref file)` do. For a named region or a type of
 the program the owner might have to end with the call, so that stays unsupported, too.
-So does `future (slow (view (file 3)))`, as chapter 26 does not say whether the owner
-goes with the future ([#10244](https://github.com/lyren-lang/lyren/issues/10244)).
+
+The body of a `future` is such an expression, too. In `future (slow (view (file 3)))` the
+owner is made at the first poll and belongs to the state of the future. It ends with the
+result, with a failure or when the future is cancelled, and a future that nobody polls
+never makes it. See [RUN.PROG.880 to 883](../.x/tests/evaluation/programs/unnamed_futures.lyr).
 
 The input of a pipeline is lent in the same way, as in `file 3 |> look` or `open 3 |> view |>
 look`. It runs before the other inputs of its call, so it ends behind their owners, and nothing
